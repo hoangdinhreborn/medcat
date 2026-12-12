@@ -46,6 +46,50 @@ impl fmt::Debug for SessionStatus {
     }
 }
 
+/// Privileged storage boundary: implementations must protect data at rest and
+/// never expose its contents through IPC or logs. Calls are synchronous under
+/// the auth generation lock; implementations must not call back into Session.
+pub trait RememberStore: Send + Sync {
+    fn load(&self) -> ApiResult<Option<RememberedSession>>;
+    fn save(&self, session: &RememberedSession) -> ApiResult<()>;
+    fn clear(&self) -> ApiResult<()>;
+}
+
+/// Contains only the minimum needed for a fresh token exchange. Deliberately
+/// has no serialization or debugging traits; a native vault owns its format.
+pub struct RememberedSession {
+    account: String,
+    device_id: String,
+    refresh_token: String,
+}
+
+impl RememberedSession {
+    pub fn new(account: String, device_id: String, refresh_token: String) -> ApiResult<Self> {
+        if account.trim() != account
+            || !valid_account(&account)
+            || !printable(&device_id, 256)
+            || !valid_refresh_token(&refresh_token)
+        {
+            return Err(ApiError::new("invalid-input"));
+        }
+        Ok(Self {
+            account,
+            device_id,
+            refresh_token,
+        })
+    }
+
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+    pub fn refresh_token(&self) -> &str {
+        &self.refresh_token
+    }
+}
+
 struct Tokens {
     access: String,
     refresh: Option<String>,
@@ -89,6 +133,8 @@ struct Current {
     rejected: bool,
     flight: Option<Arc<RefreshFlight>>,
     refresh_backoff: Option<RefreshBackoff>,
+    remember: bool,
+    restoring: bool,
 }
 
 impl Current {
@@ -101,6 +147,8 @@ impl Current {
             rejected: false,
             flight: None,
             refresh_backoff: None,
+            remember: false,
+            restoring: false,
         }
     }
 
@@ -125,6 +173,8 @@ impl Current {
         self.rejected = false;
         self.flight = None;
         self.refresh_backoff = None;
+        self.remember = false;
+        self.restoring = false;
         if phase != Phase::Expired {
             self.identity = None;
         }
@@ -168,6 +218,7 @@ struct Inner {
     factory: Box<Factory>,
     now: Box<Clock>,
     monotonic: Box<Clock>,
+    remember_store: Option<Arc<dyn RememberStore>>,
 }
 
 #[derive(Clone)]
@@ -220,6 +271,14 @@ fn refresh_query(token: &str) -> String {
     query
 }
 
+fn valid_account(account: &str) -> bool {
+    !account.is_empty() && account.encode_utf16().count() <= 256 && !has_control(account)
+}
+
+fn valid_refresh_token(token: &str) -> bool {
+    printable(token, 11_980) && refresh_query(token).len() + 1 <= MAX_QUERY
+}
+
 fn jwt_expiry(access: &str) -> Option<f64> {
     // Scheduling hint only. The server verifies the bearer; claims never decide authorization or identity.
     let payload = URL_SAFE_NO_PAD.decode(access.split('.').nth(1)?).ok()?;
@@ -239,7 +298,7 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn parse_tokens(value: &Value, now: f64, previous: Option<&Tokens>) -> ApiResult<Tokens> {
+fn parse_tokens(value: &Value, now: f64, previous_refresh: Option<&str>) -> ApiResult<Tokens> {
     let invalid = || ApiError::new("invalid-response");
     if !value.is_object() {
         return Err(invalid());
@@ -267,14 +326,11 @@ fn parse_tokens(value: &Value, now: f64, previous: Option<&Tokens>) -> ApiResult
         Some(value) => {
             let token = value
                 .as_str()
-                .filter(|value| printable(value, 11_980))
+                .filter(|token| valid_refresh_token(token))
                 .ok_or_else(invalid)?;
-            if refresh_query(token).len() + 1 > MAX_QUERY {
-                return Err(invalid());
-            }
             Some(token.into())
         }
-        None => previous.and_then(|tokens| tokens.refresh.clone()),
+        None => previous_refresh.map(str::to_owned),
     };
     let mut expiry = jwt_expiry(access);
     if let Some(lifetime) = result("expireInSeconds").or_else(|| root("expireInSeconds")) {
@@ -301,12 +357,27 @@ fn parse_tokens(value: &Value, now: f64, previous: Option<&Tokens>) -> ApiResult
 
 impl Session {
     pub fn new(device_id: String) -> ApiResult<Self> {
+        Self::system(device_id, None)
+    }
+
+    pub fn new_with_remember_store(
+        device_id: String,
+        remember_store: Arc<dyn RememberStore>,
+    ) -> ApiResult<Self> {
+        Self::system(device_id, Some(remember_store))
+    }
+
+    fn system(
+        device_id: String,
+        remember_store: Option<Arc<dyn RememberStore>>,
+    ) -> ApiResult<Self> {
         let started_at = Instant::now();
         Self::from_parts(
             device_id,
             Box::new(new_transport),
             Box::new(epoch_seconds),
             Box::new(move || started_at.elapsed().as_secs_f64()),
+            remember_store,
         )
     }
 
@@ -315,6 +386,7 @@ impl Session {
         factory: Box<Factory>,
         now: Box<Clock>,
         monotonic: Box<Clock>,
+        remember_store: Option<Arc<dyn RememberStore>>,
     ) -> ApiResult<Self> {
         if !printable(&device_id, 256) {
             return Err(ApiError::new("invalid-input"));
@@ -325,6 +397,7 @@ impl Session {
             factory,
             now,
             monotonic,
+            remember_store,
         })))
     }
 
@@ -339,10 +412,144 @@ impl Session {
         self.current().status()
     }
 
+    fn clear_remembered(&self) -> ApiResult<()> {
+        self.0
+            .remember_store
+            .as_ref()
+            .map_or(Ok(()), |store| store.clear())
+    }
+
+    fn new_scope(&self) -> ApiResult<Arc<Scope>> {
+        Ok(Arc::new(Scope {
+            transport: (self.0.factory)()?,
+            cancelled: watch::channel(false).0,
+        }))
+    }
+
+    fn identity(account: &str) -> Identity {
+        let key = format!("{:x}", Sha256::digest(format!("{ORIGIN}\0{account}")));
+        Identity {
+            account: account.into(),
+            key,
+        }
+    }
+
+    fn persist_rotation(&self, current: &mut Current, tokens: &Tokens) {
+        if !current.remember {
+            return;
+        }
+        let Some(store) = &self.0.remember_store else {
+            return;
+        };
+        let saved = current
+            .identity
+            .as_ref()
+            .zip(
+                tokens
+                    .refresh
+                    .as_ref()
+                    .filter(|refresh| **refresh != tokens.access),
+            )
+            .is_some_and(|(identity, refresh)| {
+                // Identity and refresh token are already validated. Store synchronously while
+                // holding the generation lock so logout/opt-out cannot race this write.
+                store
+                    .save(&RememberedSession {
+                        account: identity.account.clone(),
+                        device_id: self.0.device_id.clone(),
+                        refresh_token: refresh.clone(),
+                    })
+                    .is_ok()
+            });
+        if !saved {
+            // Do not keep reintroducing an opted-in token after the vault failed.
+            // Auth remains usable for this run; erase any earlier account/rotation.
+            current.remember = false;
+            let _ = store.clear();
+        }
+    }
+
+    pub async fn forget_remembered(&self) -> ApiResult<()> {
+        let mut current = self.current();
+        if current.restoring {
+            current.reset(Phase::SignedOut);
+        }
+        current.remember = false;
+        self.clear_remembered()
+    }
+
     pub async fn logout(&self) -> ApiResult<()> {
-        // Synchronously detach and cancel the generation on first poll, with no I/O or await.
-        self.current().reset(Phase::SignedOut);
-        Ok(())
+        let mut current = self.current();
+        // Detach and cancel on first poll. Clear while holding the lock, so an
+        // earlier token exchange cannot recreate the vault entry after logout.
+        current.reset(Phase::SignedOut);
+        self.clear_remembered()
+    }
+
+    /// Authenticate a saved session using only its refresh token and a fresh cookie scope.
+    /// Never exposes the remembered account or launches protected requests before success.
+    pub async fn restore(&self) -> ApiResult<SessionStatus> {
+        let (scope, remembered) = {
+            let mut current = self.current();
+            if !matches!(current.phase, Phase::SignedOut | Phase::Expired) {
+                return Err(ApiError::new("busy"));
+            }
+            let Some(store) = &self.0.remember_store else {
+                return Ok(current.status());
+            };
+            let Some(remembered) = store.load()? else {
+                return Ok(current.status());
+            };
+            if remembered.device_id != self.0.device_id {
+                store.clear()?;
+                return Ok(current.status());
+            }
+            let scope = self.new_scope()?;
+            current.reset(Phase::SigningIn);
+            current.scope = Some(scope.clone());
+            current.restoring = true;
+            (scope, remembered)
+        };
+        // The generation owns this exchange even if the caller abandons it after
+        // dispatch; publishing the new rotation cannot depend on a UI callback.
+        let session = self.clone();
+        tokio::spawn(async move { session.complete_restore(scope, remembered).await })
+            .await
+            .map_err(|_| ApiError::new("auth-unavailable"))?
+    }
+
+    async fn complete_restore(
+        &self,
+        scope: Arc<Scope>,
+        remembered: RememberedSession,
+    ) -> ApiResult<SessionStatus> {
+        let _guard = LoginGuard {
+            session: self,
+            scope: scope.clone(),
+        };
+        let result = self
+            .refresh_wire(&scope, Some(&remembered.refresh_token))
+            .await;
+        let mut current = self.current();
+        current.require(&scope)?;
+        match result {
+            Ok(tokens) => {
+                current.identity = Some(Self::identity(&remembered.account));
+                current.remember = true;
+                current.restoring = false;
+                self.persist_rotation(&mut current, &tokens);
+                current.tokens = Some(Arc::new(tokens));
+                current.phase = Phase::Active;
+                Ok(current.status())
+            }
+            Err(error) if error.code == "expired" => {
+                current.reset(Phase::Expired);
+                self.clear_remembered()?;
+                Err(error)
+            }
+            Err(error) if error.code == "permission" => Err(error),
+            Err(_) => Err(ApiError::new("auth-unavailable")),
+        }
     }
 
     async fn wire(
@@ -407,12 +614,17 @@ impl Session {
     }
 
     pub async fn login(&self, username: &str, password: &str) -> ApiResult<SessionStatus> {
+        self.login_with_remember(username, password, false).await
+    }
+
+    pub async fn login_with_remember(
+        &self,
+        username: &str,
+        password: &str,
+        remember: bool,
+    ) -> ApiResult<SessionStatus> {
         let account = username.trim();
-        if account.is_empty()
-            || account.encode_utf16().count() > 256
-            || has_control(account)
-            || password.is_empty()
-            || password.encode_utf16().count() > 4096
+        if !valid_account(account) || password.is_empty() || password.encode_utf16().count() > 4096
         {
             return Err(ApiError::new("invalid-input"));
         }
@@ -421,12 +633,13 @@ impl Session {
             if !matches!(current.phase, Phase::SignedOut | Phase::Expired) {
                 return Err(ApiError::new("busy"));
             }
-            let scope = Arc::new(Scope {
-                transport: (self.0.factory)()?,
-                cancelled: watch::channel(false).0,
-            });
+            if !remember {
+                self.clear_remembered()?;
+            }
+            let scope = self.new_scope()?;
             current.reset(Phase::SigningIn);
             current.scope = Some(scope.clone());
+            current.remember = remember && self.0.remember_store.is_some();
             scope
         };
         let _guard = LoginGuard {
@@ -459,14 +672,11 @@ impl Session {
             }
             let tokens =
                 parse_tokens(&decode(&response, MAX_AUTH_RESPONSE)?, (self.0.now)(), None)?;
-            let key = format!("{:x}", Sha256::digest(format!("{ORIGIN}\0{account}")));
             let mut current = self.current();
             current.require(&scope)?;
+            current.identity = Some(Self::identity(account));
+            self.persist_rotation(&mut current, &tokens);
             current.tokens = Some(Arc::new(tokens));
-            current.identity = Some(Identity {
-                account: account.into(),
-                key,
-            });
             current.phase = Phase::Active;
             return Ok(current.status());
         }
@@ -493,7 +703,7 @@ impl Session {
         let scope = scope.clone();
         // An individual caller may be dropped. The generation owns the flight until it completes or is cancelled.
         tokio::spawn(async move {
-            let result = session.refresh_wire(&scope, &token).await;
+            let result = session.refresh_wire(&scope, token.refresh.as_deref()).await;
             let mut current = session.current();
             let outcome = if !current.matches(&scope) {
                 Err(ApiError::new("cancelled"))
@@ -501,6 +711,7 @@ impl Session {
                 current.flight = None;
                 match result {
                     Ok(tokens) => {
+                        session.persist_rotation(&mut current, &tokens);
                         let tokens = Arc::new(tokens);
                         current.tokens = Some(tokens.clone());
                         current.rejected = false;
@@ -508,6 +719,11 @@ impl Session {
                         Ok(tokens)
                     }
                     Err(error) if error.code == "expired" => {
+                        if current.remember {
+                            // An explicit refresh rejection is definitive. The vault can report a
+                            // storage failure on a later explicit clear if the file is unwritable.
+                            let _ = session.clear_remembered();
+                        }
                         current.reset(Phase::Expired);
                         Err(error)
                     }
@@ -537,9 +753,13 @@ impl Session {
         Ok(Renewal::Pending(flight))
     }
 
-    async fn refresh_wire(&self, scope: &Arc<Scope>, token: &Tokens) -> ApiResult<Tokens> {
+    async fn refresh_wire(
+        &self,
+        scope: &Arc<Scope>,
+        previous_refresh: Option<&str>,
+    ) -> ApiResult<Tokens> {
         let mut url = endpoint_url(REFRESH_PATH)?;
-        let (accept, body) = if let Some(refresh) = &token.refresh {
+        let (accept, body) = if let Some(refresh) = previous_refresh {
             url.set_query(Some(&refresh_query(refresh)));
             if url.query().is_some_and(|query| query.len() + 1 > MAX_QUERY) {
                 return Err(ApiError::new("size"));
@@ -570,7 +790,7 @@ impl Session {
             200..=299 => parse_tokens(
                 &decode(&response, MAX_AUTH_RESPONSE)?,
                 (self.0.now)(),
-                Some(token),
+                previous_refresh,
             ),
             _ => Err(ApiError::new("auth-unavailable")),
         }
@@ -818,6 +1038,13 @@ mod tests {
     }
 
     fn fixture(replies: Vec<Reply>) -> (Session, Arc<Mock>, Arc<AtomicU64>) {
+        remembered_fixture(replies, None)
+    }
+
+    fn remembered_fixture(
+        replies: Vec<Reply>,
+        store: Option<Arc<dyn RememberStore>>,
+    ) -> (Session, Arc<Mock>, Arc<AtomicU64>) {
         let mock = Arc::new(Mock {
             calls: Mutex::default(),
             replies: Mutex::new(replies.into()),
@@ -836,9 +1063,68 @@ mod tests {
             }),
             Box::new(move || clock.load(SeqCst) as f64),
             Box::new(move || monotonic.load(SeqCst) as f64),
+            store,
         )
         .unwrap();
         (session, mock, time)
+    }
+
+    #[derive(Default)]
+    struct Vault {
+        entry: Mutex<Option<RememberedSession>>,
+        writes: AtomicUsize,
+        fail_save: std::sync::atomic::AtomicBool,
+    }
+
+    impl Vault {
+        fn seed(&self, device: &str) {
+            *self.entry.lock().unwrap() = Some(
+                RememberedSession::new("Operator".into(), device.into(), REFRESH.into()).unwrap(),
+            );
+        }
+
+        fn token(&self) -> Option<String> {
+            self.entry
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|entry| entry.refresh_token().to_owned())
+        }
+    }
+
+    impl RememberStore for Vault {
+        fn load(&self) -> ApiResult<Option<RememberedSession>> {
+            self.entry
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|entry| {
+                    RememberedSession::new(
+                        entry.account().to_owned(),
+                        entry.device_id().to_owned(),
+                        entry.refresh_token().to_owned(),
+                    )
+                })
+                .transpose()
+        }
+
+        fn save(&self, entry: &RememberedSession) -> ApiResult<()> {
+            self.writes.fetch_add(1, SeqCst);
+            if self.fail_save.load(SeqCst) {
+                return Err(ApiError::new("file"));
+            }
+            *self.entry.lock().unwrap() = Some(RememberedSession::new(
+                entry.account().to_owned(),
+                entry.device_id().to_owned(),
+                entry.refresh_token().to_owned(),
+            )?);
+            Ok(())
+        }
+
+        fn clear(&self) -> ApiResult<()> {
+            *self.entry.lock().unwrap() = None;
+            Ok(())
+        }
     }
 
     fn response(status: u16, body: Value) -> WireResponse {
@@ -877,6 +1163,192 @@ mod tests {
             query: BTreeMap::new(),
             body: json!({ "Id": 10 }),
         }
+    }
+
+    #[tokio::test]
+    async fn opted_in_session_restores_with_refresh_only_on_a_fresh_generation() {
+        let vault = Arc::new(Vault::default());
+        let (day, first, clock) = remembered_fixture(
+            vec![
+                ok(auth(&jwt(FIRST, NOW + 120), Some(REFRESH))),
+                ok(auth(NEXT, Some(ROTATED))),
+            ],
+            Some(vault.clone()),
+        );
+        let status = day
+            .login_with_remember(" Operator ", PASSWORD, true)
+            .await
+            .unwrap();
+        let entry = vault.load().unwrap().unwrap();
+        assert_eq!(
+            (entry.account(), entry.device_id(), entry.refresh_token()),
+            ("Operator", "synthetic-device", REFRESH)
+        );
+        clock.store(NOW + 61, SeqCst);
+        day.tick().await.unwrap();
+        assert_eq!(vault.token().as_deref(), Some(ROTATED));
+        assert_eq!(first.factories.load(SeqCst), 1);
+        drop(day);
+        assert_eq!(vault.token().as_deref(), Some(ROTATED));
+
+        let (fresh, reply) = oneshot::channel();
+        let (next_day, next, _) = remembered_fixture(
+            vec![Reply::Later(reply), ok(json!({"result":"available"}))],
+            Some(vault.clone()),
+        );
+        let restoring = tokio::spawn({
+            let session = next_day.clone();
+            async move { session.restore().await }
+        });
+        next.reached(1).await;
+        assert_eq!(next_day.status().state, "signing-in");
+        assert!(next_day.status().account.is_none());
+        error(next_day.request(spec(RequestKind::Read)).await, "busy");
+        {
+            let req = &next.calls.lock().unwrap()[0];
+            assert_eq!(req.url.path(), REFRESH_PATH);
+            assert_eq!(
+                req.url.query(),
+                Some("refreshToken=synthetic-rotated-refresh")
+            );
+            assert_eq!(req.accept, AUTH_JSON);
+            assert!(req.body.is_none() && req.bearer.is_none());
+        }
+        fresh
+            .send(response(200, auth(FIRST, None)))
+            .ok()
+            .expect("restore still awaiting exchange");
+        let restored = restoring.await.unwrap().unwrap();
+        assert_eq!(restored.account, status.account);
+        assert_eq!(restored.key, status.key);
+        assert_eq!(restored.state, "active");
+        assert_eq!(
+            next_day.request(spec(RequestKind::Read)).await.unwrap(),
+            json!({"result":"available"})
+        );
+        assert_eq!(next.calls.lock().unwrap()[1].bearer.as_deref(), Some(FIRST));
+        assert_eq!(next.factories.load(SeqCst), 1);
+        assert_eq!(vault.token().as_deref(), Some(ROTATED));
+        next_day.logout().await.unwrap();
+        assert!(vault.token().is_none());
+    }
+
+    #[tokio::test]
+    async fn restore_clear_is_definitive_only_and_device_mismatch_never_dispatches() {
+        let vault = Arc::new(Vault::default());
+        vault.seed("synthetic-device");
+        let (session, mock, _) = remembered_fixture(
+            vec![status(503), status(403), status(401)],
+            Some(vault.clone()),
+        );
+        error(session.restore().await, "auth-unavailable");
+        assert_eq!(session.status().state, "signed-out");
+        assert_eq!(vault.token().as_deref(), Some(REFRESH));
+        error(session.restore().await, "permission");
+        assert_eq!(vault.token().as_deref(), Some(REFRESH));
+        error(session.restore().await, "expired");
+        assert_eq!(session.status().state, "expired");
+        assert!(vault.token().is_none());
+        vault.seed("different-device");
+        assert_ne!(session.restore().await.unwrap().state, "active");
+        assert!(vault.token().is_none());
+        assert_eq!(mock.calls.lock().unwrap().len(), 3);
+        assert_eq!(mock.factories.load(SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn logout_and_opt_out_cannot_be_resurrected_by_a_late_response() {
+        let vault = Arc::new(Vault::default());
+        vault.seed("synthetic-device");
+        let (late_restore, pending_restore) = oneshot::channel();
+        let (late_refresh, pending_refresh) = oneshot::channel();
+        let (session, mock, clock) = remembered_fixture(
+            vec![
+                Reply::Later(pending_restore),
+                ok(auth(&jwt(FIRST, NOW + 120), Some(REFRESH))),
+                Reply::Later(pending_refresh),
+            ],
+            Some(vault.clone()),
+        );
+        let restore = tokio::spawn({
+            let session = session.clone();
+            async move { session.restore().await }
+        });
+        mock.reached(1).await;
+        session.logout().await.unwrap();
+        let _ = late_restore.send(response(200, auth(FIRST, Some(ROTATED))));
+        error(restore.await.unwrap(), "cancelled");
+        assert_eq!(session.status().state, "signed-out");
+        assert!(vault.token().is_none());
+        session
+            .login_with_remember("Operator", PASSWORD, true)
+            .await
+            .unwrap();
+        clock.store(NOW + 61, SeqCst);
+        let refresh = tokio::spawn({
+            let session = session.clone();
+            async move { session.tick().await }
+        });
+        mock.reached(3).await;
+        session.forget_remembered().await.unwrap();
+        let _ = late_refresh.send(response(200, auth(NEXT, Some(ROTATED))));
+        refresh.await.unwrap().unwrap();
+        assert_eq!(session.status().state, "active");
+        assert!(vault.token().is_none());
+        assert_eq!(vault.writes.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn active_refresh_rejection_clears_but_transient_failure_preserves_rotation() {
+        let vault = Arc::new(Vault::default());
+        let (session, _, clock) = remembered_fixture(
+            vec![
+                ok(auth(&jwt(FIRST, NOW + 120), Some(REFRESH))),
+                status(503),
+                status(400),
+            ],
+            Some(vault.clone()),
+        );
+        session
+            .login_with_remember("Operator", PASSWORD, true)
+            .await
+            .unwrap();
+        clock.store(NOW + 61, SeqCst);
+        error(session.tick().await, "auth-unavailable");
+        assert_eq!(vault.token().as_deref(), Some(REFRESH));
+        clock.store(NOW + 122, SeqCst);
+        error(session.tick().await, "expired");
+        assert_eq!(session.status().state, "expired");
+        assert!(vault.token().is_none());
+    }
+
+    #[tokio::test]
+    async fn compatibility_login_is_opt_out_and_vault_write_failure_clears_old_entry() {
+        let vault = Arc::new(Vault::default());
+        vault.seed("synthetic-device");
+        let (session, _, _) =
+            remembered_fixture(vec![ok(auth(FIRST, Some(ROTATED)))], Some(vault.clone()));
+        assert_eq!(
+            session.login("Operator", PASSWORD).await.unwrap().state,
+            "active"
+        );
+        assert!(vault.token().is_none());
+        assert_eq!(vault.writes.load(SeqCst), 0);
+        session.logout().await.unwrap();
+        vault.seed("synthetic-device");
+        vault.fail_save.store(true, SeqCst);
+        let (session, _, _) =
+            remembered_fixture(vec![ok(auth(FIRST, Some(ROTATED)))], Some(vault.clone()));
+        assert_eq!(
+            session
+                .login_with_remember("Different", PASSWORD, true)
+                .await
+                .unwrap()
+                .state,
+            "active"
+        );
+        assert!(vault.token().is_none());
+        assert_eq!(vault.writes.load(SeqCst), 1);
     }
 
     async fn login(session: &Session) -> SessionStatus {

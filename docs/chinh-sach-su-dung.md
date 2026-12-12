@@ -9,6 +9,8 @@ Chỉ dành cho người được đơn vị cấp quyền xử lý hồ sơ tr�
 
 Ứng dụng cũng gửi yêu cầu đọc thông tin phát hành công khai trên GitHub để kiểm tra cập nhật. Yêu cầu này không gửi hồ sơ, thông tin đăng nhập hay token Medinet. Người dùng tự quyết định việc tải và mở bản mới.
 
+Nếu người dùng bật **Giữ đăng nhập trên máy này**, app lưu mã gia hạn phiên và thông tin gắn phiên với tài khoản/thiết bị, mã hóa cục bộ bằng DPAPI theo tài khoản Windows. Không lưu mật khẩu, access token hoặc cookie. Chỉ bật trên tài khoản Windows cá nhân. Đăng xuất sẽ xóa phiên đã lưu; đóng cửa sổ thì không xóa nếu đã bật tùy chọn.
+
 ## Căn cứ tham chiếu tại Việt Nam
 
 - [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 — bản PDF Chính phủ](https://datafiles.chinhphu.vn/cpp/files/vbpq/2025/7/91-2025-qh15.pdf): xem nghĩa vụ xử lý dữ liệu đúng mục đích, căn cứ xử lý, bảo mật và quyền của chủ thể dữ liệu.

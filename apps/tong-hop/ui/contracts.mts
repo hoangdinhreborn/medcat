@@ -23,7 +23,8 @@ export type DesktopApi = {
   checkUpdate(): Promise<Result<UpdateInfo>>;
   openUpdate(input: {version: string}): Promise<Result<void>>;
   state(): Promise<Result<Snapshot>>;
-  login(input: { username: string; password: string; policyAccepted: boolean }): Promise<Result<void>>;
+  login(input: { username: string; password: string; policyAccepted: boolean; remember: boolean }): Promise<Result<void>>;
+  restoreSession(): Promise<Result<void>>;
   logout(): Promise<Result<void>>;
   pickFile(): Promise<Result<PickedFile | null>>;
   preview(input: PreviewInput): Promise<Result<void>>;

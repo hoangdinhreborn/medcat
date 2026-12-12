@@ -101,6 +101,18 @@ impl Auth for MockTransport {
         Ok(next)
     }
 
+    async fn restore_session(&self) -> ApiResult<SessionStatus> {
+        assert_eq!(self.status().state, "signed-out");
+        let restored = SessionStatus {
+            state: "active".into(),
+            account: Some(A.into()),
+            expires_at: None,
+            key: Some(fingerprint(A.as_bytes())),
+        };
+        *self.status.lock().unwrap() = restored.clone();
+        Ok(restored)
+    }
+
     async fn logout(&self) -> ApiResult<()> {
         *self.status.lock().unwrap() = signed_out();
         Ok(())
@@ -280,7 +292,8 @@ async fn close_pauses_after_current_row_restart_shows_history_and_runs_only_pend
         "invalid-input"
     );
     morning.logout().await.unwrap();
-    login(&morning, A).await;
+    morning.restore_session().await.unwrap();
+    assert_eq!(morning.snapshot().session.account.as_deref(), Some(A));
 
     let history = morning.history().unwrap();
     assert_eq!(history.len(), 1);

@@ -1,10 +1,10 @@
-//! Privileged Medinet session and HTTP boundary. Credentials never leave this module.
+//! Privileged Medinet session and HTTP boundary. Credentials never reach the renderer.
 
 mod api;
 mod auth;
 
 pub use api::{Medinet, RequestKind, RequestSpec};
-pub use auth::{Session, SessionStatus};
+pub use auth::{RememberStore, RememberedSession, Session, SessionStatus};
 
 use serde::Serialize;
 

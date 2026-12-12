@@ -49,6 +49,8 @@ struct Login {
     password: String,
     #[serde(default)]
     policy_accepted: bool,
+    #[serde(default)]
+    remember: bool,
 }
 
 fn checked_login(payload: Value) -> ApiResult<Login> {
@@ -217,8 +219,10 @@ async fn medinet(
         }
         "login" => {
             let x = checked_login(payload)?;
-            jobs.login(&x.username, &x.password).await?;
+            jobs.login_remembered(&x.username, &x.password, x.remember)
+                .await?;
         }
+        "restoreSession" => jobs.restore_session().await?,
         "logout" => jobs.logout().await?,
         "pickFile" => {
             let owner = jobs.account_key()?;
@@ -359,7 +363,9 @@ pub fn run() {
             let base = app.path().app_local_data_dir()?;
             fs::create_dir_all(&base)?;
             let store = Store::open(&base.join("jobs.sqlite3"))?;
-            let session = Arc::new(Session::new(device_id(&base))?);
+            let device = device_id(&base);
+            let vault = crate::remember_vault::RememberVault::open(&base)?;
+            let session = Arc::new(Session::new_with_remember_store(device, Arc::new(vault))?);
             let handle = app.handle().clone();
             let jobs = Arc::new(Controller::new(session, store, move || {
                 if let Some(controller) = handle.try_state::<Arc<Controller>>()

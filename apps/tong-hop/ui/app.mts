@@ -71,6 +71,7 @@ let tool: Tool = 'lookup';
 let snapshot: Snapshot | undefined;
 let updates = 0;
 let busy = '';
+let restoringSession = true;
 let owner: string | undefined;
 let confirmAction: (() => void) | undefined;
 let dialogOpener: HTMLElement | null = null;
@@ -130,7 +131,9 @@ async function perform<T>(task: string, call: () => Promise<Result<T>>, success?
   try {
     const result = await call();
     if (result.ok) success?.(result.value);
-    else if (where === 'login' || (tool === origin && visibleView === 'work')) {
+    else if (task === 'logout' && result.error.code === 'storage') {
+      alertAt(visibleView === 'work' ? 'work' : 'login', 'Đã đóng phiên này nhưng không xóa được phiên lưu trên Windows. Không dùng chung tài khoản Windows này; hãy báo quản trị viên.');
+    } else if (where === 'login' || (tool === origin && visibleView === 'work')) {
       // These codes carry only curated application copy from the main process.
       const {code, message} = result.error;
       const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || (code === 'file' && task === 'export')) ? message : undefined;
@@ -436,15 +439,18 @@ policyOpen.addEventListener('click', () => { if (!policyDialog.open) policyDialo
 dom('policy-close').addEventListener('click', () => policyDialog.close());
 policyDialog.addEventListener('close', () => { if (!dom('login-view').hidden) policyOpen.focus(); });
 const policyAccepted = dom<HTMLInputElement>('policy-accepted');
+const rememberLogin = dom<HTMLInputElement>('remember-login');
+rememberLogin.checked = false;
 policyAccepted.addEventListener('change', render);
 dom<HTMLFormElement>('login-form').addEventListener('submit', event => {
   event.preventDefault();
-  if (busy || !snapshot) return;
+  if (busy || restoringSession || !snapshot) return;
   const username = dom<HTMLInputElement>('username').value.trim();
   const password = passwordField.value;
   if (!username || !password) { alertAt('login', 'Nhập tên đăng nhập và mật khẩu để tiếp tục.'); return; }
   if (!policyAccepted.checked) { alertAt('login', 'Hãy đọc và xác nhận chính sách trước khi đăng nhập.'); policyAccepted.focus(); return; }
-  void perform('login', () => api.login({username, password, policyAccepted: true}));
+  const remember = rememberLogin.checked;
+  void perform('login', () => api.login({username, password, policyAccepted: true, remember}));
   passwordField.value = '';
 });
 dom('signout').addEventListener('click', () => {
@@ -1026,14 +1032,15 @@ function render() {
       if (dialog.open) dialog.close('cancel');
       if (exportDialog.open) exportDialog.close();
       policyAccepted.checked = false;
+      rememberLogin.checked = false;
       dom<HTMLInputElement>('username').focus();
     }
   }
   if (!showWork) {
     text(dom('login-description'), session?.state === 'expired' ? 'Phiên đã hết hạn. Đăng nhập lại để tiếp tục công việc.' : 'Sử dụng tài khoản Medinet của bạn để tiếp tục.');
-    policyAccepted.disabled = session?.state === 'signing-in' || busy === 'login';
-    signIn.disabled = !session || !policyAccepted.checked || session.state === 'signing-in' || Boolean(busy);
-    text(signIn, session?.state === 'signing-in' || busy === 'login' ? 'Đang đăng nhập…' : 'Đăng nhập');
+    policyAccepted.disabled = rememberLogin.disabled = restoringSession || session?.state === 'signing-in' || busy === 'login';
+    signIn.disabled = !session || !policyAccepted.checked || policyAccepted.disabled || Boolean(busy);
+    text(signIn, restoringSession ? 'Đang kiểm tra phiên…' : session?.state === 'signing-in' || busy === 'login' ? 'Đang đăng nhập…' : 'Đăng nhập');
     return;
   }
   const accountName = dom('account-name');
@@ -1085,12 +1092,20 @@ async function init() {
   try {
     const unsubscribe = api.onChange(value => { updates++; accept(value); });
     window.addEventListener('pagehide', unsubscribe, {once: true});
+    const restored = typeof api.restoreSession === 'function' ? await api.restoreSession() : undefined;
+    restoringSession = false;
+    if (restored && !restored.ok) {
+      if (restored.error.code === 'storage') alertAt('login', 'Không đọc được phiên đã lưu. Hãy đăng nhập lại.');
+      else if (restored.error.code !== 'expired') alertAt('login', 'Chưa khôi phục được phiên. Hãy kiểm tra kết nối hoặc đăng nhập lại.');
+    }
     const sent = updates;
     const initial = await api.state();
     if (updates !== sent) return;
     if (initial.ok) accept(initial.value);
     else { main.setAttribute('aria-busy', 'false'); alertAt('login', outcome(initial.error.code)); }
   } catch {
+    restoringSession = false;
+    if (snapshot) render();
     main.setAttribute('aria-busy', 'false');
     alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng Medinet Tổng hợp.');
   }

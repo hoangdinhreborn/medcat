@@ -50,6 +50,20 @@ fn text_error(error: &ApiError) -> String {
 pub trait Auth: Medinet {
     fn status(&self) -> SessionStatus;
     async fn login(&self, user: &str, pass: &str) -> ApiResult<SessionStatus>;
+    async fn login_remembered(
+        &self,
+        user: &str,
+        pass: &str,
+        remember: bool,
+    ) -> ApiResult<SessionStatus> {
+        if remember {
+            return Err(ApiError::new("invalid-input"));
+        }
+        self.login(user, pass).await
+    }
+    async fn restore_session(&self) -> ApiResult<SessionStatus> {
+        Ok(self.status())
+    }
     async fn logout(&self) -> ApiResult<()>;
     async fn focus(&self) -> ApiResult<()>;
 }
@@ -60,6 +74,17 @@ impl Auth for Session {
     }
     async fn login(&self, user: &str, pass: &str) -> ApiResult<SessionStatus> {
         Session::login(self, user, pass).await
+    }
+    async fn login_remembered(
+        &self,
+        user: &str,
+        pass: &str,
+        remember: bool,
+    ) -> ApiResult<SessionStatus> {
+        self.login_with_remember(user, pass, remember).await
+    }
+    async fn restore_session(&self) -> ApiResult<SessionStatus> {
+        self.restore().await
     }
     async fn logout(&self) -> ApiResult<()> {
         Session::logout(self).await
@@ -216,6 +241,19 @@ impl Controller {
         }
     }
     pub async fn login(&self, user: &str, pass: &str) -> ApiResult<()> {
+        self.login_remembered(user, pass, false).await
+    }
+    pub async fn login_remembered(&self, user: &str, pass: &str, remember: bool) -> ApiResult<()> {
+        self.enter_session(self.session.login_remembered(user, pass, remember))
+            .await
+    }
+    pub async fn restore_session(&self) -> ApiResult<()> {
+        self.enter_session(self.session.restore_session()).await
+    }
+    async fn enter_session(
+        &self,
+        authentication: impl std::future::Future<Output = ApiResult<SessionStatus>>,
+    ) -> ApiResult<()> {
         {
             let mut s = self.state();
             Self::idle(&s)?;
@@ -223,8 +261,10 @@ impl Controller {
         }
         let _done = ChangeGuard(self);
         self.publish();
-        let auth = self.session.login(user, pass).await?;
-        let owner = auth.key.ok_or_else(signed_out)?;
+        let auth = authentication.await?;
+        let Some(owner) = auth.key.filter(|_| auth.state == "active") else {
+            return Ok(());
+        };
         let drafts = match self.store.list_runs(&owner) {
             Ok(list) => list
                 .into_iter()

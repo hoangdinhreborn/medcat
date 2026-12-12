@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "medinet-tong-hop"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
