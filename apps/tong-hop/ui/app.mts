@@ -485,7 +485,7 @@ function drawUpdate() {
   withButton('update-install', !newest || !data?.installable, checkingUpdate || installingUpdate);
   withButton('update-close', false, installingUpdate);
   updateProgress.hidden = !installingUpdate || updatePhase !== 'downloading';
-  text(updateStatus, installingUpdate ? (updatePhase === 'installing' ? 'Phiên bản đã xác minh. Đang chuyển sang bộ cài…' : 'Đang tải và xác minh bản cập nhật…') : updateFailure || (checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: Medinet Tổng hợp ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.'));
+  text(updateStatus, installingUpdate ? (updatePhase === 'installing' ? 'Phiên bản đã xác minh. Đang chuyển sang bộ cài…' : 'Đang tải và xác minh bản cập nhật…') : updateFailure || (checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: MedCat ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.'));
 }
 async function checkForUpdate() {
   if (checkingUpdate || installingUpdate || typeof api?.checkUpdate !== 'function') return;
@@ -1263,7 +1263,7 @@ function accept(value: Snapshot) {
 }
 async function init() {
   bindForm();
-  if (!api) { main.setAttribute('aria-busy', 'false'); alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng Medinet Tổng hợp.'); return; }
+  if (!api) { main.setAttribute('aria-busy', 'false'); alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng MedCat.'); return; }
   try {
     const unsubscribe = api.onChange(value => { updates++; accept(value); });
     window.addEventListener('pagehide', unsubscribe, {once: true});
@@ -1282,7 +1282,7 @@ async function init() {
     restoringSession = false;
     if (snapshot) render();
     main.setAttribute('aria-busy', 'false');
-    alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng Medinet Tổng hợp.');
+    alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng MedCat.');
   }
 }
 void init();

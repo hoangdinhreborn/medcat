@@ -224,7 +224,7 @@ impl Page {
             MARGIN,
             23.0,
             8.0,
-            &format!("Medinet Tổng hợp  ·  Trang {number}"),
+            &format!("MedCat  ·  Trang {number}"),
         )?;
         content
             .set_fill_gray(0.93)
@@ -357,7 +357,7 @@ pub(super) fn encode(report: &Report) -> ApiResult<Vec<u8>> {
     pdf.pages(PAGES).count(kids.len() as i32).kids(kids);
     pdf.document_info(INFO)
         .title(TextStr(report.title))
-        .creator(TextStr("Medinet Tổng hợp"))
+        .creator(TextStr("MedCat"))
         .pair(Name(b"EmbeddedFontLicense"), TextStr(FONT_LICENSE));
     font.write(&mut pdf);
     Ok(pdf.finish())

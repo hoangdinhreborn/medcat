@@ -1,4 +1,6 @@
-# Phát hành Medinet Tổng hợp với cập nhật trong app
+# Phát hành MedCat với cập nhật trong app
+
+MedCat là tên mới của Medinet Tổng hợp. Không đổi `productName` nội bộ của NSIS, `identifier`, tên executable, URL tài sản hay tag kênh updater: các bản đã cài dùng những giá trị này để cập nhật tại chỗ và đọc lại dữ liệu. Tên hiển thị cửa sổ, mục ứng dụng đã cài và lối tắt Start Menu dùng MedCat; một số tiêu đề kỹ thuật của bộ cài cũ vẫn có thể ghi Medinet Tổng hợp.
 
 ## Trước bản cài có ký đầu tiên
 

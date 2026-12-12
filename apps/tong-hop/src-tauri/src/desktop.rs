@@ -524,7 +524,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 app.dialog()
                     .message("Medinet đang bàn giao cho trình cài đặt. Chờ cài đặt xong; nếu chưa mở lại, hãy thử sau hai phút.")
-                    .title("Medinet Tổng hợp · Cập nhật")
+                    .title("MedCat · Cập nhật")
                     .show(move |_| handle.exit(0));
                 return Ok(());
             }

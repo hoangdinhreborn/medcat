@@ -6,7 +6,7 @@
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.6](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.6) |
+| **MedCat** (trước đây là Medinet Tổng hợp) | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.6](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.6) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với Tổng hợp

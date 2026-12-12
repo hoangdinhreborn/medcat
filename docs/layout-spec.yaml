@@ -1,5 +1,5 @@
 meta:
-  product: Medinet Tổng hợp 2.0
+  product: MedCat
   screen: operations-workbench
   source: hybrid
   viewport_min: 620
@@ -17,8 +17,8 @@ regions:
         justify: between
         gap: 16
         children:
-          - { el: image, asset: apps/tong-hop/ui/app-icon.svg, purpose: owl_brand, decorative: true, size: 40 }
-          - { el: text, role: h4, value: Medinet Tổng hợp }
+          - { el: image, asset: apps/tong-hop/src-tauri/icons/icon.png, purpose: cat_brand, decorative: true, size: 40 }
+          - { el: text, role: h4, value: MedCat }
           - { el: text, role: caption, value: 'Tác giả: hoangdinhreborn' }
           - { el: button, shape: ghost, intent: neutral, action: open(update), badge: update.available }
           - { el: button, shape: ghost, intent: neutral, action: open(coffee) }

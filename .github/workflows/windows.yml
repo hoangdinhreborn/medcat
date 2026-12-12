@@ -279,7 +279,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view -- "$RELEASE_TAG" >/dev/null; then
-            gh release create --draft --verify-tag --title "Medinet Tổng hợp ${RELEASE_TAG#tong-hop-}" \
+            gh release create --draft --verify-tag --title "MedCat ${RELEASE_TAG#tong-hop-}" \
               --notes-file "$MEDINET_RELEASE_NOTES" -- "$RELEASE_TAG" "out/$RELEASE_FILE" "out/$RELEASE_FILE.sig"
           fi
           mkdir -p downloaded
