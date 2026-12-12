@@ -1,5 +1,5 @@
 import './bridge.mjs';
-import type { DesktopApi, HistoryInfo, JobView, PickedFile, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
+import type { DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
 
 declare global { interface Window { medinet: DesktopApi } }
 
@@ -55,6 +55,9 @@ const resultBody = dom<HTMLTableSectionElement>('result-body');
 const progress = dom<HTMLProgressElement>('progress');
 const dialog = dom<HTMLDialogElement>('safety-dialog');
 const exportDialog = dom<HTMLDialogElement>('export-dialog');
+const preflightDialog = dom<HTMLDialogElement>('preflight-dialog');
+const compareDialog = dom<HTMLDialogElement>('compare-dialog');
+let continueAfterCheck: (() => void) | undefined;
 const confirmButton = dom<HTMLButtonElement>('safety-confirm');
 const cancelButton = dom<HTMLButtonElement>('safety-cancel');
 const signIn = dom<HTMLButtonElement>('signin');
@@ -136,7 +139,7 @@ async function perform<T>(task: string, call: () => Promise<Result<T>>, success?
     } else if (where === 'login' || (tool === origin && visibleView === 'work')) {
       // These codes carry only curated application copy from the main process.
       const {code, message} = result.error;
-      const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || (code === 'file' && task === 'export')) ? message : undefined;
+      const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || ((code === 'file' || code === 'retry-unavailable') && task === 'export')) ? message : undefined;
       alertAt(where, detail || outcome(code));
     }
   } catch {
@@ -238,6 +241,7 @@ function updateForm() {
   withButton('pick-file', false, setupBusy, f.file ? 'Đổi tệp' : 'Chọn tệp');
   withButton('remove-file', !f.file, setupBusy);
   withButton('download-template', false, setupBusy);
+  withButton('check-source', false, setupBusy || (!f.file && !((tool === 'lookup' || tool === 'workplace') && f.list.trim())), busy === 'preflight' ? 'Đang kiểm tra…' : 'Kiểm tra dữ liệu');
   withButton('previous', stepOne, setupBusy);
   const draftExists = Boolean(snapshot?.drafts[tool]);
   finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists));
@@ -299,6 +303,47 @@ function stepTo(value: 1 | 2) {
   updateForm();
   (value === 1 ? dates.from : tool === 'workplace' ? workplace : sample).focus();
 }
+function previewInput(): PreviewInput {
+  const f = forms[tool];
+  const input: PreviewInput = {tool, from: isoDate(f.from) ?? '', to: isoDate(f.to) ?? ''};
+  if (f.file) input.fileId = f.file.id;
+  if ((tool === 'lookup' || tool === 'workplace') && f.list.trim()) input.list = f.list;
+  if (tool !== 'workplace') input.sample = f.sample;
+  else { if (f.workplace) input.workplace = Number(f.workplace); input.all = f.all; }
+  if (tool === 'cls') input.refuseBlanks = f.refuseBlanks;
+  return input;
+}
+function showPreflight(report: Preflight, next?: () => void) {
+  const issues = dom('preflight-issues');
+  issues.replaceChildren(...report.issues.map(issue => {
+    const row = document.createElement('li');
+    const where = issue.source === 'file' ? 'Tệp' : 'Danh sách dán';
+    text(row, `${issue.severity === 'error' ? 'Lỗi' : 'Lưu ý'} · ${where}${issue.line != null ? `, dòng ${issue.line}` : ''}: ${issue.message}`);
+    return row;
+  }));
+  issues.hidden = !report.issues.length;
+  dom('preflight-more').hidden = !report.issuesTruncated;
+  const counts = `${number.format(report.validRows)}/${number.format(report.totalRows)} dòng hợp lệ · ${number.format(report.errorCount)} lỗi · ${number.format(report.warningCount)} lưu ý`;
+  text(dom('preflight-summary'), report.skippedRows ? `${counts} · ${number.format(report.skippedRows)} dòng trùng được bỏ qua` : counts);
+  continueAfterCheck = report.valid ? next : undefined;
+  withButton('preflight-continue', !continueAfterCheck);
+  if (!preflightDialog.open) preflightDialog.showModal();
+}
+dom('preflight-close').addEventListener('click', () => preflightDialog.close());
+preflightDialog.addEventListener('close', () => { if (!preflightDialog.open) continueAfterCheck = undefined; });
+dom('preflight-continue').addEventListener('click', () => {
+  const next = continueAfterCheck;
+  continueAfterCheck = undefined;
+  preflightDialog.close();
+  next?.();
+});
+dom('check-source').addEventListener('click', () => {
+  const input = previewInput();
+  if (!input.fileId && !input.list) return;
+  void perform('preflight', () => api.checkSource(input), report => {
+    if (tool === input.tool && visibleView === 'work' && !historyOpen) showPreflight(report);
+  });
+});
 function submitPreview(input: PreviewInput) {
   const sourceTool = input.tool;
   void perform('preview', () => api.preview(input), () => {
@@ -316,17 +361,20 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
   alertAt('work');
   if (f.step === 1) { stepTo(2); return; }
   if (tool === 'workplace' && !f.workplace) { alertAt('work', 'Hãy chọn nơi công tác mới.'); workplace.focus(); return; }
-  const input: PreviewInput = {tool, from: isoDate(f.from) ?? '', to: isoDate(f.to) ?? ''};
-  if (f.file) input.fileId = f.file.id;
-  if ((tool === 'lookup' || tool === 'workplace') && f.list.trim()) input.list = f.list;
-  if (tool !== 'workplace') input.sample = f.sample;
-  else { input.workplace = Number(f.workplace); input.all = f.all; }
-  if (tool === 'cls') input.refuseBlanks = f.refuseBlanks;
-  const current = snapshot?.jobs[tool];
-  if (snapshot?.drafts[tool] || current?.phase === 'preparing' || current?.phase === 'running') return;
-  if (current?.phase === 'review') {
-    ask('Thay bản xem trước?', 'Yêu cầu mới sẽ thay thế bản xem trước hiện tại và các lựa chọn phiếu chưa ghi.', 'Tạo yêu cầu mới', 'Giữ bản xem trước', () => submitPreview(input), true);
-  } else submitPreview(input);
+  const input = previewInput();
+  const next = () => {
+    if (tool !== input.tool || visibleView !== 'work' || historyOpen) return;
+    const current = snapshot?.jobs[tool];
+    if (snapshot?.drafts[tool] || current?.phase === 'preparing' || current?.phase === 'running') return;
+    if (current?.phase === 'review') {
+      ask('Thay bản xem trước?', 'Yêu cầu mới sẽ thay thế bản xem trước hiện tại và các lựa chọn phiếu chưa ghi.', 'Tạo yêu cầu mới', 'Giữ bản xem trước', () => submitPreview(input), true);
+    } else submitPreview(input);
+  };
+  void perform('preflight', () => api.checkSource(input), report => {
+    if (tool !== input.tool || visibleView !== 'work' || historyOpen) return;
+    if (report.valid && !report.warningCount) queueMicrotask(next);
+    else showPreflight(report, next);
+  });
 });
 dom('previous').addEventListener('click', () => { alertAt('work'); stepTo(1); });
 for (const key of dateKeys) {
@@ -347,7 +395,7 @@ for (const key of dateKeys) {
     field.focus();
   });
 }
-identityList.addEventListener('input', () => { forms[tool].list = identityList.value; });
+identityList.addEventListener('input', () => { forms[tool].list = identityList.value; updateForm(); });
 sample.addEventListener('change', () => { forms[tool].sample = sample.value; });
 workplace.addEventListener('change', () => { forms[tool].workplace = workplace.value; });
 all.addEventListener('change', () => { forms[tool].all = all.checked; });
@@ -503,6 +551,32 @@ function skeletalResults() {
   }
   resultBody.replaceChildren(fragment);
 }
+function selectedComparison(row: RowView) {
+  const choice = row.choice ?? (row.state !== 'choose' && row.candidates.length === 1 ? row.candidates[0].id : undefined);
+  if (!choice) return undefined;
+  const comparison = row.comparisons?.find(item => item.candidateId === choice);
+  return comparison?.changes.length ? comparison : undefined;
+}
+function showComparison(id: string, rowId: string) {
+  const job = snapshot?.jobs[tool];
+  const row = job?.id === id ? job.rows.find(candidate => candidate.id === rowId) : undefined;
+  if (!row || busy || compareDialog.open) return;
+  const comparison = selectedComparison(row);
+  if (!comparison) return;
+  text(dom('compare-target'), row.candidates.find(candidate => candidate.id === comparison.candidateId)?.label ?? 'Phiếu đã chọn');
+  const table = dom<HTMLTableSectionElement>('compare-rows');
+  table.replaceChildren();
+  for (const change of comparison.changes) {
+    const tr = table.insertRow();
+    const label = document.createElement('th');
+    label.scope = 'row'; text(label, change.field); tr.append(label);
+    text(tr.insertCell(), change.before == null ? 'Chưa xác minh' : change.before || 'Đang trống');
+    text(tr.insertCell(), change.after == null ? 'Xóa giá trị' : change.after || 'Để trống');
+  }
+  compareDialog.showModal();
+}
+dom('compare-close').addEventListener('click', () => compareDialog.close());
+compareDialog.addEventListener('close', () => { if (!compareDialog.open) dom('compare-rows').replaceChildren(); });
 function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   const item = document.createElement('tr');
   item.dataset.rowId = row.id;
@@ -530,7 +604,13 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
     button.addEventListener('click', () => reconcileRow(job.id, row.id, outcome));
     decisions.append(button);
   }
-  item.cells[3].append(select, decisions);
+  const compare = document.createElement('button');
+  compare.type = 'button';
+  compare.className = 'btn btn--ghost row-compare';
+  compare.setAttribute('aria-haspopup', 'dialog');
+  text(compare, 'So sánh');
+  compare.addEventListener('click', () => showComparison(job.id, row.id));
+  item.cells[3].append(select, compare, decisions);
   return item;
 }
 function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
@@ -562,6 +642,10 @@ function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
     }
     if (pendingChoice !== row.id) select.value = row.choice ?? '';
   }
+  const compare = action.querySelector<HTMLButtonElement>('.row-compare')!;
+  compare.hidden = !['review', 'paused'].includes(job.phase) || !['choose', 'ready'].includes(row.state) || !selectedComparison(row);
+  compare.disabled = Boolean(busy);
+  compare.setAttribute('aria-label', `So sánh trước và sau: ${row.label}`);
   const decisions = action.lastElementChild as HTMLElement;
   decisions.hidden = row.state !== 'unknown';
   if (!decisions.hidden) for (const button of decisions.querySelectorAll('button')) {
@@ -676,9 +760,22 @@ function currentExport() {
   return snapshot?.jobs[tool];
 }
 for (const id of ['export', 'history-export']) dom(id).addEventListener('click', () => {
-  if (!busy && !exportDialog.open && canExportReport(currentExport())) exportDialog.showModal();
+  const job = currentExport();
+  if (!busy && !exportDialog.open && canExportReport(job)) {
+    dom('retry-options').hidden = !job?.rows.some(row => row.state === 'failed');
+    exportDialog.showModal();
+  }
 });
 dom('export-close').addEventListener('click', () => exportDialog.close());
+dom('export-retry').addEventListener('click', () => {
+  const job = currentExport();
+  const fromHistory = historyOpen;
+  exportDialog.close();
+  if (!job || !canExportReport(job) || !job.rows.some(row => row.state === 'failed')) return;
+  void perform('export', () => api.exportRetry({jobId: job.id}), saved => {
+    if (saved && historyOpen === fromHistory && currentExport()?.id === job.id) alertAt('work', 'Đã lưu tệp dòng lỗi. Đối chiếu và sửa trước khi mở lô mới.', false);
+  });
+});
 for (const format of ['xlsx', 'pdf', 'csv'] as const) dom(`export-${format}`).addEventListener('click', () => {
   const job = currentExport();
   const fromHistory = historyOpen;
@@ -1036,6 +1133,8 @@ function render() {
     else if (wasWork) {
       if (dialog.open) dialog.close('cancel');
       if (exportDialog.open) exportDialog.close();
+      if (preflightDialog.open) preflightDialog.close();
+      if (compareDialog.open) compareDialog.close();
       policyAccepted.checked = false;
       rememberLogin.checked = false;
       dom<HTMLInputElement>('username').focus();

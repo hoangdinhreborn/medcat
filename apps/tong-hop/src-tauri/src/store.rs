@@ -128,6 +128,12 @@ impl Store {
     }
 
     pub fn verify_source(&self, owner: &str, hash: &str) -> ApiResult<bool> {
+        Ok(self.load_source(owner, hash)?.is_some())
+    }
+
+    /// Return the original bytes only after owner-bound decryption and SHA-256 verification.
+    /// An absent or damaged copy is not a source for a retry export.
+    pub(crate) fn load_source(&self, owner: &str, hash: &str) -> ApiResult<Option<Vec<u8>>> {
         check_owner(owner)?;
         check_hash(hash)?;
         let connection = self.lock()?;
@@ -136,18 +142,18 @@ impl Store {
             .map_err(|_| storage())?;
         let mut results = query.query(params![owner, hash]).map_err(|_| storage())?;
         let Some(row) = results.next().map_err(|_| storage())? else {
-            return Ok(false);
+            return Ok(None);
         };
         let Ok(ciphertext) = blob(row, 0, MAX_SOURCE) else {
-            // A damaged copy must be reselected; never treat it as verified.
-            return Ok(false);
+            return Ok(None);
         };
         Ok(unprotect(
             ciphertext,
             &entropy("source", owner, hash, None),
             MAX_SOURCE,
         )
-        .is_ok_and(|bytes| !bytes.is_empty() && fingerprint(&bytes) == hash))
+        .ok()
+        .filter(|bytes| !bytes.is_empty() && fingerprint(bytes) == hash))
     }
 
     pub fn create_run(&self, header: &RunHeader, rows: &[RunRow]) -> ApiResult<()> {

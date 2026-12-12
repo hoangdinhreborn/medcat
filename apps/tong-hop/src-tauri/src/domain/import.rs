@@ -1,3 +1,5 @@
+#[cfg(any(feature = "desktop", test))]
+use super::Tool;
 use super::{Upload, bad_input};
 use crate::medinet::ApiResult;
 use calamine::{Data, Reader, Sheets, Xls, Xlsx};
@@ -12,7 +14,7 @@ use std::{
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 const MAX_FILE: usize = 15 * 1024 * 1024;
-const MAX_ROWS: usize = 5000;
+pub(super) const MAX_ROWS: usize = 5000;
 const MAX_COLUMNS: usize = 256;
 const MAX_HEADER: usize = 20;
 const NAMES: &[&str] = &[
@@ -61,7 +63,7 @@ pub(super) fn clean(s: &str) -> String {
         .join(" ")
 }
 
-pub(super) fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let no_html = HTML.replace_all(s, "");
     clean(
         &no_html
@@ -95,7 +97,7 @@ pub(super) fn norm(s: &str) -> String {
         .collect()
 }
 
-pub(super) fn identity(s: &str) -> Option<String> {
+pub(crate) fn identity(s: &str) -> Option<String> {
     let s = clean(s);
     let s = s.strip_prefix(['\'', '’']).unwrap_or(&s);
     let s = s
@@ -160,23 +162,24 @@ pub(super) fn today() -> NaiveDate {
 pub(super) fn patient_age(age: &str, birth: &str, today: NaiveDate) -> Option<u32> {
     age_at(age, birth_date(birth), today)
 }
-fn age_at(age: &str, birth: Option<NaiveDate>, today: NaiveDate) -> Option<u32> {
+fn parse_age(age: &str) -> Option<u32> {
     let age = norm(age);
     let age = age
         .strip_suffix(" tuoi")
         .or_else(|| age.strip_suffix(" years"))
         .or_else(|| age.strip_suffix(" year"))
         .unwrap_or(&age);
-    if let Ok(age) = age.parse::<u32>() {
-        if age <= 120 {
-            return Some(age);
-        }
-    }
-    let birth = birth?;
+    age.parse::<u32>().ok().filter(|&age| age <= 120)
+}
+fn birth_age(birth: NaiveDate, today: NaiveDate) -> Option<u32> {
     let diff = today.year()
         - birth.year()
         - i32::from((today.month(), today.day()) < (birth.month(), birth.day()));
     (0..=120).contains(&diff).then_some(diff as u32)
+}
+
+fn age_at(age: &str, birth: Option<NaiveDate>, today: NaiveDate) -> Option<u32> {
+    parse_age(age).or_else(|| birth.and_then(|date| birth_age(date, today)))
 }
 
 pub(crate) fn suggestion_label(id: u32) -> Option<&'static str> {
@@ -324,7 +327,11 @@ pub(super) fn lab_wire(
 #[derive(Debug)]
 pub(super) struct ExamRow {
     pub line: usize,
+    pub source_line: usize,
     pub name: String,
+    pub invalid_name: bool,
+    pub invalid_age: bool,
+    pub invalid_birth: bool,
     pub cccd: Option<String>,
     pub invalid_id: bool,
     pub age: Option<u32>,
@@ -395,7 +402,17 @@ fn bounded_office_archive(bytes: &[u8]) -> ApiResult<()> {
     Ok(())
 }
 
-fn get_table(upload: &Upload) -> ApiResult<(Vec<Vec<String>>, bool)> {
+pub(super) struct SourceTable {
+    pub(super) rows: Vec<Vec<String>>,
+    pub(super) lines: Vec<usize>,
+    excel: bool,
+}
+
+pub(super) fn get_table(upload: &Upload) -> ApiResult<SourceTable> {
+    read_table(upload, false)
+}
+
+fn read_table(upload: &Upload, preserve_text: bool) -> ApiResult<SourceTable> {
     let ext = upload
         .name
         .rsplit_once('.')
@@ -420,25 +437,45 @@ fn get_table(upload: &Upload) -> ApiResult<(Vec<Vec<String>>, bool)> {
             .flexible(true)
             .from_reader(data.as_bytes());
         let mut rows = Vec::new();
+        let mut lines = Vec::new();
+        let mut offset = 0;
+        let mut physical_line = 1;
         for (i, record) in reader.records().enumerate() {
             let record = record.map_err(|_| malformed())?;
             if i >= MAX_ROWS + MAX_HEADER || record.len() > MAX_COLUMNS {
                 return Err(bad_input("Bảng CSV vượt quá số dòng hoặc cột cho phép."));
             }
+            // csv::Position may point at an ignored empty record or at the LF of an
+            // already-consumed CRLF. Count physical lines without changing the logical
+            // row number used by already-persisted runs and retry exports.
+            if let Some(position) = record.position() {
+                let bytes = data.as_bytes();
+                let start = position.byte() as usize;
+                while let Some(&byte) = bytes.get(offset) {
+                    if offset >= start && !matches!(byte, b'\r' | b'\n') {
+                        break;
+                    }
+                    if byte == b'\r'
+                        || (byte == b'\n' && (offset == 0 || bytes[offset - 1] != b'\r'))
+                    {
+                        physical_line += 1;
+                    }
+                    offset += 1;
+                }
+            }
+            lines.push(physical_line);
             rows.push(
                 record
                     .iter()
-                    .map(|c| {
-                        if c.len() > 4096 {
-                            "#CELL!".into()
-                        } else {
-                            clean(c)
-                        }
-                    })
+                    .map(|c| import_text(c, preserve_text))
                     .collect(),
             );
         }
-        return Ok((rows, false));
+        return Ok(SourceTable {
+            rows,
+            lines,
+            excel: false,
+        });
     }
     let reader = Cursor::new(upload.bytes.as_slice());
     let mut book = if ext == "xls" {
@@ -471,11 +508,7 @@ fn get_table(upload: &Upload) -> ApiResult<(Vec<Vec<String>>, bool)> {
                 |date| date.format("%d/%m/%Y").to_string(),
             ),
             Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => {
-                if s.len() > 4096 {
-                    "#CELL!".into()
-                } else {
-                    clean(s)
-                }
+                import_text(s, preserve_text)
             }
             Data::Int(v) => v.to_string(),
             Data::Float(v) => {
@@ -500,7 +533,22 @@ fn get_table(upload: &Upload) -> ApiResult<(Vec<Vec<String>>, bool)> {
                 .collect()
         })
         .collect();
-    Ok((rows, true))
+    let lines = (1..=bottom.0 as usize + 1).collect();
+    Ok(SourceTable {
+        rows,
+        lines,
+        excel: true,
+    })
+}
+
+fn import_text(value: &str, preserve_text: bool) -> String {
+    if value.len() > 4096 {
+        "#CELL!".into()
+    } else if preserve_text {
+        value.to_owned()
+    } else {
+        clean(value)
+    }
 }
 
 fn has(headers: &[String], keys: &[&str]) -> Option<usize> {
@@ -510,14 +558,8 @@ fn at(row: &[String], idx: Option<usize>) -> &str {
     idx.and_then(|i| row.get(i)).map_or("", String::as_str)
 }
 
-pub(super) fn exams(
-    upload: Option<&Upload>,
-    conclusion: bool,
-    today: NaiveDate,
-) -> ApiResult<Vec<ExamRow>> {
-    let (table, excel) =
-        get_table(upload.ok_or_else(|| bad_input("Chọn file Excel hoặc CSV trước."))?)?;
-    let (start, header) = table
+fn exam_header(table: &[Vec<String>], conclusion: bool) -> ApiResult<(usize, Vec<String>)> {
+    table
         .iter()
         .take(MAX_HEADER)
         .enumerate()
@@ -536,7 +578,53 @@ pub(super) fn exams(
             } else {
                 "Thiếu cột Họ tên hoặc Tuổi/Ngày sinh."
             })
-        })?;
+        })
+}
+
+pub(super) struct ExamTable {
+    pub(super) header_line: usize,
+    pub(super) ambiguous_columns: Vec<&'static str>,
+    pub(super) rows: Vec<ExamRow>,
+}
+
+pub(super) fn exams(
+    upload: Option<&Upload>,
+    conclusion: bool,
+    today: NaiveDate,
+) -> ApiResult<Vec<ExamRow>> {
+    Ok(exam_table(upload, conclusion, today)?.rows)
+}
+
+pub(super) fn exam_table(
+    upload: Option<&Upload>,
+    conclusion: bool,
+    today: NaiveDate,
+) -> ApiResult<ExamTable> {
+    let SourceTable {
+        rows: table,
+        lines,
+        excel,
+    } = get_table(upload.ok_or_else(|| bad_input("Chọn file Excel hoặc CSV trước."))?)?;
+    let (start, header) = exam_header(&table, conclusion)?;
+    let ambiguous_columns = [
+        (IDS, "CCCD/CMND"),
+        (NAMES, "Họ tên"),
+        (BIRTH, "Ngày sinh"),
+        (AGE, "Tuổi"),
+        (SUGGESTION, "Đề nghị"),
+    ]
+    .into_iter()
+    .filter_map(|(aliases, label)| {
+        let used = conclusion || aliases != SUGGESTION;
+        (used
+            && header
+                .iter()
+                .filter(|value| aliases.contains(&value.as_str()))
+                .count()
+                > 1)
+        .then_some(label)
+    })
+    .collect();
     let (id_col, name_col, birth_col, age_col, suggest_col) = (
         has(&header, IDS),
         has(&header, NAMES),
@@ -589,12 +677,21 @@ pub(super) fn exams(
                 labs.insert((**key).to_owned(), value);
             }
         }
+        let raw_name = at(row, name_col);
+        let raw_age = at(row, age_col);
+        let raw_birth = at(row, birth_col);
+        let age = parse_age(raw_age);
+        let from_birth = birth_date(raw_birth).and_then(|date| birth_age(date, today));
         imported.push(ExamRow {
             line: i + 1,
-            name: plain(at(row, name_col)),
+            source_line: lines[i],
+            name: plain(raw_name),
+            invalid_name: raw_name == "#CELL!",
+            invalid_age: !raw_age.is_empty() && age.is_none(),
+            invalid_birth: !raw_birth.is_empty() && from_birth.is_none(),
             cccd,
             invalid_id,
-            age: age_at(at(row, age_col), birth_date(at(row, birth_col)), today),
+            age: age.or(from_birth),
             suggestion: suggestion(at(row, suggest_col)),
             labs,
             invalid_labs,
@@ -604,7 +701,57 @@ pub(super) fn exams(
     if imported.is_empty() || imported.len() > MAX_ROWS {
         return Err(bad_input("File phải có từ 1 đến 5.000 dòng dữ liệu."));
     }
-    Ok(imported)
+    Ok(ExamTable {
+        header_line: lines[start],
+        ambiguous_columns,
+        rows: imported,
+    })
+}
+
+pub(super) fn identity_header(rows: &[Vec<String>]) -> Option<(usize, usize, bool)> {
+    rows.iter()
+        .take(MAX_HEADER)
+        .enumerate()
+        .find_map(|(i, row)| {
+            let hits: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter_map(|(j, value)| IDS.contains(&norm(value).as_str()).then_some(j))
+                .collect();
+            hits.first().map(|&col| (i, col, hits.len() > 1))
+        })
+}
+
+#[cfg(any(feature = "desktop", test))]
+pub(crate) struct RetryTable {
+    pub(crate) header_index: usize,
+    pub(crate) id_col: Option<usize>,
+    pub(crate) name_col: Option<usize>,
+    pub(crate) rows: Vec<Vec<String>>,
+}
+
+#[cfg(any(feature = "desktop", test))]
+pub(crate) fn retry_table(upload: &Upload, tool: Tool) -> ApiResult<RetryTable> {
+    // Raw text for correction files; the parser for a new run applies exactly the same
+    // normalization used for these column matches.
+    let SourceTable { rows, .. } = read_table(upload, true)?;
+    let (header_index, id_col, name_col) = match tool {
+        Tool::Conclusion | Tool::Cls => {
+            let (index, header) = exam_header(&rows, tool == Tool::Conclusion)?;
+            (index, has(&header, IDS), has(&header, NAMES))
+        }
+        Tool::Lookup | Tool::Workplace => {
+            let (index, column, _) = identity_header(&rows)
+                .ok_or_else(|| bad_input("File nguồn thiếu hàng tiêu đề CCCD/CMND."))?;
+            (index, Some(column), None)
+        }
+    };
+    Ok(RetryTable {
+        header_index,
+        id_col,
+        name_col,
+        rows,
+    })
 }
 
 pub(super) fn identities(list: Option<&str>, file: Option<&Upload>) -> ApiResult<Vec<String>> {
@@ -625,15 +772,8 @@ pub(super) fn identities(list: Option<&str>, file: Option<&Upload>) -> ApiResult
         add(part);
     }
     if let Some(file) = file {
-        let (rows, _) = get_table(file)?;
-        let h = rows
-            .iter()
-            .take(MAX_HEADER)
-            .enumerate()
-            .find_map(|(i, row)| {
-                has(&row.iter().map(|c| norm(c)).collect::<Vec<_>>(), IDS).map(|col| (i, col))
-            });
-        let (start, index) = h.map_or((0, 0), |(h, c)| (h + 1, c));
+        let rows = get_table(file)?.rows;
+        let (start, index) = identity_header(&rows).map_or((0, 0), |(h, c, _)| (h + 1, c));
         for row in rows.iter().skip(start) {
             add(at(row, Some(index)));
         }

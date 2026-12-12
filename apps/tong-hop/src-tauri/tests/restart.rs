@@ -233,6 +233,41 @@ async fn prepare(controller: &Arc<Controller>) -> String {
 }
 
 #[tokio::test]
+async fn invalid_local_input_never_reaches_medinet_even_without_renderer_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("jobs.sqlite3");
+    let transport = Arc::new(MockTransport::new(None, false));
+    let ctrl = controller(&path, transport.clone());
+    login(&ctrl, A).await;
+    let bytes = format!("CCCD,Tuổi,Đề nghị\n{CCCD_1},40,99\n").into_bytes();
+    let owner = ctrl.account_key().unwrap();
+    let picked = ctrl
+        .accept_file(&owner, FILE.into(), bytes.clone())
+        .unwrap();
+    ctrl.preview(PreviewInput {
+        tool: Tool::Conclusion,
+        from: "2026-01-01".into(),
+        to: "2026-01-02".into(),
+        list: None,
+        file_id: Some(picked.id),
+        sample: Some("m3".into()),
+        workplace: None,
+        all: false,
+        refuse_blanks: false,
+    })
+    .unwrap();
+    wait_idle(&ctrl).await;
+    assert_eq!(ctrl.snapshot().jobs[&Tool::Conclusion].phase, Phase::Failed);
+    assert!(transport.reads().is_empty() && transport.writes().is_empty());
+    assert!(
+        !Store::open(&path)
+            .unwrap()
+            .verify_source(&owner, &fingerprint(&bytes))
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn close_pauses_after_current_row_restart_shows_history_and_runs_only_pending_row() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("jobs.sqlite3");

@@ -1,4 +1,4 @@
-use crate::domain::{Candidate, PreparedRow, RowState, Tool, Workplace};
+use crate::domain::{Candidate, CandidateComparison, PreparedRow, RowState, Tool, Workplace};
 use crate::medinet::SessionStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -141,6 +141,8 @@ pub struct RowView {
     pub state: Mark,
     pub message: String,
     pub candidates: Vec<Candidate>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub comparisons: Vec<CandidateComparison>,
     pub choice: Option<String>,
 }
 #[derive(Serialize)]
@@ -176,6 +178,7 @@ impl From<&StoredRun> for JobView {
                     state: r.state,
                     message: r.message.clone(),
                     candidates: r.record.candidates.clone(),
+                    comparisons: r.record.comparisons.clone(),
                     choice: r.choice.clone(),
                 })
                 .collect(),

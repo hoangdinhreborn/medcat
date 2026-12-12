@@ -1,5 +1,8 @@
 mod adapter;
-mod import;
+mod compare;
+pub use compare::{CandidateComparison, FieldChange};
+pub(crate) mod import;
+pub(crate) mod preflight;
 #[cfg(test)]
 mod tests;
 
@@ -88,6 +91,8 @@ pub struct PreparedRow {
     pub label: String,
     pub detail: String,
     pub candidates: Vec<Candidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comparisons: Vec<CandidateComparison>,
     pub state: RowState,
     pub message: String,
     #[serde(default)]
@@ -280,6 +285,7 @@ fn base(
         label: label.into(),
         detail: detail.into(),
         candidates: vec![],
+        comparisons: vec![],
         state,
         message: message.into(),
         requires_refusal_confirmation: false,
@@ -288,16 +294,45 @@ fn base(
         targets: vec![],
     }
 }
+struct Matched {
+    target: Target,
+    comparison: CandidateComparison,
+}
+impl Matched {
+    fn from_report(
+        raw: &Map<String, Value>,
+        sample: Sample,
+        today: NaiveDate,
+        operation: &Operation,
+    ) -> ApiResult<Self> {
+        let target = adapter::target(raw, sample, today).ok_or_else(invalid_target)?;
+        let comparison = compare::project(raw, &target, operation);
+        Ok(Self { target, comparison })
+    }
+}
+
 fn ready(
     label: String,
     detail: String,
     operation: Operation,
-    targets: Vec<Target>,
+    matched: Vec<Matched>,
     manual: bool,
 ) -> PreparedRow {
     let conclusion = matches!(operation, Operation::Conclusion { .. });
     let refuse = matches!(operation, Operation::Refuse);
-    let choose = manual || targets.len() > 1;
+    let choose = manual || matched.len() > 1;
+    let mut comparisons = Vec::new();
+    let targets = matched
+        .into_iter()
+        .map(|matched| {
+            if comparisons.len() < compare::MAX_COMPARISONS_PER_ROW
+                && !matched.comparison.changes.is_empty()
+            {
+                comparisons.push(matched.comparison);
+            }
+            matched.target
+        })
+        .collect::<Vec<_>>();
     let candidates = targets
         .iter()
         .map(|t| Candidate {
@@ -320,6 +355,7 @@ fn ready(
         operation: Some(operation),
         targets,
         candidates,
+        comparisons,
         requires_refusal_confirmation: refuse,
         ..base(label, detail, state, message)
     }
@@ -361,27 +397,35 @@ fn mode(input: &Input) -> ApiResult<Mode> {
     }
 }
 
-fn distinct(mut targets: Vec<Target>) -> ApiResult<Vec<Target>> {
-    targets.sort_by(|a, b| {
+fn distinct(mut matched: Vec<Matched>) -> ApiResult<Vec<Matched>> {
+    matched.sort_by(|a, b| {
+        let a = &a.target;
+        let b = &b.target;
         b.record_id
             .cmp(&a.record_id)
             .then_with(|| b.form_id.cmp(&a.form_id))
             .then(a.sample.cmp(&b.sample))
     });
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-    let mut out = Vec::<Target>::new();
-    for t in targets {
-        let key = t.key();
+    let mut out = Vec::<Matched>::new();
+    for item in matched {
+        let target = &item.target;
+        let key = target.key();
         if let Some(&i) = seen.get(&key) {
-            if t.cd_id != out[i].cd_id || t.cccd != out[i].cccd || t.male != out[i].male {
+            let existing = &mut out[i];
+            if target.cd_id != existing.target.cd_id
+                || target.cccd != existing.target.cccd
+                || target.male != existing.target.male
+            {
                 return Err(api_error(
                     "read-rejected",
                     "Medinet trả về thông tin không nhất quán cho một phiếu.",
                 ));
             }
+            existing.comparison.merge_same_target(&item.comparison);
         } else {
             seen.insert(key, out.len());
-            out.push(t);
+            out.push(item);
         }
     }
     Ok(out)
@@ -561,13 +605,13 @@ async fn prepare_workplace(
             "Phiếu mới nhất"
         }
     );
+    let op = Operation::Workplace { workplace };
     let fetched = async {
         let mut candidates = vec![];
         for sample in Sample::ALL {
             for raw in search.records(sample, Some(id), None).await? {
                 if adapter::exact_id(&raw, id) {
-                    candidates
-                        .push(adapter::target(&raw, sample, today).ok_or_else(invalid_target)?);
+                    candidates.push(Matched::from_report(&raw, sample, today, &op)?);
                 }
             }
         }
@@ -586,9 +630,9 @@ async fn prepare_workplace(
         }
         Err(e) => return out.read_failure(e, id.into(), detail),
     };
-    let op = Operation::Workplace { workplace };
     let mut forms = BTreeMap::new();
-    for target in &matches {
+    for matched in &matches {
+        let target = &matched.target;
         let key = (target.sample.exam(), target.form_id);
         if let Some(previous) = forms.insert(key, &target.cd_id) {
             if previous != &target.cd_id {
@@ -597,7 +641,8 @@ async fn prepare_workplace(
         }
     }
     let mut seen = BTreeSet::new();
-    for target in matches.into_iter().take(if all { usize::MAX } else { 1 }) {
+    for matched in matches.into_iter().take(if all { usize::MAX } else { 1 }) {
+        let target = &matched.target;
         if !seen.insert((target.sample.exam(), target.form_id)) {
             continue;
         }
@@ -619,7 +664,7 @@ async fn prepare_workplace(
             label,
             detail.clone(),
             op.clone(),
-            vec![target],
+            vec![matched],
             false,
         ))?;
     }
@@ -630,12 +675,13 @@ async fn match_cls(
     search: &Search<'_>,
     sample: Sample,
     entry: &ExamRow,
+    operation: &Operation,
     today: NaiveDate,
-) -> ApiResult<(Vec<Target>, bool, &'static str)> {
+) -> ApiResult<(Vec<Matched>, bool, &'static str)> {
     let targets = |r: Vec<Map<String, Value>>, id: &str| {
         r.iter()
             .filter(|r| adapter::exact_id(r, id))
-            .map(|r| adapter::target(r, sample, today).ok_or_else(invalid_target))
+            .map(|r| Matched::from_report(r, sample, today, operation))
             .collect::<ApiResult<Vec<_>>>()
     };
     if let Some(id) = entry.cccd.as_deref() {
@@ -667,9 +713,9 @@ async fn match_cls(
         {
             continue;
         }
-        let target = adapter::target(&raw, sample, today).ok_or_else(invalid_target)?;
-        if target.age.is_some_and(|a| a.abs_diff(age) <= 1) {
-            matches.push(target);
+        let matched = Matched::from_report(&raw, sample, today, operation)?;
+        if matched.target.age.is_some_and(|a| a.abs_diff(age) <= 1) {
+            matches.push(matched);
         }
     }
     let manual = entry.cccd.is_some();
@@ -781,11 +827,11 @@ async fn prepare_exam(
                 .await?
                 .iter()
                 .filter(|r| adapter::exact_id(r, id))
-                .map(|r| adapter::target(r, sample, today).ok_or_else(invalid_target))
+                .map(|r| Matched::from_report(r, sample, today, &operation))
                 .collect::<ApiResult<Vec<_>>>()?;
             (targets, false, "Khớp định danh")
         } else {
-            match_cls(search, sample, &entry, today).await?
+            match_cls(search, sample, &entry, &operation, today).await?
         };
         Ok((distinct(targets)?, manual, via))
     }
@@ -797,12 +843,14 @@ async fn prepare_exam(
             RowState::Skipped,
             "Không tìm thấy phiếu khớp.",
         )),
-        Ok((targets, _, _)) if targets.iter().any(|t| !t.valid_for(&operation)) => out.push(base(
-            label,
-            detail,
-            RowState::Failed,
-            "Không xác minh được mã hồ sơ, phiếu hoặc dữ liệu cần để ghi.",
-        )),
+        Ok((targets, _, _)) if targets.iter().any(|t| !t.target.valid_for(&operation)) => {
+            out.push(base(
+                label,
+                detail,
+                RowState::Failed,
+                "Không xác minh được mã hồ sơ, phiếu hoặc dữ liệu cần để ghi.",
+            ))
+        }
         Ok((targets, manual, via)) => out.push(ready(
             label,
             format!("{detail} · {via}"),

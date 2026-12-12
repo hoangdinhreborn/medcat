@@ -2,11 +2,14 @@ export const TOOL_IDS = ['lookup', 'conclusion', 'cls', 'workplace'] as const;
 export type Tool = typeof TOOL_IDS[number];
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 export type SessionView = { state: 'signed-out' | 'signing-in' | 'active' | 'refreshing' | 'expired'; account?: string; expiresAt?: number };
+export type CandidateComparison = {candidateId: string; changes: {field: string; before: string | null; after: string | null}[]};
+export type PreflightIssue = {line: number | null; severity: 'error' | 'warning'; message: string; source: 'file' | 'list'};
+export type Preflight = {totalRows: number; validRows: number; skippedRows: number; errorCount: number; warningCount: number; issues: PreflightIssue[]; valid: boolean; issuesTruncated: boolean};
 export type RowView = {
   id: string; label: string; detail: string;
   candidates: { id: string; label: string }[];
   state: 'ready' | 'choose' | 'skipped' | 'failed' | 'done' | 'working' | 'unknown';
-  message: string; choice?: string;
+  message: string; choice?: string; comparisons?: CandidateComparison[];
 };
 export type JobView = { id: string; tool: Tool; phase: 'preparing' | 'review' | 'running' | 'paused' | 'finished' | 'failed'; rows: RowView[]; completed: number; total: number; message: string; requiresRefusalConfirmation: boolean };
 export type DraftInfo = { tool: Tool; sourceName: string; updatedAt: number; requiresFile: boolean; total: number; remaining: number };
@@ -28,7 +31,9 @@ export type DesktopApi = {
   restoreSession(): Promise<Result<void>>;
   logout(): Promise<Result<void>>;
   pickFile(): Promise<Result<PickedFile | null>>;
+  checkSource(input: PreviewInput): Promise<Result<Preflight>>;
   preview(input: PreviewInput): Promise<Result<void>>;
+  exportRetry(input: {jobId: string}): Promise<Result<boolean>>;
   choose(input: { jobId: string; rowId: string; candidateId: string }): Promise<Result<void>>;
   start(input: { jobId: string; confirmRefusal: boolean }): Promise<Result<void>>;
   stop(input: { jobId: string }): Promise<Result<void>>;

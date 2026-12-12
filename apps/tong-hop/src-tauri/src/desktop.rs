@@ -240,7 +240,54 @@ async fn medinet(
                 .map_err(|_| ApiError::new("invalid-response"))??;
             return value(jobs.accept_file(&owner, name, bytes)?);
         }
+        "checkSource" => {
+            let input: PreviewInput = decode(payload)?;
+            let worker = jobs.clone();
+            let report = tokio::task::spawn_blocking(move || worker.check_source(input))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            return value(report);
+        }
         "preview" => jobs.preview(decode::<PreviewInput>(payload)?)?,
+        "exportRetry" => {
+            let request: JobId = decode(payload)?;
+            let id = exact_id(&request.job_id)?.to_owned();
+            let owner = jobs.account_key()?;
+            let worker = jobs.clone();
+            let source_owner = owner.clone();
+            let initial_id = id.clone();
+            let original =
+                tokio::task::spawn_blocking(move || worker.retry_csv(&source_owner, &initial_id))
+                    .await
+                    .map_err(|_| ApiError::new("invalid-response"))??;
+            let name = format!("Medinet-dong-loi-{}.csv", &id[..8]);
+            let Some(path) =
+                choose_path(&window, Some(SaveDialog::Export(&name, Format::Csv))).await?
+            else {
+                return Ok(json!(false));
+            };
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+            {
+                return Err(error("file", "Hãy lưu tệp dòng lỗi với phần mở rộng .csv."));
+            }
+            let worker = jobs.clone();
+            tokio::task::spawn_blocking(move || {
+                let current = worker.retry_csv(&owner, &id)?;
+                if current != original || worker.account_key()? != owner {
+                    return Err(error(
+                        "retry-unavailable",
+                        "Lô đã thay đổi. Hãy mở lại chi tiết và xuất tệp mới.",
+                    ));
+                }
+                fs::write(path, current)
+                    .map_err(|_| error("file", "Không lưu được tệp dòng lỗi vào vị trí đã chọn."))
+            })
+            .await
+            .map_err(|_| ApiError::new("invalid-response"))??;
+            return Ok(json!(true));
+        }
         "choose" => {
             let x: Choice = decode(payload)?;
             if x.candidate_id.len() > 256 {

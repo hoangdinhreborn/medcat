@@ -202,6 +202,11 @@ progress::-moz-progress-bar { background: var(--primary); }
 .history-row-table td:first-child { font-family: var(--font-mono); }
 
 .modal-panel { width: min(calc(100% - 48px), 520px); max-height: calc(100dvh - 48px); padding: var(--x24); overflow: auto; scrollbar-gutter: stable; border: 0; background: var(--paper); color: var(--ink); border-radius: var(--radius-xl); box-shadow: var(--elevation-light-3); }
+.compare-panel { width: min(calc(100% - 48px), 720px); }
+.compare-table { table-layout: fixed; overflow-wrap: anywhere; }
+.compare-table :is(th, td) { width: auto; }
+.preflight-issues { display: grid; gap: var(--x8); margin: 0; padding-inline-start: var(--x24); }
+#export-retry { justify-self: start; }
 .modal-panel::backdrop { background: color-mix(in srgb, var(--ink) 48%, transparent); }
 .modal-panel__body { margin-inline: -6px; padding-inline: 6px; margin-block: var(--x12) var(--x24); }
 .modal-footer--safety { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }

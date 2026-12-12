@@ -2,11 +2,11 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai bản tải độc lập, mỗi bản phát hành đính kèm một tệp `.exe`.
 
-[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.3.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.4.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.3](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.3) |
+| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.4](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.4) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với Tổng hợp
@@ -15,6 +15,12 @@
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
+
+### Kiểm tra dữ liệu, so sánh và xử lý dòng lỗi
+
+- **Kiểm tra dữ liệu** đọc tệp hoặc danh sách ngay trên máy. App báo dòng lỗi, dòng trùng và cột thiếu; khi còn lỗi, app không truy vấn Medinet. Ở bước **Xem trước**, bạn có thể xác nhận tiếp tục nếu chỉ còn lưu ý.
+- Sau khi xem trước Kết luận, CLS hoặc Nơi công tác, chọn đúng phiếu rồi bấm **So sánh**. Cột **Hiện tại** là dữ liệu báo cáo tại thời điểm đối chiếu; **Chưa xác minh** không có nghĩa là ô đang trống.
+- Trong **Xuất tệp → Tải riêng dòng lỗi**, app tạo CSV dành cho các dòng xác định chưa ghi. Sửa CSV rồi tạo lô mới, giữ CCCD dạng văn bản trong Excel và không chèn lại các dòng đã xử lý. App từ chối xuất nếu không xác minh được dòng gốc hoặc cùng định danh có trạng thái không thể tách an toàn. Dòng **Cần đối chiếu** không được tự chạy lại.
 
 ### Giữ đăng nhập
 

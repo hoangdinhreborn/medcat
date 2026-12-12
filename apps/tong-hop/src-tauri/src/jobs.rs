@@ -372,6 +372,36 @@ impl Controller {
         self.publish();
     }
 
+    fn domain_input(input: PreviewInput, file: Option<Source>) -> Input {
+        Input {
+            tool: input.tool,
+            from: input.from,
+            to: input.to,
+            list: input.list,
+            file: file.map(|f| Upload {
+                name: f.name,
+                bytes: f.bytes,
+            }),
+            sample: input.sample,
+            workplace: input.workplace,
+            all: input.all,
+            refuse_blanks: input.refuse_blanks,
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn check_source(
+        &self,
+        input: PreviewInput,
+    ) -> ApiResult<domain::preflight::Preflight> {
+        let file = {
+            let s = self.state();
+            let owner = self.owner(&s)?;
+            Self::selected(&s, input.file_id.as_deref(), &owner)?
+        };
+        domain::preflight::inspect(&Self::domain_input(input, file))
+    }
+
     pub fn preview(self: &Arc<Self>, input: PreviewInput) -> ApiResult<()> {
         if input.from.len() > 20
             || input.to.len() > 20
@@ -379,7 +409,7 @@ impl Controller {
         {
             return Err(bad("Thông tin yêu cầu quá dài."));
         }
-        let (owner, file, mut run, cancel) = {
+        let (file, mut run, cancel) = {
             let mut s = self.state();
             Self::idle(&s)?;
             let owner = self.owner(&s)?;
@@ -416,33 +446,38 @@ impl Controller {
                 cancel: cancel.clone(),
             });
             s.live.insert(input.tool, run.clone());
-            (owner, file, run, cancel)
+            (file, run, cancel)
         };
         self.publish();
         let me = Arc::clone(self);
+        let tool = input.tool;
+        let query = Self::domain_input(input, file);
         tokio::spawn(async move {
-            if let Some(source) = &file {
-                if let Err(e) = me.store.save_source(&owner, &source.hash, &source.bytes) {
+            // A direct IPC caller cannot skip validation; no query or durable source write precedes it.
+            let checked = tokio::task::spawn_blocking(move || {
+                domain::preflight::inspect(&query)?.require_valid()?;
+                Ok::<_, ApiError>(query)
+            })
+            .await
+            .unwrap_or_else(|_| Err(ApiError::new("invalid-response")));
+            let query = match checked {
+                Ok(query) => query,
+                Err(error) => {
                     run.header.phase = Phase::Failed;
-                    run.header.message = text_error(&e);
+                    run.header.message = text_error(&error);
                     me.finish(run);
                     return;
                 }
-            }
-            let query = Input {
-                tool: input.tool,
-                from: input.from,
-                to: input.to,
-                list: input.list,
-                file: file.map(|f| Upload {
-                    name: f.name,
-                    bytes: f.bytes,
-                }),
-                sample: input.sample,
-                workplace: input.workplace,
-                all: input.all,
-                refuse_blanks: input.refuse_blanks,
             };
+            if let Some(source) = &query.file
+                && let Some(hash) = &run.header.source_hash
+                && let Err(e) = me.store.save_source(&run.header.owner, hash, &source.bytes)
+            {
+                run.header.phase = Phase::Failed;
+                run.header.message = text_error(&e);
+                me.finish(run);
+                return;
+            }
             let mut last = std::time::Instant::now();
             let mut progress = |record: &domain::PreparedRow| {
                 run.rows.push(record.clone().into());
@@ -463,12 +498,12 @@ impl Controller {
             {
                 Ok(rows) => {
                     run.rows = rows.into_iter().map(Into::into).collect();
-                    run.header.phase = if input.tool == Tool::Lookup || run.rows.is_empty() {
+                    run.header.phase = if tool == Tool::Lookup || run.rows.is_empty() {
                         Phase::Finished
                     } else {
                         Phase::Review
                     };
-                    run.header.message = if input.tool == Tool::Lookup {
+                    run.header.message = if tool == Tool::Lookup {
                         "Đã tra cứu xong."
                     } else {
                         "Xem trước danh sách và chọn đúng hồ sơ trước khi ghi."
@@ -481,7 +516,7 @@ impl Controller {
                 }
             }
             run.update_counts();
-            if input.tool == Tool::Lookup
+            if tool == Tool::Lookup
                 && let Err(e) = me.store.create_run(&run.header, &run.rows)
             {
                 run.header.message = text_error(&e);
@@ -870,6 +905,15 @@ impl Controller {
         run.recover();
         Ok(run)
     }
+    #[cfg(feature = "desktop")]
+    pub(crate) fn retry_csv(&self, owner: &str, id: &str) -> ApiResult<Vec<u8>> {
+        let run = self.report(id)?;
+        if run.header.owner != owner || self.account_key()? != owner {
+            return Err(ApiError::new("cancelled"));
+        }
+        crate::retry_export::encode(&run, &self.store)
+    }
+
     pub fn history_details(&self, id: &str) -> ApiResult<JobView> {
         Ok((&self.report(id)?).into())
     }

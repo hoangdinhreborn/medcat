@@ -104,7 +104,7 @@
                   <label class="check" id="all-field" hidden><input type="checkbox" id="all"><span>Áp dụng cho tất cả phiếu khớp</span></label>
                   <div class="stack" id="refusal-field" hidden><label class="check"><input type="checkbox" id="refuse-blanks" aria-describedby="refusal-hint"><span>Đánh dấu từ chối xét nghiệm cho dòng trống</span></label><p class="muted risk-copy" id="refusal-hint">Thao tác này có thể xóa kết quả cận lâm sàng đã có. Ứng dụng sẽ yêu cầu bạn xác nhận riêng trước khi ghi.</p></div>
                 </div>
-                <div class="actions setup-actions"><button type="button" class="btn btn--ghost" id="previous" hidden>Quay lại</button><button type="submit" class="btn btn--filled" id="next">Tiếp theo</button></div>
+                <div class="actions setup-actions"><button type="button" class="btn btn--ghost" id="previous" hidden>Quay lại</button><button type="button" class="btn btn--outline" id="check-source" aria-haspopup="dialog">Kiểm tra dữ liệu</button><button type="submit" class="btn btn--filled" id="next">Tiếp theo</button></div>
               </form>
             </section>
             <section class="panel draft-panel" id="draft-panel" aria-labelledby="draft-title" hidden>
@@ -165,6 +165,25 @@
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="update-retry">Kiểm tra cập nhật</button><button type="button" class="btn btn--outline" id="update-release" hidden>Mở GitHub Releases</button><button type="button" class="btn btn--filled" id="update-close" autofocus>Đóng</button></div>
   </dialog>
+  <dialog id="preflight-dialog" class="modal-panel" aria-labelledby="preflight-title">
+    <h2 id="preflight-title">Kiểm tra dữ liệu</h2>
+    <div class="modal-panel__body stack">
+      <p id="preflight-summary" role="status"></p>
+      <ul id="preflight-issues" class="preflight-issues" hidden></ul>
+      <p id="preflight-more" class="muted" hidden>Còn thông báo khác. Sửa các lỗi bên trên rồi kiểm tra lại.</p>
+      <p class="muted">Phần kiểm tra này chạy trên máy bạn, chưa truy vấn hay ghi vào Medinet.</p>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="preflight-continue" hidden>Tiếp tục đối chiếu</button><button type="button" class="btn btn--filled" id="preflight-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="compare-dialog" class="modal-panel compare-panel" aria-labelledby="compare-title">
+    <h2 id="compare-title">Trước và sau khi ghi</h2>
+    <div class="modal-panel__body stack">
+      <p id="compare-target"></p>
+      <p class="muted">Giá trị hiện tại lấy từ lần xem trước, không phải dữ liệu theo thời gian thực. Nếu chưa xác minh được, hãy kiểm tra trực tiếp phiếu trên Medinet.</p>
+      <table class="results-table compare-table"><thead><tr><th scope="col">Trường</th><th scope="col">Hiện tại</th><th scope="col">Dự kiến ghi</th></tr></thead><tbody id="compare-rows"></tbody></table>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="compare-close" autofocus>Đóng</button></div>
+  </dialog>
   <dialog id="export-dialog" class="modal-panel" aria-labelledby="export-title" aria-describedby="export-copy">
     <h2 id="export-title">Xuất tệp</h2>
     <div class="modal-panel__body stack">
@@ -173,6 +192,10 @@
         <button type="button" class="btn btn--outline" id="export-xlsx">Excel (.xlsx)</button>
         <button type="button" class="btn btn--outline" id="export-pdf">PDF (.pdf)</button>
         <button type="button" class="btn btn--outline" id="export-csv">CSV (.csv)</button>
+      </div>
+      <div class="stack" id="retry-options" hidden>
+        <button type="button" class="btn btn--outline" id="export-retry">Tải riêng dòng lỗi (.csv)</button>
+        <p class="muted">Chỉ gồm những dòng xác định chưa ghi và có thể tách an toàn. Khi mở CSV bằng Excel, nhập cột CCCD dưới dạng văn bản để giữ số 0 đầu.</p>
       </div>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="export-close" autofocus>Hủy</button></div>

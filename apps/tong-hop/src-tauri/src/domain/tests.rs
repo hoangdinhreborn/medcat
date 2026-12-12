@@ -197,11 +197,13 @@ async fn conclusion_routes_and_exact_choice_survive_checkpoint() {
             return ok();
         }
         if r.query["id"] == "1002176" {
-            return results(vec![
-                patient(101, 91, "777", CCCD, 40),
-                patient(102, 92, "777", CCCD, 40),
-                patient(103, 93, "888", OTHER, 40),
-            ]);
+            let mut first = patient(101, 91, "777", CCCD, 40);
+            first["DeNghi"] = json!(5172);
+            let mut second = patient(102, 92, "777", CCCD, 40);
+            second["DeNghi_Display"] = json!(suggestion_label(5175).unwrap());
+            let mut unrelated = patient(103, 93, "888", OTHER, 40);
+            unrelated["DeNghi"] = json!(5174);
+            return results(vec![first, second, unrelated]);
         }
         results(vec![patient(88, 78, "777", CCCD, 40)])
     });
@@ -227,9 +229,41 @@ async fn conclusion_routes_and_exact_choice_survive_checkpoint() {
             .collect::<Vec<_>>(),
         ["m3:102:92", "m3:101:91"]
     );
-    assert_eq!(gateway.taken().len(), 3);
+    let preview_requests = gateway.taken();
+    assert_eq!(preview_requests.len(), 3);
+    assert!(
+        preview_requests
+            .iter()
+            .all(|r| r.kind == RequestKind::Read && r.path == adapter::REPORT)
+    );
     let stored: Vec<PreparedRow> =
         serde_json::from_slice(&serde_json::to_vec(&prepared).unwrap()).unwrap();
+    let changes = &stored[1].comparisons;
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].candidate_id, "m3:102:92");
+    assert_eq!(
+        changes[0].changes[0].before.as_deref(),
+        suggestion_label(5175)
+    );
+    assert_eq!(changes[1].candidate_id, "m3:101:91");
+    assert_eq!(
+        changes[1].changes[0].before.as_deref(),
+        suggestion_label(5172)
+    );
+    assert_eq!(
+        changes[1].changes[0].after.as_deref(),
+        suggestion_label(5173)
+    );
+    assert_eq!(stored[0].comparisons[0].changes[0].before, None);
+    assert!(stored[3].comparisons.is_empty());
+    let mut legacy = serde_json::to_value(&stored[1]).unwrap();
+    legacy.as_object_mut().unwrap().remove("comparisons");
+    assert!(
+        serde_json::from_value::<PreparedRow>(legacy)
+            .unwrap()
+            .comparisons
+            .is_empty()
+    );
     for invalid in [None, Some("m3:103:93"), Some("101")] {
         assert_eq!(
             execute(&gateway, &stored[1], invalid)
@@ -272,13 +306,18 @@ async fn cls_preserves_only_measured_values_for_legacy_and_m4() {
         }
         assert_eq!(var(r, "KSKDK_HoVaTen"), "Hồ Thử");
         assert_eq!(var(r, "KSKDK_DinhDanhCaNhan"), CCCD);
-        results(vec![patient(
+        let mut previous = patient(
             91,
             81,
             "777",
             CCCD,
             if r.query["id"] == "1002181" { 65 } else { 41 },
-        )])
+        );
+        previous["XNM_Hematocrit"] = json!("0.38");
+        previous["NuocTieu_NiTrit"] = json!(5120);
+        previous["NuocTieu_Protein"] = json!(3);
+        previous["SinhHoaMau_DuongMau"] = json!("4,2");
+        results(vec![previous])
     });
     let mut input = test_input(Tool::Cls);
     input.file = Some(upload(&format!(
@@ -290,6 +329,11 @@ async fn cls_preserves_only_measured_values_for_legacy_and_m4() {
         [RowState::Ready, RowState::Ready]
     );
     let reads = gateway.taken();
+    assert!(
+        reads
+            .iter()
+            .all(|r| r.kind == RequestKind::Read && r.path == adapter::REPORT)
+    );
     assert_eq!(
         reads
             .iter()
@@ -297,6 +341,23 @@ async fn cls_preserves_only_measured_values_for_legacy_and_m4() {
             .collect::<Vec<_>>(),
         ["1002176", "1002181"]
     );
+    let field = |i: usize, key: &str| {
+        rows[i].comparisons[0]
+            .changes
+            .iter()
+            .find(|v| v.field == key)
+    };
+    let hct = field(0, "HCT (%)").unwrap();
+    assert_eq!(hct.before.as_deref(), Some("38%"));
+    assert_eq!(hct.after.as_deref(), Some("40%"));
+    assert!(field(0, "NIT").is_none());
+    assert!(field(1, "PRO").is_none());
+    let nit = field(1, "NIT").unwrap();
+    assert_eq!(nit.before.as_deref(), Some("Âm tính"));
+    assert_eq!(nit.after.as_deref(), Some("Dương tính"));
+    let glu = field(0, "GLU").unwrap();
+    assert_eq!(glu.before.as_deref(), Some("4.2"));
+    assert_eq!(glu.after.as_deref(), Some("5.1"));
     for row in &rows {
         execute(&gateway, row, None).await.unwrap();
     }
@@ -356,7 +417,12 @@ async fn cls_aliases_exact_name_and_age() {
 #[tokio::test]
 async fn refusal_opt_in_checks_schema_and_preserves_tthc() {
     let gateway = Fake::new(|r: &RequestSpec| match r.path.as_str() {
-        adapter::REPORT => results(vec![patient(91, 81, "777", CCCD, 41)]),
+        adapter::REPORT => {
+            let mut raw = patient(91, 81, "777", CCCD, 41);
+            raw["TinhTrangThucHienXetNghiem"] = json!(5350);
+            raw["XNM_Hematocrit"] = json!(0.40);
+            results(vec![raw])
+        }
         adapter::FORM_READ => {
             assert_eq!(r.query["form_id"], "1000092");
             assert_eq!(r.query["SessionSiteId"], "130");
@@ -388,7 +454,17 @@ async fn refusal_opt_in_checks_schema_and_preserves_tthc() {
     assert_eq!(rows[0].state, RowState::Ready);
     assert!(rows[0].requires_refusal_confirmation);
     assert_eq!(rows[1].state, RowState::Skipped);
-    assert_eq!(gateway.taken().len(), 1);
+    let changes = &rows[0].comparisons[0].changes;
+    assert_eq!(
+        changes.len(),
+        1,
+        "do not claim the server clears an exact list of CLS fields"
+    );
+    assert_eq!(changes[0].before.as_deref(), Some("Đồng ý xét nghiệm"));
+    assert_eq!(changes[0].after.as_deref(), Some("Từ chối xét nghiệm"));
+    let requests = gateway.taken();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, adapter::REPORT);
     execute(&gateway, &rows[0], None).await.unwrap();
     let requests = gateway.taken();
     assert_eq!(requests.len(), 2);
@@ -429,7 +505,15 @@ async fn workplace_one_row_per_target_fresh_form_proof_and_status() {
                 "1002176" => (91, 81),
                 _ => (102, 82),
             };
-            results(vec![patient(record, form, "777", CCCD, 41)])
+            let mut raw = patient(record, form, "777", CCCD, 41);
+            if record == 91 {
+                raw["NoiCongTac"] = json!(2648);
+                raw["NoiCongTac_Display"] = json!("ĐH Nguyễn Tất Thành");
+            } else {
+                // A different report field is not a verified current TTHC workplace.
+                raw["KSKDK_NoiLamViecHocTap"] = json!("Không dùng để đối chiếu");
+            }
+            results(vec![raw])
         }
         adapter::FORM_READ => Ok(
             json!({"result":{"data":{"formData":[{"Id":777,"PhieuKhamId":r.query["record_id"],"TinhTrangThucHienXetNghiem":5351}]}}}),
@@ -450,7 +534,22 @@ async fn workplace_one_row_per_target_fresh_form_proof_and_status() {
             .collect::<Vec<_>>(),
         ["m4:102:82", "m3:91:81", "m2:85:75"]
     );
-    assert!(gateway.taken().iter().all(|r| r.kind == RequestKind::Read));
+    assert_eq!(rows[0].comparisons[0].changes[0].before, None);
+    assert_eq!(
+        rows[1].comparisons[0].changes[0].before.as_deref(),
+        Some("ĐH Nguyễn Tất Thành")
+    );
+    assert_eq!(
+        rows[1].comparisons[0].changes[0].after.as_deref(),
+        workplace_name(16223)
+    );
+    assert_eq!(rows[2].comparisons[0].changes[0].before, None);
+    assert!(
+        gateway
+            .taken()
+            .iter()
+            .all(|r| r.kind == RequestKind::Read && r.path == adapter::REPORT)
+    );
     execute(&gateway, &rows[1], None).await.unwrap();
     let calls = gateway.taken();
     assert_eq!(var(&calls[1], "NoiCongTac"), 16223);
@@ -479,6 +578,42 @@ async fn workplace_one_row_per_target_fresh_form_proof_and_status() {
         "write-rejected"
     );
     assert!(bad.taken().iter().all(|r| r.kind == RequestKind::Read));
+}
+
+#[tokio::test]
+async fn comparison_conflicts_are_unknown_and_large_candidate_sets_are_bounded() {
+    let gateway = Fake::new(|_: &RequestSpec| {
+        let mut items = (1..=40_u64)
+            .map(|record| {
+                let mut item = patient(record, record + 100, "777", CCCD, 41);
+                item["DeNghi"] = json!(5172);
+                item
+            })
+            .collect::<Vec<_>>();
+        let mut duplicate = patient(40, 140, "777", CCCD, 41);
+        duplicate["DeNghi"] = json!(5173);
+        items.push(duplicate);
+        results(items)
+    });
+    let mut input = test_input(Tool::Conclusion);
+    input.file = Some(upload(&format!("CCCD,Tuổi,DeNghi\n{CCCD},44,4")));
+    let rows = prepare(&gateway, input).await.unwrap();
+    let row = &rows[0];
+    assert_eq!(row.candidates.len(), 40);
+    assert_eq!(row.comparisons.len(), compare::MAX_COMPARISONS_PER_ROW);
+    assert_eq!(row.comparisons[0].candidate_id, "m3:40:140");
+    assert_eq!(row.comparisons[0].changes[0].before, None);
+    assert_eq!(
+        row.comparisons[0].changes[0].after.as_deref(),
+        suggestion_label(5175)
+    );
+    assert_eq!(
+        row.comparisons[1].changes[0].before.as_deref(),
+        suggestion_label(5172)
+    );
+    let calls = gateway.taken();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].path, adapter::REPORT);
 }
 
 #[tokio::test]
