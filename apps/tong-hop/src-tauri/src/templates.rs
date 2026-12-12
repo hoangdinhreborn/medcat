@@ -105,7 +105,9 @@ impl TemplateKind {
             Self::Create => &[
                 "Mẫu mauphieudk, một người một dòng. Điền đủ cột; dùng dd/mm/yyyy cho Ngày sinh và Ngày khám.",
                 "Nhập CCCD 12 chữ số và số điện thoại dưới dạng văn bản. Quy tắc kiểm tra của Medinet có thể chặt hơn kiểm tra định dạng trong app.",
-                "Nhập tên đúng như danh mục Medinet hoặc ID tương ứng. Xã/Phường phải thuộc Tỉnh/Thành đã chọn.",
+                "Cột Xã/Phường: nhập tên đầy đủ (gồm Xã hoặc Phường), có thể không dấu. Nếu biết ID Medinet thì nhập ID; không cần tự tìm mã.",
+                "Ví dụ: Tỉnh/Thành ghi Tỉnh Tuyên Quang (hoặc 5); Xã/Phường ghi Xã Yên Cường (hoặc 351).",
+                "Sau khi nhập tệp, bấm Đối chiếu Xã/Phường. App tra theo tỉnh đã chọn, báo dòng không khớp hoặc trùng tên, không tự đoán hay sửa tệp Excel.",
                 "Tỉnh/Thành dùng ID của Medinet, không dùng mã tỉnh từ nguồn khác. Không suy ra tình trạng xét nghiệm từ dữ liệu trống.",
                 "Chèn dữ liệu từ dòng 2 ở trang Dữ liệu. Giữ nguyên tên cột; không dùng công thức và không tạo dòng trùng CCCD + ngày khám.",
                 "Mẫu này dùng để kiểm tra bản nháp. Không tạo phiếu hoặc tự gửi nội dung lên Medinet.",
