@@ -6,6 +6,7 @@ use crate::{
     models::{Mark, Phase, PreviewInput},
     store::Store,
     templates::{self, TemplateKind},
+    updates::Updates,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -145,6 +146,12 @@ struct ExportRequest {
     format: Format,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateRequest {
+    version: String,
+}
+
 enum SaveDialog<'a> {
     Export(&'a str, Format),
     Template(&'a str),
@@ -188,6 +195,7 @@ async fn choose_path(
 async fn medinet(
     window: WebviewWindow,
     state: tauri::State<'_, Arc<Controller>>,
+    updates: tauri::State<'_, Updates>,
     action: String,
     payload: Value,
 ) -> ApiResult<Value> {
@@ -197,6 +205,11 @@ async fn medinet(
     let jobs = state.inner();
     match action.as_str() {
         "state" => return value(jobs.snapshot()),
+        "checkUpdate" => return value(updates.check().await?),
+        "openUpdate" => {
+            let request: UpdateRequest = decode(payload)?;
+            updates.open(&request.version).await?;
+        }
         "history" => return value(jobs.history()?),
         "historyDetails" => {
             let x: JobId = decode(payload)?;
@@ -356,6 +369,7 @@ pub fn run() {
                 }
             }));
             app.manage(jobs.clone());
+            app.manage(Updates::new());
             let weak = Arc::downgrade(&jobs);
             tauri::async_runtime::spawn(async move {
                 let mut ticks = tokio::time::interval(Duration::from_secs(20));

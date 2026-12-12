@@ -19,6 +19,7 @@ regions:
         children:
           - { el: text, role: h4, value: Medinet Tổng hợp }
           - { el: text, role: caption, value: 'Tác giả: hoangdinhreborn' }
+          - { el: button, shape: ghost, intent: neutral, action: open(update), badge: update.available }
           - { el: button, shape: ghost, intent: neutral, action: open(coffee) }
           - { el: text, role: caption, bind: session.remaining_time }
           - { el: button, shape: ghost, intent: neutral, action: navigate(run_history) }
@@ -90,6 +91,20 @@ regions:
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
 overlays:
+  update:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [open_update]
+    states:
+      loading: { type: status, message: Đang kiểm tra }
+      empty: { message: Bạn đang dùng phiên bản mới nhất }
+      error: { message: Không kiểm tra được bản mới }
+    children:
+      - { el: text, role: body-m, bind: update.release_notes }
+      - { el: button, shape: ghost, intent: neutral, action: check_update }
+      - { el: button, shape: outline, intent: neutral, action: open_release }
+      - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
   export_report:
     type: dialog
     layer: 3

@@ -18,7 +18,10 @@ export type HistoryInfo = {
 export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[] };
 export type PreviewInput = { tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; all?: boolean; refuseBlanks?: boolean };
 export type PickedFile = { id: string; name: string; size: number };
+export type UpdateInfo = { currentVersion: string; update: {version: string; notes: string} | null };
 export type DesktopApi = {
+  checkUpdate(): Promise<Result<UpdateInfo>>;
+  openUpdate(input: {version: string}): Promise<Result<void>>;
   state(): Promise<Result<Snapshot>>;
   login(input: { username: string; password: string; policyAccepted: boolean }): Promise<Result<void>>;
   logout(): Promise<Result<void>>;

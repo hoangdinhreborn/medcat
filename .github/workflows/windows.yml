@@ -86,9 +86,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - id: app
         shell: bash
         run: |
+          [[ "$RELEASE_TAG" =~ ^(tong-hop|dien-nhanh)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           case "$RELEASE_TAG" in
             tong-hop-v*) app=tong-hop; title='Medinet Tổng hợp'; file=Medinet-Tong-Hop-Windows-x64.exe ;;
             dien-nhanh-v*) app=dien-nhanh; title='Medinet Điền nhanh'; file=Medinet-Dien-Nhanh-Windows-x64.exe ;;
@@ -113,8 +117,12 @@ jobs:
           set -euo pipefail
           exe="out/$RELEASE_FILE"
           test -s "$exe"
+          notes="release-notes/$RELEASE_TAG.md"
           if gh release view -- "$RELEASE_TAG" > /dev/null 2>&1; then
             gh release upload --clobber -- "$RELEASE_TAG" "$exe"
+            if [[ -s "$notes" ]]; then gh release edit --notes-file "$notes" -- "$RELEASE_TAG"; fi
+          elif [[ -s "$notes" ]]; then
+            gh release create --verify-tag --title "$RELEASE_TITLE" --notes-file "$notes" -- "$RELEASE_TAG" "$exe"
           else
             gh release create --verify-tag --title "$RELEASE_TITLE" --notes 'Bản chạy trên Windows x64.' -- "$RELEASE_TAG" "$exe"
           fi

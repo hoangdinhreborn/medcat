@@ -378,6 +378,52 @@ dom('discard').addEventListener('click', () => {
   ask('Bỏ bản lưu?', 'Bạn sẽ không thể tiếp tục công việc từ bản lưu này. Những thay đổi đã ghi vào Medinet không bị hoàn tác.', 'Bỏ bản lưu', 'Giữ bản lưu', () => { void perform('discard', () => api.discard({tool: target})); }, true);
 });
 
+const updateDialog = dom<HTMLDialogElement>('update-dialog');
+const updateOpen = dom<HTMLButtonElement>('update-open');
+const updateStatus = dom('update-status');
+let updateInfo: Awaited<ReturnType<typeof api.checkUpdate>> | undefined;
+let checkingUpdate = false;
+function drawUpdate() {
+  const data = updateInfo?.ok ? updateInfo.value : undefined;
+  const newest = data?.update;
+  dom('update-badge').hidden = !newest;
+  dom('update-body').setAttribute('aria-busy', String(checkingUpdate));
+  dom('update-installed').hidden = !data;
+  text(dom('update-installed'), data ? `Phiên bản đang dùng: ${data.currentVersion}` : '');
+  dom('update-notes').hidden = dom('update-manual').hidden = !newest;
+  text(dom('update-notes'), newest?.notes.replace(/^#{1,6}\s+/gm, '').replace(/^[-*]\s+/gm, '• ') || (newest ? 'Xem ghi chú đầy đủ trên trang phát hành.' : ''));
+  withButton('update-retry', false, checkingUpdate);
+  withButton('update-release', !newest, checkingUpdate);
+  text(updateStatus, checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: Medinet Tổng hợp ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.');
+}
+async function checkForUpdate() {
+  if (checkingUpdate || typeof api?.checkUpdate !== 'function') return;
+  checkingUpdate = true;
+  drawUpdate();
+  try {
+    const result = await api.checkUpdate();
+    if (result.ok || !updateInfo?.ok || !updateInfo.value.update) updateInfo = result;
+  } catch {
+    updateInfo ??= {ok: false, error: {code: 'app-error', message: ''}};
+  } finally { checkingUpdate = false; drawUpdate(); }
+}
+updateOpen.addEventListener('click', () => {
+  if (!updateDialog.open) updateDialog.showModal();
+  if (!updateInfo) void checkForUpdate();
+});
+dom('update-retry').addEventListener('click', () => { void checkForUpdate(); });
+dom('update-close').addEventListener('click', () => updateDialog.close());
+updateDialog.addEventListener('close', () => updateOpen.focus());
+dom('update-release').addEventListener('click', async () => {
+  const release = updateInfo?.ok && updateInfo.value.update;
+  if (!release) return;
+  const result = await api.openUpdate({version: release.version});
+  if (!result.ok) text(updateStatus, 'Không mở được trình duyệt. Hãy thử kiểm tra cập nhật lại.');
+});
+const firstUpdateCheck = window.setTimeout(checkForUpdate, 1_500);
+const updateTimer = window.setInterval(checkForUpdate, 30 * 60_000);
+window.addEventListener('pagehide', () => { window.clearTimeout(firstUpdateCheck); window.clearInterval(updateTimer); }, { once: true });
+
 const coffeeDialog = dom<HTMLDialogElement>('coffee-dialog');
 const coffeeOpen = dom<HTMLButtonElement>('coffee-open');
 coffeeOpen.addEventListener('click', () => { if (!coffeeDialog.open) coffeeDialog.showModal(); });

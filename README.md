@@ -1,46 +1,70 @@
-# Medinet Desktop — Windows x64
+# Medinet Desktop
 
-| Ứng dụng | Cách dùng |
-| --- | --- |
-| Medinet Tổng hợp 3.0 | Mở `.exe`, đăng nhập Medinet. Có **Tra cứu CCCD**, **Kết luận KSK**, **Nhập CLS** và **Nơi công tác**. App dùng Tauri/Rust + WebView2, không cần Electron, Node.js hay Tampermonkey để chạy. |
-| Medinet Điền nhanh | App riêng, không thay đổi. |
+Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai bản tải độc lập, mỗi bản phát hành đính kèm một tệp `.exe`.
 
-Trước khi đăng nhập Tổng hợp, mở popup và tích xác nhận [chính sách sử dụng và bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>). Đây không phải sự đồng ý của người bệnh và không thay thế việc đơn vị xác định quyền và căn cứ xử lý.
+[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.1.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
-Nhập ngày dạng **dd/mm/yyyy** hoặc bấm biểu tượng lịch cạnh ô **Từ ngày** và **Đến ngày** để chọn. Tác giả: **hoangdinhreborn**. Mục **Buy me a coffee** hiển thị VietQR MBBank dành cho người muốn ủng hộ tự nguyện. Trong **Kết luận KSK** hoặc **Nhập CLS**, bấm **Tải tệp mẫu Excel** để lấy các cột đúng định dạng. Góc tài khoản hiển thị thời gian token còn lại nếu xác định được; app tự thử gia hạn khi sắp hết hoặc khi Medinet từ chối token. Nếu máy chủ không chấp nhận gia hạn, đăng nhập lại để tiếp tục.
+| Ứng dụng | Phạm vi | Bản tải |
+| --- | --- | --- |
+| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.1](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.1) |
+| **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
-Bấm **Xuất tệp** ở bảng kết quả hoặc chi tiết **Lịch sử chạy** để lưu toàn bộ lô dưới dạng Excel `.xlsx`, PDF hoặc CSV. Excel giữ CCCD dưới dạng văn bản để không mất số 0 đầu. PDF khổ A4 ngang dùng [Noto Sans (SIL OFL)](<apps/tong-hop/src-tauri/fonts/OFL-NotoSans.txt>) và có thể tìm kiếm tiếng Việt. Tệp xuất không được mã hóa; chỉ lưu và chia sẻ theo quy định của đơn vị.
+## Bắt đầu với Tổng hợp
 
-## Nghỉ giữa lô và tiếp tục ngày hôm sau
+1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Tệp hiện chưa được ký số; chỉ tải từ Releases của repo này.
+2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
+3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. **Kết luận KSK** và **Nhập CLS** có nút tải tệp mẫu Excel.
+4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
 
-1. Khi lô đang chạy, bấm đóng cửa sổ. App chờ dòng đang ghi, lưu tiến độ rồi mới thoát.
-2. Mở lại, đăng nhập **cùng tên tài khoản Medinet trên cùng tài khoản Windows**. Vào **Lịch sử chạy**, chọn lô, rồi bấm **Tiếp tục**. Không phải chọn lại file nếu bản sao vẫn đọc được.
-3. Xem và xác nhận phần còn lại. App không gửi lại dòng đã ghi. Nếu mất điện, buộc đóng hoặc máy chủ không xác nhận yêu cầu, xem các dòng **Cần đối chiếu** trên Medinet trước khi ghi tiếp.
+### Tạm dừng và tiếp tục lô
 
-Lịch sử hiển thị số dòng gốc trong file, phiếu đã chọn, trạng thái và ghi chú; có tìm kiếm theo tên tệp và lọc theo trạng thái. Bản sao file nguồn và hồ sơ được lưu **cục bộ** trong `%LOCALAPPDATA%\vn.medinet.tonghop\jobs.sqlite3`, mã hóa nội dung bằng DPAPI của Windows và tách theo tài khoản Medinet. Không lưu mật khẩu, không đồng bộ lịch sử sang máy khác. Trước khi chuyển từ 2.x, hoàn tất lô cũ trong bản cũ; bản Tauri mới không tự nhập bản nháp Electron.
+Đóng cửa sổ khi cần nghỉ: app chờ dòng đang ghi rồi lưu tiến độ. Mở lại trên cùng tài khoản Windows, đăng nhập cùng tài khoản Medinet, vào **Lịch sử chạy** và bấm **Tiếp tục**. Nếu bản sao nguồn còn đọc được, bạn không cần chọn lại tệp. Các dòng đã ghi không được gửi lại. Hãy kiểm tra trực tiếp trên Medinet nếu một dòng được đánh dấu **Cần đối chiếu** trước khi chạy tiếp.
 
-Bản `.exe` chưa ký số, cần WebView2 Runtime (thường được cài sẵn trên Windows 11). Đã kiểm thử với dữ liệu giả; chưa thử ghi trên Medinet thật. Với các lô ghi và chế độ **Từ chối xét nghiệm**, kiểm tra dữ liệu trước khi xác nhận.
+## Cập nhật và tính năng mới
 
-## Đóng gói bằng GitHub Actions
+- **Trong Tổng hợp:** ứng dụng kiểm tra GitHub khi mở và định kỳ trong phiên sử dụng. Khi có bản mới, nút **Cập nhật** hiện dấu báo; mở **Có gì mới** để đọc thay đổi, rồi chọn **Mở GitHub Releases** nếu muốn tải. Bạn cũng có thể bấm **Cập nhật** để kiểm tra thủ công. App không tự tải hoặc thay tệp đang chạy.
+- **Trên GitHub:** chọn **Watch → Custom → Releases** ở đầu repo để nhận tin khi có bản phát hành. Kênh nhận tin do [cài đặt thông báo GitHub](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications#configuring-your-watch-settings-for-an-individual-repository) của bạn quyết định.
+- **Nếu đang dùng bản cũ chưa có nút Cập nhật:** tải bản mới từ [GitHub Releases](https://github.com/hoangdinhreborn/medinet-desktop/releases) một lần để sử dụng tính năng này.
 
-- Push vào `main`: [workflow Windows x64](<.github/workflows/windows.yml>) kiểm thử và đóng gói cả hai app thành hai artifact riêng (`medinet-tong-hop-windows-x64` và `medinet-dien-nhanh-windows-x64`, giữ 14 ngày). GitHub nén artifact khi tải từ Actions; để tải `.exe` trực tiếp, dùng [Releases](https://github.com/hoangdinhreborn/medinet-desktop/releases).
-- Phát hành Tổng hợp: tạo và đẩy tag `tong-hop-v3.0.0` (hoặc phiên bản mới hơn). Workflow chỉ build Tổng hợp và đính kèm `Medinet-Tong-Hop-Windows-x64.exe`.
-- Phát hành Điền nhanh: tạo và đẩy tag `dien-nhanh-v1.0.0` (hoặc phiên bản mới hơn). Workflow chỉ build Điền nhanh và đính kèm `Medinet-Dien-Nhanh-Windows-x64.exe`.
-- Mỗi release chỉ có một tệp đính kèm `.exe`; GitHub vẫn có thể hiện liên kết mã nguồn mặc định. Repo và bản phát hành chỉ dành cho tài khoản có quyền truy cập repo private.
-- Không cần lưu tài khoản Medinet hoặc token GitHub riêng trong Actions. Kiểm thử dùng dữ liệu giả; không đưa file hồ sơ, bản xuất, SQLite hay khóa ký số vào repo.
+## Bảo mật và sử dụng đúng quyền
 
-## Cấu trúc và phát triển
+- Chỉ xử lý hồ sơ trong phạm vi được đơn vị giao. Xác nhận trong app không thay cho sự đồng ý của người bệnh hoặc trách nhiệm xác định căn cứ xử lý của đơn vị.
+- App không lưu mật khẩu. Bản sao tệp và lịch sử lô được mã hóa bằng DPAPI của Windows, lưu cục bộ và phân tách theo tài khoản Medinet. Dữ liệu bản Electron 2.x không tự nhập vào Tauri.
+- Kiểm tra cập nhật chỉ đọc thông tin phát hành công khai của GitHub, không gửi hồ sơ, thông tin đăng nhập hay token Medinet. Bản xuất Excel, PDF và CSV **không được mã hóa**; lưu và chia sẻ theo quy định của đơn vị.
+- Kiểm thử dùng dữ liệu giả. Không đưa hồ sơ, bản xuất, cơ sở dữ liệu, mật khẩu hoặc khóa ký số lên repo hay vào báo cáo lỗi công khai.
 
-- **Tổng hợp:** [giao diện](<apps/tong-hop/ui/index.html>), [IPC Tauri](<apps/tong-hop/src-tauri/src/desktop.rs>), [phiên Medinet](<apps/tong-hop/src-tauri/src/medinet/mod.rs>), [nghiệp vụ](<apps/tong-hop/src-tauri/src/domain/mod.rs>), [lô](<apps/tong-hop/src-tauri/src/jobs.rs>), [SQLite/DPAPI](<apps/tong-hop/src-tauri/src/store.rs>).
-- **Điền nhanh:** [app riêng](<desktop/fill/main.cjs>). Nguồn Tổng hợp Electron cũ nằm trong `legacy/manager-electron/` để đối chiếu, không tham gia build.
-- **Thiết kế:** [token](<docs/design-token.json>), [bố cục](<docs/layout-spec.yaml>), [bảng màu](<docs/design_systems/color_palette.svg>) và [kiểu chữ](<docs/design_systems/typography.svg>).
+## Phát triển và phát hành
 
-Từ mã nguồn, cần Rust Windows x64 (MSVC với Windows SDK hoặc GNU với GCC WinLibs), Node.js và WebView2:
+- **Tổng hợp:** [giao diện](<apps/tong-hop/ui/index.html>) · [IPC Tauri](<apps/tong-hop/src-tauri/src/desktop.rs>) · [nghiệp vụ Rust](<apps/tong-hop/src-tauri/src/domain/mod.rs>) · [lưu lô và DPAPI](<apps/tong-hop/src-tauri/src/store.rs>).
+- **Điền nhanh:** [ứng dụng Electron](<desktop/fill/main.cjs>).
+- **Thiết kế:** [token](<docs/design-token.json>) · [bố cục](<docs/layout-spec.yaml>) · [bảng màu](<docs/design_systems/color_palette.svg>) · [kiểu chữ](<docs/design_systems/typography.svg>).
+
+[Workflow Windows x64](<.github/workflows/windows.yml>) tự kiểm thử và đóng gói hai ứng dụng khi có commit lên `main`. Artifacts trên Actions được giữ 14 ngày; tải `.exe` trực tiếp tại Releases. Tag `tong-hop-v*` hoặc `dien-nhanh-v*` chỉ phát hành ứng dụng tương ứng. Nếu phát hành Tổng hợp, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
+
+<details>
+<summary>Các lệnh chạy từ mã nguồn</summary>
+
+Cần Node.js, Rust Windows x64 (MSVC với Windows SDK hoặc GNU với GCC WinLibs) và WebView2.
 
 ```powershell
 npm ci
-npm run test:core         # Rust và SQLite, dữ liệu giả
-npm run package:windows   # Xuất EXE Tổng hợp
-npm start                 # Chạy Tổng hợp từ mã nguồn
-npm run package:fill      # Đóng gói riêng Điền nhanh nếu cần
+npm run test:desktop       # Kiểm thử ngoại tuyến
+npm start                  # Chạy Tổng hợp
+npm run start:fill         # Chạy Điền nhanh
+npm run package:windows    # Đóng gói Tổng hợp trên máy nếu cần
+npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 ```
+
+</details>
+
+## Hỗ trợ và đóng góp
+
+- Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medinet-desktop/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
+- Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
+- Mã nguồn được xem công khai trên GitHub. Việc repo công khai không đồng nghĩa với cấp giấy phép sử dụng, sửa đổi hoặc phân phối mã nguồn.
+
+## Buy me a coffee
+
+Tác giả: [hoangdinhreborn](https://github.com/hoangdinhreborn). Nếu ứng dụng giúp bạn tiết kiệm thời gian, bạn có thể ủng hộ tự nguyện qua **MBBank · 0329997881**. Việc ủng hộ không ảnh hưởng đến quyền sử dụng ứng dụng. Mã VietQR không đặt sẵn số tiền; hãy kiểm tra tên người nhận trước khi xác nhận.
+
+![VietQR MBBank cho số tài khoản 0329997881](<apps/tong-hop/ui/vietqr-mbbank.svg>)

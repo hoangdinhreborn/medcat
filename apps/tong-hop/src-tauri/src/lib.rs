@@ -8,3 +8,5 @@ pub mod medinet;
 pub mod models;
 pub mod store;
 pub mod templates;
+#[cfg(any(feature = "desktop", test))]
+mod updates;

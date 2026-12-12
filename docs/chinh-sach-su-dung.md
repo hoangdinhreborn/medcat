@@ -7,6 +7,8 @@ Chỉ dành cho người được đơn vị cấp quyền xử lý hồ sơ tr�
 3. **Bảo vệ dữ liệu lưu và xuất.** App gửi yêu cầu đến Medinet để đăng nhập, tra cứu và ghi hồ sơ; không lưu mật khẩu. Lịch sử và bản sao tệp được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa. Chỉ dùng máy và thư mục được đơn vị cho phép; tuân thủ thời hạn lưu, quy trình sao lưu và xóa dữ liệu của đơn vị.
 4. **Báo sự cố.** Nếu ghi sai phiếu, mất thiết bị hoặc nghi ngờ lộ dữ liệu, dừng xử lý và báo ngay đầu mối bảo vệ dữ liệu hoặc quản lý của đơn vị để xử lý theo quy trình.
 
+Ứng dụng cũng gửi yêu cầu đọc thông tin phát hành công khai trên GitHub để kiểm tra cập nhật. Yêu cầu này không gửi hồ sơ, thông tin đăng nhập hay token Medinet. Người dùng tự quyết định việc tải và mở bản mới.
+
 ## Căn cứ tham chiếu tại Việt Nam
 
 - [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 — bản PDF Chính phủ](https://datafiles.chinhphu.vn/cpp/files/vbpq/2025/7/91-2025-qh15.pdf): xem nghĩa vụ xử lý dữ liệu đúng mục đích, căn cứ xử lý, bảo mật và quyền của chủ thể dữ liệu.

@@ -54,6 +54,9 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .55; }
 .brand-caption { margin-top: var(--x4); font-size: 10px; line-height: 1.2; font-weight: 700; letter-spacing: .12em; color: var(--secondary); }
 .header-actions, .account { display: flex; align-items: center; flex-wrap: wrap; gap: var(--x4) var(--x12); min-width: 0; }
 .header-actions { justify-content: flex-end; padding-block: var(--x4); }
+.update-trigger { position: relative; padding-inline-end: var(--x40, 40px); }
+.update-badge { position: absolute; inset-inline-end: var(--x4); padding-inline: var(--x4); border-radius: var(--radius-xs); background: var(--primary-mist); color: var(--primary-dark); font-size: 11px; }
+.update-notes { margin: 0; font: inherit; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .svg-defs { position: absolute; pointer-events: none; }
 .coffee-body { display: grid; justify-items: center; text-align: center; gap: var(--x8); }
 .coffee-qr { display: block; width: min(272px, 100%); height: auto; padding: var(--x16); background: var(--paper); }
