@@ -21,8 +21,10 @@ Bản `.exe` chưa ký số, cần WebView2 Runtime (thường được cài s�
 
 ## Đóng gói bằng GitHub Actions
 
-- Push vào `main`: [workflow Windows x64](<.github/workflows/windows.yml>) kiểm thử ngoại tuyến và đóng gói cả hai app. Tải ZIP `medinet-windows-x64` tại **Actions → Windows x64 → run thành công → Artifacts** (giữ 14 ngày). Có thể chạy lại bằng **Run workflow**.
-- Phát hành chính thức: tạo và đẩy tag, ví dụ `git tag v3.0.1` rồi `git push origin v3.0.1`. Khi build thành công, Actions gắn hai `.exe` và `SHA256SUMS.txt` vào **Releases**. Repo và kết quả build đều chỉ dành cho tài khoản có quyền truy cập repo private.
+- Push vào `main`: [workflow Windows x64](<.github/workflows/windows.yml>) kiểm thử và đóng gói cả hai app thành hai artifact riêng (`medinet-tong-hop-windows-x64` và `medinet-dien-nhanh-windows-x64`, giữ 14 ngày). GitHub nén artifact khi tải từ Actions; để tải `.exe` trực tiếp, dùng [Releases](https://github.com/hoangdinhreborn/medinet-desktop/releases).
+- Phát hành Tổng hợp: tạo và đẩy tag `tong-hop-v3.0.0` (hoặc phiên bản mới hơn). Workflow chỉ build Tổng hợp và đính kèm `Medinet-Tong-Hop-Windows-x64.exe`.
+- Phát hành Điền nhanh: tạo và đẩy tag `dien-nhanh-v1.0.0` (hoặc phiên bản mới hơn). Workflow chỉ build Điền nhanh và đính kèm `Medinet-Dien-Nhanh-Windows-x64.exe`.
+- Mỗi release chỉ có một tệp đính kèm `.exe`; GitHub vẫn có thể hiện liên kết mã nguồn mặc định. Repo và bản phát hành chỉ dành cho tài khoản có quyền truy cập repo private.
 - Không cần lưu tài khoản Medinet hoặc token GitHub riêng trong Actions. Kiểm thử dùng dữ liệu giả; không đưa file hồ sơ, bản xuất, SQLite hay khóa ký số vào repo.
 
 ## Cấu trúc và phát triển
