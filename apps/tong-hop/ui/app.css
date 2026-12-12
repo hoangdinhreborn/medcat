@@ -47,8 +47,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .55; }
 .shell-inner { width: min(var(--shell-width), 100%); padding-inline: var(--x24); margin-inline: auto; }
 .shell-header > .shell-inner:first-child { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: var(--x16); }
 .brand { display: flex; align-items: center; gap: var(--x12); }
-.brand-mark { display: grid; place-items: center; width: 40px; height: 40px; flex: none; background: var(--primary); color: var(--paper); border-radius: var(--radius-lg); }
-.brand-mark svg { width: 24px; height: 24px; }
+.brand-mark { display: block; flex: none; }
 .brand-name { font-size: 17px; letter-spacing: -.035em; font-weight: 500; line-height: 1.2; }
 .brand-name strong { font-weight: 700; }
 .brand-caption { margin-top: var(--x4); font-size: 10px; line-height: 1.2; font-weight: 700; letter-spacing: .12em; color: var(--secondary); }

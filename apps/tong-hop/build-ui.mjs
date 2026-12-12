@@ -8,7 +8,7 @@ const here = name => fileURLToPath(new URL(name, import.meta.url));
 const output = name => here(`./ui-build/${name}`);
 mkdirSync(output(''), { recursive: true });
 execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', here('./ui/tsconfig.json')], { stdio: 'inherit' });
-for (const asset of ['index.html', 'app.css', 'vietqr-mbbank.svg']) copyFileSync(here(`./ui/${asset}`), output(asset));
+for (const asset of ['index.html', 'app.css', 'app-icon.svg', 'vietqr-mbbank.svg']) copyFileSync(here(`./ui/${asset}`), output(asset));
 
 const data = JSON.parse(readFileSync(here('../../docs/design-token.json'), 'utf8'));
 const props = [];
