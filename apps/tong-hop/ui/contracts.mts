@@ -20,6 +20,7 @@ export type PreviewInput = { tool: Tool; from: string; to: string; list?: string
 export type PickedFile = { id: string; name: string; size: number };
 export type UpdateInfo = { currentVersion: string; update: {version: string; notes: string} | null };
 export type DesktopApi = {
+  openAuthor(): Promise<Result<void>>;
   checkUpdate(): Promise<Result<UpdateInfo>>;
   openUpdate(input: {version: string}): Promise<Result<void>>;
   state(): Promise<Result<Snapshot>>;

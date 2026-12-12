@@ -211,17 +211,25 @@ impl Updates {
         {
             return Err(ApiError::new("invalid-input"));
         }
-        // Use a known executable (no PATH search, shell or renderer-provided URL).
-        let root = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or_else(open_failed)?;
-        Command::new(root.join("explorer.exe"))
-            .arg(url)
-            .spawn()
-            .map_err(|_| open_failed())?;
-        Ok(())
+        open_in_browser(&url)
     }
+}
+
+pub(crate) fn open_author() -> ApiResult<()> {
+    open_in_browser("https://github.com/hoangdinhreborn")
+}
+
+fn open_in_browser(url: &str) -> ApiResult<()> {
+    // Both callers use a fixed URL or a validated release tag, never a renderer-supplied URL.
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(open_failed)?;
+    Command::new(root.join("explorer.exe"))
+        .arg(url)
+        .spawn()
+        .map_err(|_| open_failed())?;
+    Ok(())
 }
 
 fn open_failed() -> ApiError {

@@ -207,6 +207,7 @@ async fn medinet(
     let jobs = state.inner();
     match action.as_str() {
         "state" => return value(jobs.snapshot()),
+        "openAuthor" => crate::updates::open_author()?,
         "checkUpdate" => return value(updates.check().await?),
         "openUpdate" => {
             let request: UpdateRequest = decode(payload)?;

@@ -381,6 +381,11 @@ dom('discard').addEventListener('click', () => {
   ask('Bỏ bản lưu?', 'Bạn sẽ không thể tiếp tục công việc từ bản lưu này. Những thay đổi đã ghi vào Medinet không bị hoàn tác.', 'Bỏ bản lưu', 'Giữ bản lưu', () => { void perform('discard', () => api.discard({tool: target})); }, true);
 });
 
+dom('author-link').addEventListener('click', async () => {
+  const result = await api.openAuthor();
+  if (!result.ok) alertAt(visibleView === 'work' ? 'work' : 'login', 'Không mở được trang GitHub của tác giả.');
+});
+
 const updateDialog = dom<HTMLDialogElement>('update-dialog');
 const updateOpen = dom<HTMLButtonElement>('update-open');
 const updateStatus = dom('update-status');

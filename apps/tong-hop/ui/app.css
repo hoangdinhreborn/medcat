@@ -61,6 +61,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .55; }
 .coffee-body { display: grid; justify-items: center; text-align: center; gap: var(--x8); }
 .coffee-qr { display: block; width: min(272px, 100%); height: auto; padding: var(--x16); background: var(--paper); }
 .coffee-account { font-variant-numeric: tabular-nums; }
+.author-link { border: 0; background: transparent; padding: 0; color: var(--primary-dark); text-decoration: underline; }
 .account-meta { display: grid; min-width: 0; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(32vw, 220px); color: var(--secondary); }
 .session-clock { color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
