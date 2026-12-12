@@ -1,8 +1,9 @@
 use crate::{
     domain::Tool,
+    export::{self, Format},
     jobs::{Controller, MAX_FILE},
     medinet::{ApiError, ApiResult, Session},
-    models::{Mark, PreviewInput},
+    models::{Mark, Phase, PreviewInput},
     store::Store,
     templates::{self, TemplateKind},
 };
@@ -137,8 +138,15 @@ fn read_file(path: &Path) -> ApiResult<Vec<u8>> {
     }
     Ok(bytes)
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExportRequest {
+    job_id: String,
+    format: Format,
+}
+
 enum SaveDialog<'a> {
-    Csv(&'a str),
+    Export(&'a str, Format),
     Template(&'a str),
 }
 
@@ -150,7 +158,9 @@ async fn choose_path(
     let builder = win.dialog().file().set_parent(win);
     if let Some(format) = save {
         let (name, title, filter, ext) = match format {
-            SaveDialog::Csv(name) => (name, "Xuất kết quả", "CSV UTF-8", "csv"),
+            SaveDialog::Export(name, format) => {
+                (name, "Xuất kết quả", format.filter(), format.extension())
+            }
             SaveDialog::Template(name) => (name, "Lưu file mẫu", "Bảng tính Excel", "xlsx"),
         };
         builder
@@ -267,26 +277,55 @@ async fn medinet(
             .map_err(|_| ApiError::new("invalid-response"))??;
             return Ok(json!(true));
         }
-        "exportCsv" => {
-            let x: JobId = decode(payload)?;
-            let name = match jobs.csv(exact_id(&x.job_id)?)?.0 {
-                Tool::Lookup => "medinet-tra-cuu.csv",
-                Tool::Conclusion => "medinet-ket-luan.csv",
-                Tool::Cls => "medinet-cls.csv",
-                Tool::Workplace => "medinet-noi-cong-tac.csv",
-            };
+        "exportReport" => {
+            let request: ExportRequest = decode(payload)?;
             let owner = jobs.account_key()?;
-            let Some(path) = choose_path(&window, Some(SaveDialog::Csv(name))).await? else {
-                return Ok(json!(false));
-            };
-            if jobs.account_key()? != owner {
+            let report_jobs = jobs.clone();
+            let run =
+                tokio::task::spawn_blocking(move || report_jobs.report(exact_id(&request.job_id)?))
+                    .await
+                    .map_err(|_| ApiError::new("invalid-response"))??;
+            if run.rows.is_empty() {
+                return Err(error("file", "Lô này chưa có dữ liệu để xuất."));
+            }
+            if matches!(run.header.phase, Phase::Preparing | Phase::Running) {
+                return Err(error(
+                    "file",
+                    "Đợi lô hoàn tất hoặc dừng lô trước khi xuất.",
+                ));
+            }
+            if run.header.owner != owner || jobs.account_key()? != owner {
                 return Err(ApiError::new("cancelled"));
             }
-            let (_, bytes) = jobs.csv(exact_id(&x.job_id)?)?;
-            tokio::task::spawn_blocking(move || fs::write(path, bytes))
-                .await
-                .map_err(|_| ApiError::new("invalid-response"))?
-                .map_err(|_| error("file", "Không lưu được CSV vào vị trí đã chọn."))?;
+            let format = request.format;
+            let name = format.filename(run.header.tool);
+            let Some(path) = choose_path(&window, Some(SaveDialog::Export(&name, format))).await?
+            else {
+                return Ok(json!(false));
+            };
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
+            {
+                return Err(error(
+                    "file",
+                    "Phần mở rộng của tệp không khớp với định dạng xuất đã chọn.",
+                ));
+            }
+            let report_jobs = jobs.clone();
+            tokio::task::spawn_blocking(move || {
+                if report_jobs.account_key()? != owner {
+                    return Err(ApiError::new("cancelled"));
+                }
+                let bytes = export::encode(&run, format)?;
+                if report_jobs.account_key()? != owner {
+                    return Err(ApiError::new("cancelled"));
+                }
+                fs::write(path, bytes)
+                    .map_err(|_| error("file", "Không lưu được báo cáo vào vị trí đã chọn."))
+            })
+            .await
+            .map_err(|_| ApiError::new("invalid-response"))??;
             return Ok(json!(true));
         }
         _ => return Err(ApiError::new("permission")),

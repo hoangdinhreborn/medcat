@@ -817,7 +817,7 @@ impl Controller {
         });
         Ok(result)
     }
-    fn report(&self, id: &str) -> ApiResult<StoredRun> {
+    pub(crate) fn report(&self, id: &str) -> ApiResult<StoredRun> {
         let s = self.state();
         let owner = self.owner(&s)?;
         if let Ok(run) = Self::live_by_id(&s, id) {
@@ -832,109 +832,5 @@ impl Controller {
     }
     pub fn history_details(&self, id: &str) -> ApiResult<JobView> {
         Ok((&self.report(id)?).into())
-    }
-    pub fn csv(&self, id: &str) -> ApiResult<(Tool, Vec<u8>)> {
-        let run = self.report(id)?;
-        if run.rows.is_empty() {
-            return Err(bad("Chưa có dữ liệu để xuất."));
-        }
-        let tool = run.header.tool;
-        let mut writer = csv::Writer::from_writer(Vec::from("\u{feff}".as_bytes()));
-        let map = |_: csv::Error| err("file", "Không tạo được CSV.");
-        if tool == Tool::Lookup {
-            writer
-                .write_record([
-                    "CCCD",
-                    "Mẫu",
-                    "Họ tên",
-                    "Ngày khám",
-                    "Mã bản ghi",
-                    "Mã phiếu",
-                    "Tình trạng",
-                    "Hình thức chi trả",
-                    "Kết quả xử lý",
-                    "Ghi chú",
-                ])
-                .map_err(map)?;
-        } else {
-            writer
-                .write_record([
-                    "Dòng",
-                    "Thông tin",
-                    "Hồ sơ",
-                    "Phiếu đã chọn",
-                    "Trạng thái",
-                    "Ghi chú",
-                ])
-                .map_err(map)?;
-        }
-        for (i, row) in run.rows.iter().enumerate() {
-            let label = row
-                .choice
-                .as_ref()
-                .and_then(|id| row.record.candidates.iter().find(|c| &c.id == id))
-                .or_else(|| (row.record.candidates.len() == 1).then(|| &row.record.candidates[0]))
-                .map(|c| c.label.as_str())
-                .unwrap_or("");
-            let fields = if tool == Tool::Lookup {
-                match &row.record.lookup {
-                    Some(x) => vec![
-                        x.cccd.as_str(),
-                        x.sample.as_str(),
-                        x.name.as_str(),
-                        x.date.as_str(),
-                        x.record_id.as_str(),
-                        x.form_id.as_str(),
-                        x.status_text.as_str(),
-                        x.payment.as_str(),
-                        row.state.label(),
-                        &row.message,
-                    ],
-                    None => vec![
-                        &row.record.label,
-                        &row.record.detail,
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        row.state.label(),
-                        &row.message,
-                    ],
-                }
-            } else {
-                vec![
-                    "",
-                    &row.record.label,
-                    &row.record.detail,
-                    label,
-                    row.state.label(),
-                    &row.message,
-                ]
-            };
-            let mut fields = fields.into_iter().map(csv_cell).collect::<Vec<_>>();
-            if tool != Tool::Lookup {
-                fields[0] = (i + 1).to_string();
-            }
-            writer.write_record(fields).map_err(map)?;
-        }
-        Ok((
-            tool,
-            writer
-                .into_inner()
-                .map_err(|_| err("file", "Không tạo được CSV."))?,
-        ))
-    }
-}
-fn csv_cell(text: &str) -> String {
-    if text.starts_with(['\t', '\r', '\n'])
-        || text
-            .trim_start()
-            .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
-    {
-        format!("'{text}")
-    } else {
-        text.into()
     }
 }

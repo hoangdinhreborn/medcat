@@ -9,6 +9,8 @@ Trước khi đăng nhập Tổng hợp, mở popup và tích xác nhận [chín
 
 Nhập ngày dạng **dd/mm/yyyy** hoặc bấm biểu tượng lịch cạnh ô **Từ ngày** và **Đến ngày** để chọn. Tác giả: **hoangdinhreborn**. Mục **Buy me a coffee** hiển thị VietQR MBBank dành cho người muốn ủng hộ tự nguyện. Trong **Kết luận KSK** hoặc **Nhập CLS**, bấm **Tải tệp mẫu Excel** để lấy các cột đúng định dạng. Góc tài khoản hiển thị thời gian token còn lại nếu xác định được; app tự thử gia hạn khi sắp hết hoặc khi Medinet từ chối token. Nếu máy chủ không chấp nhận gia hạn, đăng nhập lại để tiếp tục.
 
+Bấm **Xuất tệp** ở bảng kết quả hoặc chi tiết **Lịch sử chạy** để lưu toàn bộ lô dưới dạng Excel `.xlsx`, PDF hoặc CSV. Excel giữ CCCD dưới dạng văn bản để không mất số 0 đầu. PDF khổ A4 ngang dùng [Noto Sans (SIL OFL)](<apps/tong-hop/src-tauri/fonts/OFL-NotoSans.txt>) và có thể tìm kiếm tiếng Việt. Tệp xuất không được mã hóa; chỉ lưu và chia sẻ theo quy định của đơn vị.
+
 ## Nghỉ giữa lô và tiếp tục ngày hôm sau
 
 1. Khi lô đang chạy, bấm đóng cửa sổ. App chờ dòng đang ghi, lưu tiến độ rồi mới thoát.

@@ -21,7 +21,7 @@ async function call<T>(action: Action, payload?: unknown): Promise<Result<T>> {
 const bridge: DesktopApi = {
   state: () => call('state'), login: input => call('login', input), logout: () => call('logout'), pickFile: () => call('pickFile'),
   preview: input => call('preview', input), choose: input => call('choose', input), start: input => call('start', input), stop: input => call('stop', input),
-  restore: input => call('restore', input), discard: input => call('discard', input), reconcile: input => call('reconcile', input), exportCsv: input => call('exportCsv', input),
+  restore: input => call('restore', input), discard: input => call('discard', input), reconcile: input => call('reconcile', input), exportReport: input => call('exportReport', input),
   history: () => call('history'), historyDetails: input => call('historyDetails', input),
   downloadTemplate: input => call('downloadTemplate', input),
   onChange(callback) {

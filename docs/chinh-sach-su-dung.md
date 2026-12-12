@@ -4,7 +4,7 @@ Chỉ dành cho người được đơn vị cấp quyền xử lý hồ sơ tr�
 
 1. **Đúng quyền, đúng mục đích.** Dùng tài khoản được cấp cho mình, xử lý tối thiểu dữ liệu cần cho nhiệm vụ. Không tra cứu vì mục đích cá nhân, không chuyển hoặc chia sẻ dữ liệu với người không được phép.
 2. **Kiểm tra trước khi ghi.** Đối chiếu đúng hồ sơ và kết quả gốc; không suy diễn ô CLS trống thành kết quả xét nghiệm. Khi chưa xác định Medinet đã ghi hay chưa, kiểm tra hồ sơ trước khi tiếp tục.
-3. **Bảo vệ dữ liệu lưu và xuất.** App gửi yêu cầu đến Medinet để đăng nhập, tra cứu và ghi hồ sơ; không lưu mật khẩu. Lịch sử và bản sao tệp được mã hóa cục bộ bằng Windows. CSV xuất ra không được app mã hóa. Chỉ dùng máy và thư mục được đơn vị cho phép; tuân thủ thời hạn lưu, quy trình sao lưu và xóa dữ liệu của đơn vị.
+3. **Bảo vệ dữ liệu lưu và xuất.** App gửi yêu cầu đến Medinet để đăng nhập, tra cứu và ghi hồ sơ; không lưu mật khẩu. Lịch sử và bản sao tệp được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa. Chỉ dùng máy và thư mục được đơn vị cho phép; tuân thủ thời hạn lưu, quy trình sao lưu và xóa dữ liệu của đơn vị.
 4. **Báo sự cố.** Nếu ghi sai phiếu, mất thiết bị hoặc nghi ngờ lộ dữ liệu, dừng xử lý và báo ngay đầu mối bảo vệ dữ liệu hoặc quản lý của đơn vị để xử lý theo quy trình.
 
 ## Căn cứ tham chiếu tại Việt Nam

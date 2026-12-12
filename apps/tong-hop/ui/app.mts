@@ -54,6 +54,7 @@ const filter = dom<HTMLInputElement>('filter');
 const resultBody = dom<HTMLTableSectionElement>('result-body');
 const progress = dom<HTMLProgressElement>('progress');
 const dialog = dom<HTMLDialogElement>('safety-dialog');
+const exportDialog = dom<HTMLDialogElement>('export-dialog');
 const confirmButton = dom<HTMLButtonElement>('safety-confirm');
 const cancelButton = dom<HTMLButtonElement>('safety-cancel');
 const signIn = dom<HTMLButtonElement>('signin');
@@ -130,9 +131,9 @@ async function perform<T>(task: string, call: () => Promise<Result<T>>, success?
     const result = await call();
     if (result.ok) success?.(result.value);
     else if (where === 'login' || (tool === origin && visibleView === 'work')) {
-      // These two codes carry only curated application copy from the main process.
+      // These codes carry only curated application copy from the main process.
       const {code, message} = result.error;
-      const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint') ? message : undefined;
+      const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || (code === 'file' && task === 'export')) ? message : undefined;
       alertAt(where, detail || outcome(code));
     }
   } catch {
@@ -573,7 +574,7 @@ function updateResults() {
     const runnable = job.rows.some(row => row.state === 'ready' || (row.state === 'choose' && Boolean(row.choice)));
     const canStart = tool !== 'lookup' && (job.phase === 'review' || job.phase === 'paused') && (runnable || waiting || unknown);
     const canStop = job.phase === 'preparing' || job.phase === 'running';
-    const canExport = job.rows.length > 0 && !canStop;
+    const canExport = canExportReport(job);
     const phase = dom('job-phase');
     phase.dataset.phase = job.phase;
     text(phase, phaseLabels[job.phase]);
@@ -610,10 +611,25 @@ dom('stop').addEventListener('click', () => {
     if (current?.id === job.id && (current.phase === 'preparing' || current.phase === 'running')) stoppedJobs.add(job.id);
   });
 });
-dom('export').addEventListener('click', () => {
-  const job = snapshot?.jobs[tool];
-  const key = tool;
-  if (job) void perform('export', () => api.exportCsv({jobId: job.id}), saved => { if (saved && tool === key) alertAt('work', 'Đã lưu tệp CSV.', false); });
+function canExportReport(job?: JobView) {
+  return Boolean(job?.rows.length && job.phase !== 'preparing' && job.phase !== 'running');
+}
+function currentExport() {
+  if (historyOpen) return !historyDetailFetching && !historyDetailError && historyJob?.id === historySelected ? historyJob : undefined;
+  return snapshot?.jobs[tool];
+}
+for (const id of ['export', 'history-export']) dom(id).addEventListener('click', () => {
+  if (!busy && !exportDialog.open && canExportReport(currentExport())) exportDialog.showModal();
+});
+dom('export-close').addEventListener('click', () => exportDialog.close());
+for (const format of ['xlsx', 'pdf', 'csv'] as const) dom(`export-${format}`).addEventListener('click', () => {
+  const job = currentExport();
+  const fromHistory = historyOpen;
+  exportDialog.close();
+  if (!job || !canExportReport(job)) return;
+  void perform('export', () => api.exportReport({jobId: job.id, format}), saved => {
+    if (saved && historyOpen === fromHistory && currentExport()?.id === job.id) alertAt('work', `Đã lưu tệp ${format.toUpperCase()}.`, false);
+  });
 });
 filter.addEventListener('input', () => {
   forms[tool].filter = filter.value;
@@ -772,6 +788,7 @@ function renderHistoryDetails() {
   const resumeButton = dom<HTMLButtonElement>('history-resume');
   resumeButton.title = canResume && active ? 'Dừng lô đang hoạt động trước khi tiếp tục lô khác.' : '';
   withButton('history-resume', !canResume, active || Boolean(busy) || !historyJob || historyDetailFetching || historyDetailError);
+  withButton('history-export', !canExportReport(currentExport()), Boolean(busy));
   dom('history-details').setAttribute('aria-busy', String(historyDetailFetching));
   dom('history-state-field').hidden = !historyJob?.rows.length;
   dom('history-pagination').hidden = true;
@@ -961,6 +978,7 @@ function render() {
     if (showWork) { if (policyDialog.open) policyDialog.close(); bindForm(); dom(`tab-${tool}`).focus(); }
     else if (wasWork) {
       if (dialog.open) dialog.close('cancel');
+      if (exportDialog.open) exportDialog.close();
       policyAccepted.checked = false;
       dom<HTMLInputElement>('username').focus();
     }

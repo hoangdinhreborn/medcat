@@ -7,7 +7,7 @@ license = "UNLICENSED"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-build"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser"]
 
 [dependencies]
 async-trait = "0.1"
@@ -15,6 +15,7 @@ base64 = "0.22"
 calamine = { version = "0.35", features = ["dates"] }
 chrono = { version = "0.4", features = ["serde", "clock"] }
 csv = "1"
+pdf-writer = { version = "0.15", optional = true }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "json", "gzip"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
@@ -25,6 +26,7 @@ tauri = { version = "2", optional = true, features = [] }
 tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros"] }
+ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -37,7 +39,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 tauri-build = { version = "2", features = [], optional = true }
 
 [dev-dependencies]
+pdf-writer = "0.15"
 tempfile = "3"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 [[bin]]
 name = "medinet-tong-hop"

@@ -30,7 +30,7 @@ export type DesktopApi = {
   restore(input: { tool: Tool; fileId?: string; jobId?: string }): Promise<Result<void>>;
   discard(input: { tool: Tool }): Promise<Result<void>>;
   reconcile(input: { jobId: string; rowId: string; outcome: 'done' | 'skipped' }): Promise<Result<void>>;
-  exportCsv(input: { jobId: string }): Promise<Result<boolean>>;
+  exportReport(input: { jobId: string; format: 'csv' | 'xlsx' | 'pdf' }): Promise<Result<boolean>>;
   downloadTemplate(input: { tool: 'conclusion' | 'cls' }): Promise<Result<boolean>>;
   history(): Promise<Result<HistoryInfo[]>>;
   historyDetails(input: { jobId: string }): Promise<Result<JobView>>;

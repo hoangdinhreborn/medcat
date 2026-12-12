@@ -113,7 +113,7 @@
           <section class="panel results-panel" id="results" aria-labelledby="results-title" aria-busy="false">
             <div class="section-title"><div><p class="eyebrow">ĐỐI CHIẾU</p><h2 id="results-title">Kết quả</h2></div><span class="phase" id="job-phase" hidden></span></div>
             <div class="progress-block" id="progress-block" hidden><div class="section-title"><p id="job-message" class="muted" role="status"></p><span class="progress-count" id="progress-count"></span></div><progress id="progress" value="0" max="1" aria-label="Tiến độ xử lý hồ sơ"></progress></div>
-            <div class="actions result-actions" id="result-actions" hidden><button type="button" class="btn btn--filled" id="start" hidden>Ghi vào Medinet</button><button type="button" class="btn btn--outline" id="stop" hidden>Dừng sau dòng hiện tại</button><button type="button" class="btn btn--outline" id="export" hidden>Xuất CSV</button></div>
+            <div class="actions result-actions" id="result-actions" hidden><button type="button" class="btn btn--filled" id="start" hidden>Ghi vào Medinet</button><button type="button" class="btn btn--outline" id="stop" hidden>Dừng sau dòng hiện tại</button><button type="button" class="btn btn--outline" id="export" aria-haspopup="dialog" hidden>Xuất tệp</button></div>
             <label class="field result-filter" id="filter-field" hidden><span>Tìm trong kết quả</span><input type="search" class="input" id="filter" placeholder="Tên, định danh hoặc trạng thái" autocomplete="off"></label>
             <div class="results-body">
               <div class="empty" id="empty-results"><span class="empty-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5h9l5 5v16H9zM18 5.5v5h5M12.5 16h7M12.5 20h5"/></svg></span><h3 id="empty-title">Chưa có kết quả</h3><p class="muted" id="empty-detail"></p></div>
@@ -139,7 +139,7 @@
           <div class="pagination history-run-pages" id="history-list-pagination" hidden><p class="muted" id="history-list-count" aria-live="polite"></p><div class="actions"><button type="button" class="btn btn--outline" id="history-list-prev">Trang trước</button><button type="button" class="btn btn--outline" id="history-list-next">Trang sau</button></div></div>
         </section>
         <section class="panel results-panel" id="history-details" aria-labelledby="history-details-title" aria-busy="false">
-          <div class="section-title history-detail-heading"><div><p class="eyebrow">CHI TIẾT TIẾN ĐỘ</p><h2 id="history-details-title">Các dòng trong lô</h2><p id="history-source" class="muted" hidden></p></div><button type="button" class="btn btn--filled" id="history-resume" hidden>Tiếp tục</button></div>
+          <div class="section-title history-detail-heading"><div><p class="eyebrow">CHI TIẾT TIẾN ĐỘ</p><h2 id="history-details-title">Các dòng trong lô</h2><p id="history-source" class="muted" hidden></p></div><div class="actions"><button type="button" class="btn btn--outline" id="history-export" aria-haspopup="dialog" hidden>Xuất tệp</button><button type="button" class="btn btn--filled" id="history-resume" hidden>Tiếp tục</button></div></div>
           <p class="muted" role="status" id="history-summary" hidden></p>
           <label class="field" id="history-state-field" hidden><span>Trạng thái dòng</span><select class="input" id="history-state"><option value="all">Tất cả</option><option value="done">Đã xử lý</option><option value="pending">Chưa xử lý</option><option value="unknown">Cần đối chiếu</option><option value="failed">Không xử lý được</option><option value="skipped">Đã bỏ qua</option></select></label>
           <div class="results-body">
@@ -152,6 +152,18 @@
     </div>
   </main>
   <svg width="0" height="0" class="svg-defs" aria-hidden="true"><symbol id="calendar-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol></svg>
+  <dialog id="export-dialog" class="modal-panel" aria-labelledby="export-title" aria-describedby="export-copy">
+    <h2 id="export-title">Xuất tệp</h2>
+    <div class="modal-panel__body stack">
+      <p id="export-copy" class="muted">Xuất toàn bộ lô, không áp dụng bộ lọc đang xem. Tệp xuất không được mã hóa; chỉ lưu ở nơi được đơn vị cho phép.</p>
+      <div class="actions">
+        <button type="button" class="btn btn--outline" id="export-xlsx">Excel (.xlsx)</button>
+        <button type="button" class="btn btn--outline" id="export-pdf">PDF (.pdf)</button>
+        <button type="button" class="btn btn--outline" id="export-csv">CSV (.csv)</button>
+      </div>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="export-close" autofocus>Hủy</button></div>
+  </dialog>
   <dialog id="coffee-dialog" class="modal-panel" aria-labelledby="coffee-title">
     <h2 id="coffee-title">Buy me a coffee</h2>
     <div class="modal-panel__body coffee-body">
@@ -167,7 +179,7 @@
     <div class="modal-panel__body policy-copy">
       <p><strong>Phạm vi:</strong> Chỉ dùng tài khoản được cấp quyền, đúng nhiệm vụ và mục đích của đơn vị. Không tra cứu vì lý do cá nhân, không dùng chung tài khoản, không chia sẻ CCCD, hồ sơ sức khỏe hoặc tệp xuất cho người không có quyền.</p>
       <p><strong>Trước khi ghi:</strong> Đối chiếu đúng người, phiếu và kết quả. Không tự suy diễn ô trống thành kết quả xét nghiệm. Nếu phát hiện sai hồ sơ, mất thiết bị hoặc lộ dữ liệu, dừng thao tác và báo ngay đầu mối phụ trách của đơn vị.</p>
-      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị.</p>
+      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị.</p>
       <p><strong>Căn cứ tham chiếu:</strong> Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP; Luật Khám bệnh, chữa bệnh số 15/2023/QH15 về bảo mật thông tin người bệnh và hồ sơ bệnh án khi áp dụng.</p>
       <p>Việc tích ô không cấp thêm quyền, không thay cho căn cứ xử lý dữ liệu hoặc sự đồng ý của người bệnh khi pháp luật yêu cầu, và không miễn trách nhiệm vi phạm.</p>
     </div>

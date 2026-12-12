@@ -59,7 +59,7 @@ regions:
           - { el: button, shape: filled, intent: primary, action: preview_request }
           - { el: button, shape: outline, intent: neutral, action: resume_checkpoint }
           - { el: button, shape: outline, intent: neutral, action: stop_after_current_record }
-          - { el: button, shape: outline, intent: neutral, action: save_csv }
+          - { el: button, shape: outline, intent: neutral, action: open(export_report) }
       results:
         direction: stack
         gap: 12
@@ -90,6 +90,17 @@ regions:
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
 overlays:
+  export_report:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [workbench_export, history_export]
+    children:
+      - { el: text, role: body-m, bind: export.scope_and_privacy }
+      - { el: button, shape: outline, intent: neutral, action: save_xlsx }
+      - { el: button, shape: outline, intent: neutral, action: save_pdf }
+      - { el: button, shape: outline, intent: neutral, action: save_csv }
+      - { el: button, shape: ghost, intent: neutral, action: close, autofocus: true }
   coffee:
     type: dialog
     layer: 3
