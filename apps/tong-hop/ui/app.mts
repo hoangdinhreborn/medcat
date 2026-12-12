@@ -89,6 +89,8 @@ const stoppedJobs = new Set<string>();
 const pageSize = 40;
 const historyPageSize = 12;
 let historyOpen = false;
+let intakeOpen = false;
+const tabs = [...toolIds, 'intake'] as const;
 let historyItems: HistoryInfo[] = [];
 let historySelected = '';
 let historyJob: JobView | undefined;
@@ -259,8 +261,11 @@ function updateWorkplaces() {
 }
 function changeTool(next: Tool, focus = false) {
   const wasHistory = historyOpen;
-  if (wasHistory) { clearHistory(); main.scrollTop = 0; }
-  if (next !== tool || wasHistory) {
+  const wasIntake = intakeOpen;
+  intakeOpen = false;
+  if (wasHistory) clearHistory();
+  if (wasHistory || wasIntake) main.scrollTop = 0;
+  if (next !== tool || wasHistory || wasIntake) {
     tool = next;
     renderedJobId = '';
     loadingVisible = false;
@@ -273,10 +278,19 @@ function changeTool(next: Tool, focus = false) {
   if (focus) dom(`tab-${tool}`).focus();
 }
 for (const id of toolIds) dom(`tab-${id}`).addEventListener('click', () => changeTool(id));
+function changeTab(next: Tool | 'intake', focus = false) {
+  if (next !== 'intake') { changeTool(next, focus); return; }
+  if (historyOpen) clearHistory();
+  intakeOpen = true;
+  main.scrollTop = 0;
+  render();
+  if (focus) dom('tab-intake').focus();
+}
+dom('tab-intake').addEventListener('click', () => changeTab('intake'));
 dom('tabs').addEventListener('keydown', event => {
-  const position = toolIds.indexOf(tool);
-  const next = event.key === 'ArrowLeft' ? (position + 3) % 4 : event.key === 'ArrowRight' ? (position + 1) % 4 : event.key === 'Home' ? 0 : event.key === 'End' ? 3 : -1;
-  if (next >= 0) { event.preventDefault(); changeTool(toolIds[next], true); }
+  const position = tabs.indexOf(intakeOpen ? 'intake' : tool);
+  const next = event.key === 'ArrowLeft' ? (position + tabs.length - 1) % tabs.length : event.key === 'ArrowRight' ? (position + 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
+  if (next >= 0) { event.preventDefault(); changeTab(tabs[next], true); }
 });
 
 function isoDate(value: string): string | null {
@@ -1076,14 +1090,14 @@ async function loadHistory(force = false) {
   }
 }
 dom('history-toggle').addEventListener('click', () => {
-  if (historyOpen) { changeTool(tool); dom('history-toggle').focus(); return; }
+  if (historyOpen) { changeTab(intakeOpen ? 'intake' : tool); dom('history-toggle').focus(); return; }
   historyOpen = true;
   main.scrollTop = 0;
   render();
   dom('history-title').focus();
   void loadHistory();
 });
-dom('history-back').addEventListener('click', () => changeTool(tool, true));
+dom('history-back').addEventListener('click', () => changeTab(intakeOpen ? 'intake' : tool, true));
 dom('history-refresh').addEventListener('click', () => { void loadHistory(true); });
 dom('history-resume').addEventListener('click', () => {
   const item = historyItems.find(entry => entry.id === historySelected);
@@ -1122,7 +1136,8 @@ function render() {
   main.setAttribute('aria-busy', String(!snapshot));
   dom('login-panel').setAttribute('aria-busy', String(session?.state === 'signing-in' || busy === 'login'));
   dom('login-view').hidden = showWork;
-  dom('workbench-view').hidden = !showWork || historyOpen;
+  dom('workbench-view').hidden = !showWork || historyOpen || intakeOpen;
+  dom('intake-view').hidden = !showWork || historyOpen || !intakeOpen;
   dom('history-view').hidden = !showWork || !historyOpen;
   dom('history-toggle').setAttribute('aria-expanded', String(historyOpen));
   dom('account').hidden = !showWork;
@@ -1158,14 +1173,18 @@ function render() {
     const phase = snapshot?.jobs[key]?.phase;
     const active = phase === 'preparing' || phase === 'running';
     tab.toggleAttribute('data-active-job', active);
-    tab.setAttribute('aria-selected', String(!historyOpen && key === tool));
+    tab.setAttribute('aria-selected', String(!historyOpen && !intakeOpen && key === tool));
+    tab.tabIndex = !intakeOpen && key === tool ? 0 : -1;
     if (active) tab.setAttribute('aria-description', phaseLabels[phase]);
     else tab.removeAttribute('aria-description');
   }
+  const intakeTab = dom('tab-intake');
+  intakeTab.setAttribute('aria-selected', String(intakeOpen && !historyOpen));
+  intakeTab.tabIndex = intakeOpen ? 0 : -1;
   if (historyOpen) {
     renderHistoryDetails();
     syncHistory();
-  } else {
+  } else if (!intakeOpen) {
     updateWorkplaces();
     updateForm();
     updateDraft();
@@ -1176,6 +1195,7 @@ function accept(value: Snapshot) {
   if ((owner && value.session.account && owner !== value.session.account) || value.session.state === 'signed-out') {
     clearHistory();
     forms = createForms();
+    intakeOpen = false;
     tool = 'lookup';
     renderedJobId = '';
     stoppedJobs.clear();

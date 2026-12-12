@@ -18,7 +18,7 @@
 
 ### Tạo phiếu khám · Bản nháp
 
-Chọn **Tạo phiếu** ở thanh đầu ứng dụng. Tải mẫu `.xlsx` có hướng dẫn, rồi nhập Excel hoặc CSV cho mẫu `mauphieudk`. App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Có thể đối chiếu Xã/Phường theo Tỉnh/Thành: chỉ truy vấn danh mục, không gửi thông tin người khám. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.
+Chọn tab **Tạo phiếu**, cạnh **Nơi công tác**. Tải mẫu `.xlsx` có hướng dẫn, rồi nhập Excel hoặc CSV cho mẫu `mauphieudk`. App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Có thể đối chiếu Xã/Phường theo Tỉnh/Thành: chỉ truy vấn danh mục, không gửi thông tin người khám. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.
 
 Không có nút ghi phiếu thật. Hợp đồng `SAVE` với `Id=0` mới được kiểm thử giả lập; chưa xác minh từ phản hồi tạo thành công và chưa có bằng chứng kiểm tra trùng đầy đủ trên Medinet.
 

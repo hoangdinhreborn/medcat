@@ -203,7 +203,7 @@ progress::-moz-progress-bar { background: var(--primary); }
 
 .modal-panel { width: min(calc(100% - 48px), 520px); max-height: calc(100dvh - 48px); padding: var(--x24); overflow: auto; scrollbar-gutter: stable; border: 0; background: var(--paper); color: var(--ink); border-radius: var(--radius-xl); box-shadow: var(--elevation-light-3); }
 .compare-panel { width: min(calc(100% - 48px), 720px); }
-.intake-panel { width: min(calc(100% - 48px), 840px); }
+#intake-clear { justify-self: start; }
 .intake-table { table-layout: fixed; overflow-wrap: anywhere; }
 .intake-table :is(th, td) { width: auto; }
 .intake-table :is(th, td):first-child { width: 12%; }

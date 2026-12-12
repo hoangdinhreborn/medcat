@@ -1,8 +1,7 @@
 import type { IntakePreview, PickedFile, Result } from './contracts.mjs';
 
 const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const dialog = find<HTMLDialogElement>('intake-dialog');
-const launcher = find<HTMLButtonElement>('intake-open');
+const page = find('intake-view');
 const currentFile = find('intake-file');
 const error = find('intake-error');
 const status = find('intake-status');
@@ -30,12 +29,14 @@ function render() {
   const exportable = Boolean(preview && picked && (preview.totalRows || preview.errorCount));
   find<HTMLButtonElement>('intake-pick').disabled = busy;
   find<HTMLButtonElement>('intake-template').disabled = busy;
+  find<HTMLButtonElement>('intake-clear').hidden = !picked;
+  find<HTMLButtonElement>('intake-clear').disabled = busy;
   find<HTMLButtonElement>('intake-verify').disabled = busy || !preview?.validRows;
   find<HTMLButtonElement>('intake-xlsx').disabled = busy || !exportable;
   find<HTMLButtonElement>('intake-csv').disabled = busy || !exportable;
   results.hidden = !preview;
   status.textContent = busy ? 'Đang xử lý…' : statusMessage || (preview ?
-    `${number.format(preview.validRows)}/${number.format(preview.totalRows)} dòng hợp lệ tại chỗ · ${number.format(preview.errorCount)} lỗi` : '');
+    `${number.format(preview.validRows)}/${number.format(preview.totalRows)} dòng hợp lệ tại chỗ · ${number.format(preview.errorCount)} lỗi` : 'Chưa có dữ liệu để kiểm tra.');
 }
 function setPreview(value?: IntakePreview) {
   preview = value;
@@ -66,11 +67,10 @@ function reset() {
 export function setIntakeAccount(next?: string) {
   if (next === account) return;
   account = next;
-  if (dialog.open) closeIntake();
-  else reset();
+  reset();
 }
 async function run<T>(action: () => Promise<Result<T>>, accept: (value: T) => void) {
-  if (busy || !account || !dialog.open) return;
+  if (busy || !account || page.hidden) return;
   const stamp = revision;
   busy = true;
   statusMessage = '';
@@ -87,14 +87,11 @@ async function run<T>(action: () => Promise<Result<T>>, accept: (value: T) => vo
     if (stamp === revision) { busy = false; render(); }
   }
 }
-launcher.addEventListener('click', () => { if (account && !dialog.open) { render(); dialog.showModal(); } });
-function closeIntake() {
+find('intake-clear').addEventListener('click', () => {
+  if (busy) return;
   reset();
-  dialog.close();
-  if (account) launcher.focus();
-}
-find('intake-close').addEventListener('click', closeIntake);
-dialog.addEventListener('cancel', event => { event.preventDefault(); closeIntake(); });
+  find('intake-pick').focus();
+});
 find('intake-template').addEventListener('click', () => {
   void run(() => window.medinet.intakeTemplate(), saved => { if (saved) statusMessage = 'Đã lưu mẫu Excel.'; });
 });

@@ -32,6 +32,7 @@ regions:
           - { el: button, shape: ghost, intent: neutral, action: navigate(conclusion) }
           - { el: button, shape: ghost, intent: neutral, action: navigate(cls) }
           - { el: button, shape: ghost, intent: neutral, action: navigate(workplace) }
+          - { el: button, shape: ghost, intent: neutral, action: navigate(intake_draft) }
   main:
     layer: 1
     scroll: y
@@ -91,20 +92,21 @@ regions:
           - { el: field, shape: outline, intent: neutral, action: filter_run_rows }
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
+      intake_draft:
+        direction: grid
+        columns: 'minmax(280px, 340px) minmax(0, 1fr)'
+        gap: 16
+        responsive: { stack_at: 850 }
+        children:
+          - { el: text, role: body-m, bind: intake.draft_only_scope }
+          - { el: button, shape: filled, intent: primary, action: pick_intake_file }
+          - { el: button, shape: outline, intent: neutral, action: download_intake_template }
+          - { el: button, shape: ghost, intent: neutral, action: clear_intake_file }
+          - { el: data-table, columns: [line, identity, exam_date, address], max_columns: 4 }
+          - { el: button, shape: outline, intent: neutral, action: verify_address_catalog }
+          - { el: button, shape: outline, intent: neutral, action: save_intake_xlsx }
+          - { el: button, shape: outline, intent: neutral, action: save_intake_csv }
 overlays:
-  intake_draft:
-    type: dialog
-    layer: 3
-    placement: center
-    triggers: [open_intake]
-    children:
-      - { el: text, role: body-m, bind: intake.draft_only_scope }
-      - { el: button, shape: filled, intent: primary, action: pick_intake_file }
-      - { el: button, shape: outline, intent: neutral, action: download_intake_template }
-      - { el: data-table, columns: [line, identity, exam_date, address], max_columns: 4 }
-      - { el: button, shape: outline, intent: neutral, action: verify_address_catalog }
-      - { el: button, shape: outline, intent: neutral, action: save_intake_xlsx }
-      - { el: button, shape: outline, intent: neutral, action: save_intake_csv }
   preflight:
     type: dialog
     layer: 3
