@@ -12,6 +12,8 @@ Thiết lập trong GitHub Actions (**Settings → Secrets and variables → Act
 | Secret | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Mật khẩu của khóa |
 | Variable | `TAURI_UPDATER_PUBLIC_KEY` | Toàn bộ nội dung khóa công khai Tauri tương ứng |
 
+Giữ bản sao khóa và mật khẩu trong kho bí mật mà chủ repo có thể khôi phục nếu máy Windows hỏng. Bản sao DPAPI trên máy phát hành chỉ mở được bằng đúng hồ sơ người dùng Windows; GitHub Actions không cho đọc lại secret đã lưu.
+
 Giữ cùng cặp khóa cho các bản sau: app đã cài chỉ tin khóa công khai được đóng gói ở lần phát hành đó. Mất khóa hoặc thay khóa không đúng quy trình có thể buộc người dùng cài thủ công lại. Hạn chế người có quyền phát hành tag và sửa workflow; không chia sẻ các secrets với môi trường build không tin cậy. Đây là chữ ký xác minh của Tauri Updater, không phải chứng chỉ Authenticode hay bảo đảm Windows SmartScreen sẽ không hiện cảnh báo.
 
 ## Phát hành và kiểm chứng

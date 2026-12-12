@@ -2,11 +2,11 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: Tổng hợp dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
-[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.5.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.6.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.5](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.5) |
+| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.6](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.6) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với Tổng hợp
