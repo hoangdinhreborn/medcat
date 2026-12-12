@@ -7,7 +7,7 @@
 
 Trước khi đăng nhập Tổng hợp, mở popup và tích xác nhận [chính sách sử dụng và bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>). Đây không phải sự đồng ý của người bệnh và không thay thế việc đơn vị xác định quyền và căn cứ xử lý.
 
-Nhập ngày dạng **dd/mm/yyyy**. Trong **Kết luận KSK** hoặc **Nhập CLS**, bấm **Tải tệp mẫu Excel** để lấy các cột đúng định dạng. Góc tài khoản hiển thị thời gian token còn lại nếu xác định được; app tự thử gia hạn khi sắp hết hoặc khi Medinet từ chối token. Nếu máy chủ không chấp nhận gia hạn, đăng nhập lại để tiếp tục.
+Nhập ngày dạng **dd/mm/yyyy** hoặc bấm biểu tượng lịch cạnh ô **Từ ngày** và **Đến ngày** để chọn. Tác giả: **hoangdinhreborn**. Mục **Buy me a coffee** hiển thị VietQR MBBank dành cho người muốn ủng hộ tự nguyện. Trong **Kết luận KSK** hoặc **Nhập CLS**, bấm **Tải tệp mẫu Excel** để lấy các cột đúng định dạng. Góc tài khoản hiển thị thời gian token còn lại nếu xác định được; app tự thử gia hạn khi sắp hết hoặc khi Medinet từ chối token. Nếu máy chủ không chấp nhận gia hạn, đăng nhập lại để tiếp tục.
 
 ## Nghỉ giữa lô và tiếp tục ngày hôm sau
 

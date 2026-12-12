@@ -52,7 +52,12 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .55; }
 .brand-name { font-size: 17px; letter-spacing: -.035em; font-weight: 500; line-height: 1.2; }
 .brand-name strong { font-weight: 700; }
 .brand-caption { margin-top: var(--x4); font-size: 10px; line-height: 1.2; font-weight: 700; letter-spacing: .12em; color: var(--secondary); }
-.account { display: flex; align-items: center; gap: var(--x12); min-width: 0; }
+.header-actions, .account { display: flex; align-items: center; flex-wrap: wrap; gap: var(--x4) var(--x12); min-width: 0; }
+.header-actions { justify-content: flex-end; padding-block: var(--x4); }
+.svg-defs { position: absolute; pointer-events: none; }
+.coffee-body { display: grid; justify-items: center; text-align: center; gap: var(--x8); }
+.coffee-qr { display: block; width: min(272px, 100%); height: auto; padding: var(--x16); background: var(--paper); }
+.coffee-account { font-variant-numeric: tabular-nums; }
 .account-meta { display: grid; min-width: 0; }
 .account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(32vw, 220px); color: var(--secondary); }
 .session-clock { color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -117,6 +122,11 @@ input[type='date'] { padding-inline: var(--x8); font-variant-numeric: tabular-nu
 .setup-panel .section-title { margin-bottom: var(--x16); }
 .step { font-family: var(--font-mono); color: var(--secondary); font-size: 12px; white-space: nowrap; }
 .date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--x8); }
+.date-control { position: relative; min-width: 0; }
+.date-control .input { padding-inline: var(--x8) calc(32px + var(--x4)); }
+.date-native { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
+.icon-btn-date { position: absolute; inset-inline-end: var(--x4); inset-block-start: var(--x4); width: 32px; min-height: 32px; padding: 0; flex-shrink: 0; color: var(--secondary); }
+@media (min-width: 851px) and (max-width: 970px) { .date-fields { grid-template-columns: 1fr; } }
 .date-hint { margin-top: calc(-1 * var(--x8)); }
 .file-field { display: grid; gap: var(--x8); padding: var(--x12); border: 1px dashed var(--rule); background: transparent; border-radius: var(--radius-lg); }
 .file-copy { display: grid; gap: var(--x4); overflow-wrap: anywhere; }

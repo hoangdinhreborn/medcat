@@ -44,6 +44,7 @@ const time = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit'
 const main = dom('main');
 const finish = dom<HTMLButtonElement>('next');
 const dates = { from: dom<HTMLInputElement>('from'), to: dom<HTMLInputElement>('to') };
+const dateKeys = ['from', 'to'] as const;
 const identityList = dom<HTMLTextAreaElement>('identity-list');
 const sample = dom<HTMLSelectElement>('sample');
 const workplace = dom<HTMLSelectElement>('workplace');
@@ -226,6 +227,7 @@ function updateForm() {
   dom('step-source').hidden = !stepOne;
   dom('step-options').hidden = stepOne;
   dates.from.disabled = dates.to.disabled = !stepOne;
+  for (const key of dateKeys) dom<HTMLButtonElement>(`${key}-picker`).disabled = !stepOne || setupBusy;
   text(dom('step-label'), `Bước ${f.step}/2`);
   text(dom('file-name'), f.file?.name ?? 'Chưa chọn tệp');
   text(dom('file-hint'), f.file ? `${number.format(Math.max(1, Math.ceil(f.file.size / 1024)))} KB · Chỉ dùng cho yêu cầu này` : 'Định dạng .xlsx, .xlsm, .xls hoặc .csv');
@@ -323,8 +325,24 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
   } else submitPreview(input);
 });
 dom('previous').addEventListener('click', () => { alertAt('work'); stepTo(1); });
-dates.from.addEventListener('input', () => { forms[tool].from = dates.from.value; });
-dates.to.addEventListener('input', () => { forms[tool].to = dates.to.value; });
+for (const key of dateKeys) {
+  const field = dates[key];
+  const picker = dom<HTMLButtonElement>(`${key}-picker`);
+  const calendar = dom<HTMLInputElement>(`${key}-calendar`);
+  field.addEventListener('input', () => { forms[tool][key] = field.value; });
+  picker.addEventListener('click', () => {
+    calendar.value = isoDate(field.value) ?? '';
+    calendar.min = key === 'to' ? isoDate(dates.from.value) || '0001-01-01' : '0001-01-01';
+    calendar.max = key === 'from' ? isoDate(dates.to.value) || '9999-12-31' : '9999-12-31';
+    try { calendar.showPicker(); } catch { field.focus(); }
+  });
+  calendar.addEventListener('change', () => {
+    const [year, month, day] = calendar.value.split('-');
+    const formatted = day && month && year ? `${day}/${month}/${year}` : '';
+    forms[tool][key] = field.value = formatted;
+    field.focus();
+  });
+}
 identityList.addEventListener('input', () => { forms[tool].list = identityList.value; });
 sample.addEventListener('change', () => { forms[tool].sample = sample.value; });
 workplace.addEventListener('change', () => { forms[tool].workplace = workplace.value; });
@@ -358,6 +376,12 @@ dom('discard').addEventListener('click', () => {
   const target = tool;
   ask('Bỏ bản lưu?', 'Bạn sẽ không thể tiếp tục công việc từ bản lưu này. Những thay đổi đã ghi vào Medinet không bị hoàn tác.', 'Bỏ bản lưu', 'Giữ bản lưu', () => { void perform('discard', () => api.discard({tool: target})); }, true);
 });
+
+const coffeeDialog = dom<HTMLDialogElement>('coffee-dialog');
+const coffeeOpen = dom<HTMLButtonElement>('coffee-open');
+coffeeOpen.addEventListener('click', () => { if (!coffeeDialog.open) coffeeDialog.showModal(); });
+dom('coffee-close').addEventListener('click', () => coffeeDialog.close());
+coffeeDialog.addEventListener('close', () => coffeeOpen.focus());
 
 const policyDialog = dom<HTMLDialogElement>('policy-dialog');
 const policyOpen = dom<HTMLButtonElement>('policy-open');

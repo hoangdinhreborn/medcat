@@ -13,12 +13,15 @@
     <div class="shell-inner">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 12h4l2.7-6 3.5 12 2.5-6h4.3"/></svg></span>
-        <div><p class="brand-name">Medinet <strong>Tổng hợp</strong></p><p class="brand-caption">BÀN LÀM VIỆC HỒ SƠ</p></div>
+        <div><p class="brand-name">Medinet <strong>Tổng hợp</strong></p><p class="brand-caption">Tác giả: hoangdinhreborn</p></div>
       </div>
-      <div class="account" id="account" hidden>
-        <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
-        <button type="button" class="btn btn--ghost" id="history-toggle" aria-controls="history-view" aria-expanded="false">Lịch sử chạy</button>
-        <button type="button" class="btn btn--ghost" id="signout">Đăng xuất</button>
+      <div class="header-actions">
+        <button type="button" class="btn btn--ghost" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog">Buy me a coffee</button>
+        <div class="account" id="account" hidden>
+          <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
+          <button type="button" class="btn btn--ghost" id="history-toggle" aria-controls="history-view" aria-expanded="false">Lịch sử chạy</button>
+          <button type="button" class="btn btn--ghost" id="signout">Đăng xuất</button>
+        </div>
       </div>
     </div>
     <nav class="tabs shell-inner" id="tabs" aria-label="Công cụ Medinet" hidden>
@@ -73,8 +76,16 @@
                 <div class="stack" id="step-source">
                   <p class="muted" id="source-hint"></p>
                   <div class="date-fields">
-                    <label class="field"><span>Từ ngày</span><input type="text" class="input" id="from" name="from" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="date-hint"></label>
-                    <label class="field"><span>Đến ngày</span><input type="text" class="input" id="to" name="to" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="date-hint"></label>
+                    <div class="field"><label for="from">Từ ngày</label><div class="date-control">
+                      <input type="text" class="input" id="from" name="from" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="date-hint">
+                      <input type="date" class="date-native" id="from-calendar" tabindex="-1" aria-hidden="true">
+                      <button type="button" class="btn btn--ghost icon-btn-date" id="from-picker" aria-label="Mở lịch Từ ngày" title="Mở lịch Từ ngày"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="#calendar-icon"/></svg></button>
+                    </div></div>
+                    <div class="field"><label for="to">Đến ngày</label><div class="date-control">
+                      <input type="text" class="input" id="to" name="to" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="date-hint">
+                      <input type="date" class="date-native" id="to-calendar" tabindex="-1" aria-hidden="true">
+                      <button type="button" class="btn btn--ghost icon-btn-date" id="to-picker" aria-label="Mở lịch Đến ngày" title="Mở lịch Đến ngày"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="#calendar-icon"/></svg></button>
+                    </div></div>
                   </div>
                   <p class="muted date-hint" id="date-hint">Định dạng: ngày/tháng/năm (dd/mm/yyyy).</p>
                   <label class="field" id="list-field"><span>Danh sách định danh</span><textarea class="input" id="identity-list" rows="4" placeholder="Mỗi số định danh trên một dòng" spellcheck="false" autocomplete="off"></textarea></label>
@@ -140,6 +151,17 @@
       </div>
     </div>
   </main>
+  <svg width="0" height="0" class="svg-defs" aria-hidden="true"><symbol id="calendar-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol></svg>
+  <dialog id="coffee-dialog" class="modal-panel" aria-labelledby="coffee-title">
+    <h2 id="coffee-title">Buy me a coffee</h2>
+    <div class="modal-panel__body coffee-body">
+      <p class="muted">Nếu thấy ứng dụng hữu ích, bạn có thể mời tác giả <strong>hoangdinhreborn</strong> một ly cà phê. Hoàn toàn tự nguyện.</p>
+      <img class="coffee-qr" src="./vietqr-mbbank.svg" width="240" height="240" alt="Mã VietQR chuyển khoản MBBank, số tài khoản 0329997881">
+      <p class="coffee-account"><strong>MBBank · 0329997881</strong></p>
+      <p class="muted">Quét bằng ứng dụng ngân hàng. Kiểm tra người nhận và tự chọn số tiền trước khi xác nhận.</p>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="coffee-close" autofocus>Đóng</button></div>
+  </dialog>
   <dialog id="policy-dialog" class="modal-panel" aria-labelledby="policy-title">
     <h2 id="policy-title">Chính sách sử dụng và bảo vệ dữ liệu</h2>
     <div class="modal-panel__body policy-copy">

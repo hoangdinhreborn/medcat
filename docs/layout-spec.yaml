@@ -18,6 +18,8 @@ regions:
         gap: 16
         children:
           - { el: text, role: h4, value: Medinet Tổng hợp }
+          - { el: text, role: caption, value: 'Tác giả: hoangdinhreborn' }
+          - { el: button, shape: ghost, intent: neutral, action: open(coffee) }
           - { el: text, role: caption, bind: session.remaining_time }
           - { el: button, shape: ghost, intent: neutral, action: navigate(run_history) }
           - { el: button, shape: ghost, intent: neutral, action: open(confirm_signout) }
@@ -51,6 +53,8 @@ regions:
         children:
           - { el: form, shape: filled, intent: neutral, action: edit_request, steps: [source_and_dates, options] }
           - { el: field, shape: outline, intent: neutral, action: edit(date_range), format: dd/mm/yyyy }
+          - { el: button, shape: ghost, intent: neutral, action: open(start_calendar), aria: Mở lịch Từ ngày }
+          - { el: button, shape: ghost, intent: neutral, action: open(end_calendar), aria: Mở lịch Đến ngày }
           - { el: button, shape: ghost, intent: neutral, action: download_excel_template }
           - { el: button, shape: filled, intent: primary, action: preview_request }
           - { el: button, shape: outline, intent: neutral, action: resume_checkpoint }
@@ -86,6 +90,15 @@ regions:
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
 overlays:
+  coffee:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [open_coffee]
+    children:
+      - { el: image, role: img, aria: VietQR MBBank }
+      - { el: text, role: body-m, value: MBBank 0329997881 }
+      - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
   policy:
     type: dialog
     layer: 3
