@@ -1,0 +1,354 @@
+//! Blank import workbooks. No input from the user's records is used to generate these files.
+
+use std::{
+    fmt::Write as _,
+    io::{Cursor, Write},
+};
+
+use serde::Deserialize;
+use zip::{CompressionMethod, ZipWriter, result::ZipResult, write::SimpleFileOptions};
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TemplateKind {
+    Conclusion,
+    Cls,
+}
+
+const CONCLUSION_HEADERS: &[&str] = &["CCCD", "Họ tên", "Ngày sinh", "Tuổi", "Đề nghị"];
+const CLS_HEADERS: &[&str] = &[
+    "CCCD",
+    "Họ tên",
+    "Ngày sinh",
+    "Tuổi",
+    "PRO",
+    "GLU.NT",
+    "KET",
+    "BIL",
+    "URO",
+    "NIT",
+    "ERY",
+    "LEU",
+    "PH",
+    "SG",
+    "ALT",
+    "AST",
+    "CREA",
+    "GLU",
+    "URE",
+    "PLT",
+    "LYM#",
+    "MID#",
+    "WBC",
+    "RDW-CV",
+    "MCHC",
+    "MCH",
+    "MCV",
+    "HCT",
+    "HGB",
+    "RBC",
+];
+const COMMON_NOTES: &[&str] = &[
+    "Nhập từ dòng 2 tại trang Dữ liệu. Giữ nguyên hàng tiêu đề và không nhập công thức.",
+    "Cột CCCD dùng định dạng Văn bản để giữ số 0 ở đầu. Nếu sao chép, hãy dán giá trị vào mẫu.",
+    "Điền Tuổi hoặc Ngày sinh (dd/mm/yyyy). Dùng thông tin đã đối chiếu với hồ sơ gốc.",
+];
+const CONCLUSION_NOTES: &[&str] = &[
+    "Bắt buộc điền CCCD, Đề nghị và ít nhất một trong hai cột Tuổi / Ngày sinh.",
+    "Đề nghị nhập mã đã được xác nhận: 1–4 hoặc 5172–5175. Không tự chọn mã khi chưa đối chiếu kết luận.",
+];
+const CLS_NOTES: &[&str] = &[
+    "Bắt buộc điền Họ tên và ít nhất một trong hai cột Tuổi / Ngày sinh. Nên điền CCCD để đối chiếu.",
+    "Chỉ nhập kết quả đã xác nhận. Ô trống không phải âm tính. Không dùng số 0 thay cho kết quả chưa có.",
+    "Dòng không có kết quả chỉ được ghi là Từ chối xét nghiệm khi bật tùy chọn và xác nhận riêng trong ứng dụng.",
+    "NIT dùng Âm tính / Dương tính (hoặc NEG / POS). Với HCT, nhập trị số phần trăm, không định dạng Phần trăm trong Excel.",
+];
+
+impl TemplateKind {
+    pub fn filename(self) -> &'static str {
+        match self {
+            Self::Conclusion => "Medinet-Mau-Ket-Luan.xlsx",
+            Self::Cls => "Medinet-Mau-Can-Lam-Sang.xlsx",
+        }
+    }
+
+    fn headers(self) -> &'static [&'static str] {
+        match self {
+            Self::Conclusion => CONCLUSION_HEADERS,
+            Self::Cls => CLS_HEADERS,
+        }
+    }
+
+    fn notes(self) -> &'static [&'static str] {
+        match self {
+            Self::Conclusion => CONCLUSION_NOTES,
+            Self::Cls => CLS_NOTES,
+        }
+    }
+}
+
+const XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+const SHEET_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const CONTENT_TYPES: &str = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#;
+const ROOT_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+const WORKBOOK: &str = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <bookViews><workbookView/></bookViews>
+  <sheets><sheet name="Dữ liệu" sheetId="1" r:id="rId1"/><sheet name="Hướng dẫn" sheetId="2" r:id="rId2"/></sheets>
+</workbook>"#;
+const WORKBOOK_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#;
+const STYLES: &str = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+  <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF4338CA"/><bgColor indexed="64"/></patternFill></fill></fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>"#;
+
+fn column_name(mut index: usize) -> String {
+    let mut result = Vec::new();
+    loop {
+        result.push((b'A' + (index % 26) as u8) as char);
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    result.into_iter().rev().collect()
+}
+
+fn inline_cell(sheet: &mut String, reference: &str, style: u8, text: &str) {
+    write!(
+        sheet,
+        r#"<c r="{reference}" s="{style}" t="inlineStr"><is><t>"#
+    )
+    .unwrap();
+    for ch in text.chars() {
+        match ch {
+            '&' => sheet.push_str("&amp;"),
+            '<' => sheet.push_str("&lt;"),
+            '>' => sheet.push_str("&gt;"),
+            _ => sheet.push(ch),
+        }
+    }
+    sheet.push_str("</t></is></c>");
+}
+
+fn data_sheet(kind: TemplateKind) -> String {
+    let headers = kind.headers();
+    let mut sheet = format!(
+        r#"<worksheet xmlns="{SHEET_NS}"><dimension ref="A1:{}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" style="2" customWidth="1"/><col min="2" max="2" width="27" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/>"#,
+        column_name(headers.len() - 1),
+    );
+    if let TemplateKind::Cls = kind {
+        // Text cells for HCT let a typed percentage be preserved as entered, not as an Excel fraction.
+        let hct = headers.iter().position(|&header| header == "HCT").unwrap() + 1;
+        write!(
+            sheet,
+            r#"<col min="{hct}" max="{hct}" width="12" style="2" customWidth="1"/>"#
+        )
+        .unwrap();
+    }
+    sheet.push_str(r#"</cols><sheetData><row r="1" ht="23" customHeight="1">"#);
+    for (index, header) in headers.iter().enumerate() {
+        inline_cell(&mut sheet, &format!("{}1", column_name(index)), 1, header);
+    }
+    sheet.push_str("</row></sheetData></worksheet>");
+    sheet
+}
+
+fn instructions_sheet(kind: TemplateKind) -> String {
+    let mut sheet = format!(
+        r#"<worksheet xmlns="{SHEET_NS}"><cols><col min="1" max="1" width="104" customWidth="1"/></cols><sheetData><row r="1" ht="23" customHeight="1">"#
+    );
+    inline_cell(&mut sheet, "A1", 1, "Hướng dẫn sử dụng mẫu Medinet");
+    sheet.push_str("</row>");
+    for (index, note) in COMMON_NOTES.iter().chain(kind.notes()).enumerate() {
+        let row = index + 2;
+        write!(sheet, r#"<row r="{row}" ht="32" customHeight="1">"#).unwrap();
+        inline_cell(&mut sheet, &format!("A{row}"), 3, note);
+        sheet.push_str("</row>");
+    }
+    sheet.push_str("</sheetData></worksheet>");
+    sheet
+}
+
+pub fn workbook(kind: TemplateKind) -> ZipResult<Vec<u8>> {
+    let data = data_sheet(kind);
+    let instructions = instructions_sheet(kind);
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (path, xml) in [
+        ("[Content_Types].xml", CONTENT_TYPES),
+        ("_rels/.rels", ROOT_RELS),
+        ("xl/workbook.xml", WORKBOOK),
+        ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
+        ("xl/styles.xml", STYLES),
+        ("xl/worksheets/sheet1.xml", &data),
+        ("xl/worksheets/sheet2.xml", &instructions),
+    ] {
+        zip.start_file(path, options)?;
+        zip.write_all(XML.as_bytes())?;
+        zip.write_all(xml.as_bytes())?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::{self, Input, Tool, Upload},
+        medinet::{ApiResult, Medinet, RequestSpec},
+    };
+    use async_trait::async_trait;
+    use calamine::{Data, Reader, Xlsx};
+    use serde_json::Value;
+    use std::io::Read;
+
+    struct Offline;
+
+    #[async_trait]
+    impl Medinet for Offline {
+        async fn request(&self, _: RequestSpec) -> ApiResult<Value> {
+            panic!("a blank template must not make any Medinet requests");
+        }
+    }
+
+    #[tokio::test]
+    async fn real_importer_recognizes_both_templates_but_ignores_blank_data() {
+        for (kind, tool) in [
+            (TemplateKind::Conclusion, Tool::Conclusion),
+            (TemplateKind::Cls, Tool::Cls),
+        ] {
+            let result = domain::prepare(
+                &Offline,
+                Input {
+                    tool,
+                    from: "2026-01-01".into(),
+                    to: "2026-01-01".into(),
+                    list: None,
+                    file: Some(Upload {
+                        name: kind.filename().into(),
+                        bytes: workbook(kind).unwrap(),
+                    }),
+                    sample: None,
+                    workplace: None,
+                    all: false,
+                    refuse_blanks: true,
+                },
+            )
+            .await;
+            let Err(error) = result else {
+                panic!("expected the importer to reject a workbook without data rows");
+            };
+            assert_eq!(error.code, "invalid-input");
+            assert!(error.message.contains("File phải có từ 1 đến 5.000 dòng"));
+        }
+    }
+
+    fn check(kind: TemplateKind, headers: &[&str], expected_notes: &str, range_end: &str) {
+        let bytes = workbook(kind).unwrap();
+        let mut book = Xlsx::new(Cursor::new(bytes.as_slice())).unwrap();
+        assert_eq!(book.sheet_names(), ["Dữ liệu", "Hướng dẫn"]);
+        let data = book.worksheet_range("Dữ liệu").unwrap();
+        assert_eq!(
+            data.height(),
+            1,
+            "the workbook must not contain patient rows"
+        );
+        let expected: Vec<Data> = headers.iter().map(|s| Data::String((*s).into())).collect();
+        assert_eq!(data.rows().next().unwrap(), expected.as_slice());
+        let notes = book.worksheet_range("Hướng dẫn").unwrap();
+        assert!(
+            notes
+                .rows()
+                .flatten()
+                .any(|cell| matches!(cell, Data::String(text) if text.contains(expected_notes)))
+        );
+        assert!(book.worksheet_formula("Dữ liệu").unwrap().is_empty());
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut styles = String::new();
+        zip.by_name("xl/styles.xml")
+            .unwrap()
+            .read_to_string(&mut styles)
+            .unwrap();
+        assert!(styles.contains(r#"<xf numFmtId="49""#));
+        let mut sheet = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut sheet)
+            .unwrap();
+        assert!(sheet.contains(&format!(r#"<dimension ref="A1:{range_end}1""#)));
+        assert!(sheet.contains(r#"<col min="1" max="1" width="20" style="2""#));
+    }
+
+    #[test]
+    fn conclusion_template_is_header_only_and_preserves_text_ids() {
+        check(
+            TemplateKind::Conclusion,
+            &["CCCD", "Họ tên", "Ngày sinh", "Tuổi", "Đề nghị"],
+            "5172–5175",
+            "E",
+        );
+    }
+
+    #[test]
+    fn cls_template_has_every_supported_lab_column_and_blank_warning() {
+        check(
+            TemplateKind::Cls,
+            &[
+                "CCCD",
+                "Họ tên",
+                "Ngày sinh",
+                "Tuổi",
+                "PRO",
+                "GLU.NT",
+                "KET",
+                "BIL",
+                "URO",
+                "NIT",
+                "ERY",
+                "LEU",
+                "PH",
+                "SG",
+                "ALT",
+                "AST",
+                "CREA",
+                "GLU",
+                "URE",
+                "PLT",
+                "LYM#",
+                "MID#",
+                "WBC",
+                "RDW-CV",
+                "MCHC",
+                "MCH",
+                "MCV",
+                "HCT",
+                "HGB",
+                "RBC",
+            ],
+            "Ô trống không phải âm tính",
+            "AD",
+        );
+    }
+}

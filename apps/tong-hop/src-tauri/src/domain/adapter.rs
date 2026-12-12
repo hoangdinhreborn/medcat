@@ -1,0 +1,853 @@
+use super::import::{clean, date, identity, lab_wire, norm, patient_age, plain, suggestion_label};
+use super::{LookupResult, LookupStatus, Sample, Target, api_error, auth_failure};
+use crate::medinet::{ApiResult, Medinet, RequestKind, RequestSpec};
+use chrono::NaiveDate;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+use uuid::Uuid;
+
+pub(super) const REPORT: &str = "/api/services/app/DRViewer/PostDataWithDataOutput";
+pub(super) const LEGACY: &str =
+    "/api/services/app/DRViewerUtility/ActionWithParamIdAndReturnOutput";
+pub(super) const FORM_WRITE: &str = "/api/services/app/FormViewer/FormToDataBaseUpdate";
+pub(super) const FORM_READ: &str = "/api/services/app/FormViewer/FormViewerDataByRecord";
+const NAV: &str = "/nav_group/kskdk_NguoiCaoTuoi/app/main/dynamicform/viewer";
+const TTHC_NAV: &str = "/nav_group/kskdk_thongtinkham/app/main/dynamicform/viewer/KSKDK_TTHC";
+const SITE: &str = "130";
+const ACTION: &str = "CREATE_PHIEU,SAVE,BACK";
+const ATTACHMENT: &str = r#"{"upload":"","deleted":""}"#;
+const ID_KEYS: &[&str] = &["KSKDK_DinhDanhCaNhan", "DinhDanhCaNhan", "CCCD", "CMND"];
+const RECORD_KEYS: &[&str] = &["Id", "id", "ID", "recordId", "recordid"];
+const FORM_KEYS: &[&str] = &[
+    "phieukhamId",
+    "PhieuKhamId",
+    "PHIEUKHAMID",
+    "KSKDK_PhieuKhamId",
+];
+const CD_KEYS: &[&str] = &[
+    "cdId",
+    "CdId",
+    "CDID",
+    "cdID",
+    "KSKDK_CdId",
+    "KSKDK_CDID",
+    "KSKDK_cdId",
+];
+const NAME_KEYS: &[&str] = &["HoTen", "KSKDK_HoVaTen", "hoTen", "TenBenhNhan"];
+const DATE_KEYS: &[&str] = &[
+    "NgayKham",
+    "KSKDK_NgayKham",
+    "ngayKham",
+    "NgayTao",
+    "CreationTime",
+];
+const BIRTH_KEYS: &[&str] = &[
+    "NgaySinh",
+    "KSKDK_NgaySinh",
+    "ngaySinh",
+    "NgaySinh_Display",
+    "NgaySinhStr",
+    "BirthDate",
+];
+const AGE_KEYS: &[&str] = &["Tuoi", "Age", "KSKDK_Tuoi", "tuoi", "age"];
+const STATUS_KEYS: &[&str] = &[
+    "HoanTat",
+    "KSKDK_HoanTat",
+    "hoanTat",
+    "HoanTat_Display",
+    "HoanTat-Display",
+    "TrangThai",
+    "TrangThaiHoanTat",
+    "TinhTrang",
+];
+const PAY_DISPLAY_KEYS: &[&str] = &[
+    "HinhThucChiTraKhamSK_Display",
+    "HinhThucChiTraKhamSK-Display",
+    "HinhThucChiTra_Display",
+    "HinhThucChiTraKhamSK_ChiTiet_Display",
+];
+const PAY_KEYS: &[&str] = &[
+    "HinhThucChiTraKhamSK",
+    "HinhThucChiTra",
+    "HinhThucChiTraKhamSK_ChiTiet",
+];
+
+impl Sample {
+    fn report(self) -> (u32, &'static str) {
+        match self {
+            Self::M2 => (1002123, "KSKDK_DanhSach_KSK_M12"),
+            Self::M3 => (1002176, "KSKDK_DanhSach_KSK_M13"),
+            Self::M4 => (1002181, "KSKDK_DanhSach_KSK_NguoiCaoTuoi_Report"),
+        }
+    }
+    pub(super) fn exam(self) -> &'static str {
+        if self == Self::M4 {
+            "mauphieunct"
+        } else {
+            "mauphieudk"
+        }
+    }
+}
+
+fn q(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, val)| (key.to_string(), val.to_string()))
+        .collect()
+}
+fn pairs(iter: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+    Value::Array(
+        iter.into_iter()
+            .map(|(k, v)| json!({"Varible":k,"Value":v}))
+            .collect(),
+    )
+}
+fn guid() -> Value {
+    json!(Uuid::new_v4().to_string())
+}
+
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => Some(clean(s)),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+fn field<'a>(value: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter()
+        .filter_map(|key| value.get(*key))
+        .find(|v| scalar(v).is_some_and(|s| !s.is_empty()))
+}
+fn field_string(value: &Map<String, Value>, keys: &[&str]) -> String {
+    field(value, keys).and_then(scalar).unwrap_or_default()
+}
+fn id_values(raw: &Map<String, Value>) -> BTreeSet<String> {
+    raw.iter()
+        .filter(|(k, _)| {
+            let key = norm(k).replace(' ', "");
+            ID_KEYS.contains(&k.as_str())
+                || ["dinhdanh", "cccd", "cmnd"]
+                    .into_iter()
+                    .any(|s| key.contains(s))
+        })
+        .filter_map(|(_, v)| scalar(v).and_then(|s| identity(&plain(&s))))
+        .collect()
+}
+pub(super) fn exact_id(raw: &Map<String, Value>, id: &str) -> bool {
+    let seen = id_values(raw);
+    seen.len() == 1 && seen.contains(id)
+}
+pub(super) fn id_conflict(raw: &Map<String, Value>, id: &str) -> bool {
+    let seen = id_values(raw);
+    !seen.is_empty() && !(seen.len() == 1 && seen.contains(id))
+}
+pub(super) fn name(raw: &Map<String, Value>) -> String {
+    plain(&field_string(raw, NAME_KEYS))
+}
+fn safe_number(s: &str) -> Option<u64> {
+    if s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // IDs come from the JSON/JS API: refuse numbers outside its exactly representable range.
+    s.parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0 && n <= 9_007_199_254_740_991)
+}
+fn safe_cd(s: &str) -> Option<String> {
+    if safe_number(s).is_some() || (s.len() == 36 && Uuid::parse_str(s).is_ok()) {
+        Some(s.into())
+    } else {
+        None
+    }
+}
+fn equal_aliases<T: PartialEq>(
+    raw: &Map<String, Value>,
+    keys: &[&str],
+    parse: impl Fn(&str) -> Option<T>,
+) -> Option<Option<T>> {
+    let mut unique = None;
+    for key in keys {
+        let Some(value) = raw.get(*key) else { continue };
+        if value.is_null() {
+            continue;
+        }
+        let input = scalar(value)?;
+        if input.is_empty() {
+            continue;
+        }
+        let v = parse(&input)?;
+        if unique.as_ref().is_some_and(|s| s != &v) {
+            return None;
+        }
+        unique = Some(v);
+    }
+    Some(unique)
+}
+pub(super) fn target(raw: &Map<String, Value>, sample: Sample, today: NaiveDate) -> Option<Target> {
+    let record_id = equal_aliases(raw, RECORD_KEYS, safe_number)??;
+    let form_id = equal_aliases(raw, FORM_KEYS, safe_number)?.unwrap_or(record_id);
+    let cd_id = equal_aliases(raw, CD_KEYS, safe_cd)?;
+    let d = plain(&field_string(raw, DATE_KEYS));
+    let date = date(&d)
+        .map(|d| d.format("%d/%m/%Y").to_string())
+        .unwrap_or(d);
+    let presentation = norm(&plain(&field_string(
+        raw,
+        &[
+            "GioiTinh",
+            "GioiTinh_Display",
+            "GioiTinh-Display",
+            "KSKDK_GioiTinh",
+            "KSKDK_GioiTinh_Display",
+        ],
+    )));
+    let male = match presentation.split_whitespace().next() {
+        Some("nam" | "263") => Some(true),
+        Some("nu" | "264") => Some(false),
+        _ => None,
+    };
+    let age = patient_age(
+        &field_string(raw, AGE_KEYS),
+        &plain(&field_string(raw, BIRTH_KEYS)),
+        today,
+    );
+    let ids = id_values(raw);
+    let cccd = if ids.len() == 1 {
+        ids.into_iter().next()
+    } else {
+        None
+    };
+    Some(Target {
+        sample,
+        record_id,
+        form_id,
+        cd_id,
+        name: name(raw),
+        date,
+        male,
+        cccd,
+        age,
+    })
+}
+
+static INCOMPLETE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(chua|cho|pending|incomplete)\b|not\s+(yet|complete)").unwrap()
+});
+static FLAG_INCOMPLETE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:text|badge|label)-(?:danger|warning|red)|(?:color|background(?:-color)?)\s*:\s*(?:red|orange|#ff0000|#f00|#dc3545|#e74c3c|#d9534f|#f0ad4e)").unwrap()
+});
+static COMPLETE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)hoan\s*tat|complete|done|da\s*(kham|xong)|success").unwrap());
+static FLAG_COMPLETE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:text|badge|label)-(?:success|green)|label-(?:primary|info)|(?:color|background(?:-color)?)\s*:\s*(?:green|#00ff00|#0f0|#28a745|#2ecc71|#5cb85c|#00a65a|#3c8dbc)").unwrap()
+});
+fn completion(raw: &Map<String, Value>) -> (LookupStatus, String) {
+    let value = field(raw, STATUS_KEYS).or_else(|| {
+        raw.iter()
+            .find(|(k, v)| norm(k).contains("hoantat") && scalar(v).is_some_and(|s| !s.is_empty()))
+            .map(|(_, v)| v)
+    });
+    let wire = value.and_then(scalar).unwrap_or_default();
+    let label = plain(&wire);
+    let ascii = norm(&label);
+    let boolean = value
+        .and_then(|v| v.as_bool().or_else(|| v.as_f64().map(|n| n != 0.0)))
+        .or(match ascii.as_str() {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        });
+    let status = if boolean == Some(false)
+        || INCOMPLETE.is_match(&ascii)
+        || FLAG_INCOMPLETE.is_match(&wire)
+    {
+        LookupStatus::Incomplete
+    } else if boolean == Some(true) || COMPLETE.is_match(&ascii) || FLAG_COMPLETE.is_match(&wire) {
+        LookupStatus::Complete
+    } else {
+        LookupStatus::Unknown
+    };
+    let status_text = if label.is_empty() || boolean.is_some() {
+        match status {
+            LookupStatus::Complete => "Hoàn tất".into(),
+            LookupStatus::Incomplete => "Chưa hoàn tất".into(),
+            LookupStatus::Unknown => "Không rõ trạng thái".into(),
+        }
+    } else {
+        label
+    };
+    (status, status_text)
+}
+pub(super) fn lookup(
+    raw: &Map<String, Value>,
+    id: &str,
+    sample: Sample,
+    today: NaiveDate,
+) -> LookupResult {
+    let t = target(raw, sample, today);
+    let (status, status_text) = completion(raw);
+    let mut payment = plain(&field_string(raw, PAY_DISPLAY_KEYS));
+    if payment.is_empty() {
+        let val = plain(&field_string(raw, PAY_KEYS));
+        payment = match val.as_str() {
+            "4039" => "Ngân sách TP hỗ trợ".into(),
+            "5083" => "Khám theo hợp đồng".into(),
+            _ => val,
+        };
+    }
+    LookupResult {
+        cccd: id.into(),
+        sample: sample.upper().into(),
+        name: name(raw),
+        date: t.as_ref().map(|t| t.date.clone()).unwrap_or_default(),
+        record_id: t
+            .as_ref()
+            .map(|t| t.record_id.to_string())
+            .unwrap_or_default(),
+        form_id: t
+            .as_ref()
+            .map(|t| t.form_id.to_string())
+            .unwrap_or_default(),
+        status,
+        status_text,
+        payment,
+    }
+}
+
+fn rejected(resp: &Value) -> bool {
+    resp == &Value::Bool(false)
+        || resp.get("result") == Some(&Value::Bool(false))
+        || [Some(resp), resp.get("result")]
+            .into_iter()
+            .flatten()
+            .any(|v| {
+                v.get("success") == Some(&Value::Bool(false))
+                    || v.get("isSucceeded") == Some(&Value::Bool(false))
+                    || v.get("error").is_some_and(|e| {
+                        !matches!(e, Value::Null | Value::Bool(false)) && e.as_str() != Some("")
+                    })
+            })
+}
+fn unauthorized(resp: &Value) -> bool {
+    [Some(resp), resp.get("result")]
+        .into_iter()
+        .flatten()
+        .any(|v| v.get("unAuthorizedRequest") == Some(&Value::Bool(true)))
+}
+fn read_check(resp: &Value) -> ApiResult<()> {
+    if unauthorized(resp) {
+        Err(api_error("expired", "Phiên Medinet đã hết hạn."))
+    } else if rejected(resp) {
+        Err(api_error("read-rejected", "Medinet từ chối truy vấn."))
+    } else {
+        Ok(())
+    }
+}
+pub(super) fn require_saved(resp: &Value) -> ApiResult<()> {
+    if unauthorized(resp) {
+        return Err(api_error(
+            "write-unknown",
+            "Không xác nhận được kết quả ghi. Kiểm tra hồ sơ trước khi làm tiếp.",
+        ));
+    }
+    if rejected(resp) {
+        return Err(api_error("write-rejected", "Medinet từ chối lưu."));
+    }
+    let success = |v: &Value| {
+        v.get("isSucceeded") == Some(&Value::Bool(true))
+            || v.get("success") == Some(&Value::Bool(true))
+    };
+    if success(resp)
+        || resp.get("result").is_some_and(|v| {
+            success(v)
+                || v == &Value::Bool(true)
+                || (v.as_object().is_some_and(|o| !o.is_empty())
+                    && v.get("data").is_some_and(|d| !d.is_null()))
+        })
+    {
+        return Ok(());
+    }
+    Err(api_error(
+        "write-unknown",
+        "Phản hồi không xác nhận kết quả ghi. Kiểm tra hồ sơ trước khi làm tiếp.",
+    ))
+}
+
+pub(super) struct Search<'a> {
+    pub api: &'a dyn Medinet,
+    pub range: Option<&'a str>,
+    pub workplace: bool,
+    pub cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+impl Search<'_> {
+    pub async fn records(
+        &self,
+        sample: Sample,
+        cccd: Option<&str>,
+        name: Option<&str>,
+    ) -> ApiResult<Vec<Map<String, Value>>> {
+        let (report, viewer) = sample.report();
+        let mut all = Vec::new();
+        for page in 1..=20 {
+            super::check_cancel(self.cancelled)?;
+            let id = report.to_string();
+            let page_url = format!("/app/main/dynamicreport/report/viewer-utility/{viewer}");
+            let query = q(&[
+                ("id", &id),
+                ("SessionSiteId", SITE),
+                ("UrlPage", &page_url),
+                ("ispopup", "false"),
+                ("istab", "false"),
+            ]);
+            let mut payload = vec![
+                ("CurrentSiteId", json!("2")),
+                ("KSKDK_HoVaTen", json!(name)),
+                ("KSKDK_DinhDanhCaNhan", json!(cccd)),
+                ("NgayTao", json!(self.range)),
+            ];
+            payload.extend(
+                [
+                    "ChatLuongDuLieu",
+                    "DoiTuongKham",
+                    "HinhThucChiTra",
+                    "HinhThucKham",
+                    "KSKDK_DonViKham",
+                    "KSKDK_GioiTinh",
+                    "KSKDK_PhuongXa",
+                    "HoanTat",
+                ]
+                .map(|k| (k, Value::Null)),
+            );
+            if !self.workplace {
+                payload.push(("KSKDK_NoiLamViecHocTap", Value::Null));
+            }
+            payload.extend([
+                ("ReportId", json!(report)),
+                ("PageSize", json!(50)),
+                ("PageNumber", json!(page)),
+                ("PageDefaultFilter", Value::Null),
+            ]);
+            let resp = self
+                .api
+                .request(RequestSpec {
+                    kind: RequestKind::Read,
+                    path: REPORT.into(),
+                    query,
+                    body: pairs(payload),
+                })
+                .await?;
+            super::check_cancel(self.cancelled)?;
+            read_check(&resp)?;
+            let result = resp.get("result").unwrap_or(&Value::Null);
+            let records = [
+                result.get("data"),
+                result.get("items"),
+                result.get("records"),
+                Some(result),
+                resp.get("data"),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(Value::as_array)
+            .ok_or_else(|| api_error("read-rejected", "Báo cáo Medinet không hợp lệ."))?;
+            for item in records {
+                all.push(
+                    item.as_object()
+                        .ok_or_else(|| api_error("read-rejected", "Báo cáo Medinet không hợp lệ."))?
+                        .clone(),
+                );
+            }
+            let total = result
+                .get("totalCount")
+                .or_else(|| resp.get("totalCount"))
+                .and_then(Value::as_u64);
+            if total.map_or(records.len() < 50, |n| all.len() as u64 >= n) {
+                return Ok(all);
+            }
+            if records.is_empty() {
+                break;
+            }
+        }
+        Err(api_error(
+            "read-rejected",
+            "Không đọc đủ phiếu, hãy thu hẹp khoảng ngày.",
+        ))
+    }
+}
+
+fn form_query(
+    form_id: &str,
+    record_id: u64,
+    prefix: &str,
+    cd: &str,
+    sample: Sample,
+) -> BTreeMap<String, String> {
+    let id = record_id.to_string();
+    let page = format!(
+        "{prefix}/{id}?cdId={cd}&phieukhamId={id}&MauKham={}",
+        sample.exam()
+    );
+    q(&[
+        ("form_id", form_id),
+        ("record_id", &id),
+        ("UrlPage", &page),
+        ("ispopup", "false"),
+        ("istab", "false"),
+    ])
+}
+fn legacy_query(id: u64, store: &str, action: &str, source: &str) -> BTreeMap<String, String> {
+    q(&[
+        ("Id", &id.to_string()),
+        ("StoreName", store),
+        ("dataSrcId", source),
+        ("labelactionId", action),
+    ])
+}
+
+pub(super) fn conclusion(t: &Target, cd: &str, de_nghi: u32) -> ApiResult<RequestSpec> {
+    let id = t.record_id;
+    let values = [
+        ("KetLuan_DeNghi", Value::Null),
+        ("DeNghi", json!(de_nghi.to_string())),
+        (
+            "DeNghi_Display",
+            json!(
+                suggestion_label(de_nghi)
+                    .ok_or_else(|| super::bad_input("Đề nghị không hợp lệ."))?
+            ),
+        ),
+        ("cdId", json!(cd)),
+        ("phieukhamId", json!(id.to_string())),
+        ("MauKham", json!(t.sample.exam())),
+        ("recordid", json!(id)),
+        ("AttachmentFile", json!(ATTACHMENT)),
+        ("formdata_parent", json!("null")),
+    ];
+    let (path, query, body) = if t.sample == Sample::M4 {
+        let body = values
+            .into_iter()
+            .chain([
+                ("KNCT_TTHC_guid", guid()),
+                ("KNCT_KetLuanKham_guid", guid()),
+            ])
+            .map(|(k, v)| (k.into(), v))
+            .collect();
+        (
+            FORM_WRITE,
+            form_query(
+                "1000159",
+                id,
+                &format!("{NAV}/KNCT_KetLuanKham"),
+                cd,
+                t.sample,
+            ),
+            Value::Object(body),
+        )
+    } else {
+        let body = pairs(values.into_iter().chain([
+            ("KSKDK_TTHC_guid", guid()),
+            ("KSKDK_KetLuanKham_guid", guid()),
+            ("__label_action_code", json!(ACTION)),
+            ("NguonKhac_GhiRo", Value::Null),
+            ("HinhThucChiTraKhamSK", Value::Null),
+            (
+                "nav_selected_items",
+                json!(r#"{"kskdk_phieukham":["KSKDK_KetLuanKham"]}"#),
+            ),
+            ("labelactioncode", json!("SAVE")),
+        ]));
+        (
+            LEGACY,
+            legacy_query(id, "KSKDK_KetLuanKham_Set", "1001294", "96"),
+            body,
+        )
+    };
+    Ok(RequestSpec {
+        path: path.into(),
+        query,
+        kind: RequestKind::Write,
+        body,
+    })
+}
+
+pub(super) fn cls(
+    t: &Target,
+    cd: &str,
+    male: bool,
+    fields: &Map<String, Value>,
+) -> ApiResult<RequestSpec> {
+    let modern = t.sample == Sample::M4;
+    let labs = lab_wire(fields, modern)
+        .ok_or_else(|| super::bad_input("Giá trị xét nghiệm không hợp lệ."))?;
+    let shared = [
+        ("cdId", json!(cd)),
+        ("phieukhamId", json!(t.form_id.to_string())),
+        ("MauKham", json!(t.sample.exam())),
+        ("AttachmentFile", json!(ATTACHMENT)),
+        ("__label_action_code", json!(ACTION)),
+        ("formdata_parent", json!("null")),
+    ];
+    let (path, query, body) = if modern {
+        // The form requires its routing metadata. Omit unreported lab, imaging, and scoring values instead of inventing/clearing them.
+        let body = shared
+            .into_iter()
+            .chain(labs)
+            .chain([
+                ("IsNamGioi", json!(u8::from(male))),
+                ("KNCT_TTHC_guid", guid()),
+                ("KNCT_PhieuCLS_CanLamSang_guid", guid()),
+            ])
+            .map(|(k, v)| (k.into(), v))
+            .collect();
+        (
+            FORM_WRITE,
+            form_query(
+                "1000293",
+                t.form_id,
+                &format!("{NAV}/KNCT_PhieuCLS_CanLamSang"),
+                cd,
+                t.sample,
+            ),
+            Value::Object(body),
+        )
+    } else {
+        let mut body = vec![json!({"Varible":"recordid"})];
+        if let Value::Array(params) = pairs(shared.into_iter().chain(labs).chain([
+            ("KSKDK_Phieu_CanLamSang_guid", guid()),
+            ("KSKDK_TTHC_guid", guid()),
+            ("LoaiKham_Display", json!("Khám Định Kỳ")),
+            ("IsNamGioi", json!(if male { "1" } else { "0" })),
+            ("LoaiKham", json!("5152")),
+            ("nav_selected_items", json!("{}")),
+            ("labelactioncode", json!("SAVE")),
+        ])) {
+            body.extend(params);
+        }
+        (
+            LEGACY,
+            legacy_query(t.record_id, "KSKDK_Phieu_CanLamSang_Set", "1001380", "96"),
+            Value::Array(body),
+        )
+    };
+    Ok(RequestSpec {
+        path: path.into(),
+        query,
+        kind: RequestKind::Write,
+        body,
+    })
+}
+
+fn old_display(key: &str, value: Option<&Value>) -> Value {
+    let Some(v) = value.and_then(scalar).filter(|v| !v.is_empty()) else {
+        return Value::Null;
+    };
+    json!(match (key, v.as_str()) {
+        ("HinhThucChiTraKhamSK_ChiTiet", "5083") => "Khám Theo Hợp Đồng",
+        ("HinhThucChiTraKhamSK", "4039") => "Ngân sách thành phố hỗ trợ ",
+        ("GioiTinh", "263") => "Nam",
+        ("GioiTinh", "264") => "Nữ",
+        ("TinhTrangThucHienXetNghiem", "5350") => "Đồng ý xét nghiệm",
+        ("TinhTrangThucHienXetNghiem", "5351") => "Sử dụng kết quả xét nghiệm sẵn có",
+        ("TinhTrangThucHienXetNghiem", "5352") => "Từ chối xét nghiệm",
+        _ => "[object Object]",
+    })
+}
+fn safe_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 150
+        && s.chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
+        && !matches!(
+            s.to_ascii_lowercase().as_str(),
+            "__proto__" | "constructor" | "prototype"
+        )
+}
+fn safe_json(v: &Value, depth: u8) -> bool {
+    if depth > 20 {
+        return false;
+    }
+    match v {
+        Value::Array(children) => children.iter().all(|v| safe_json(v, depth + 1)),
+        Value::Object(entries) => entries.iter().all(|(k, v)| {
+            !matches!(
+                k.to_ascii_lowercase().as_str(),
+                "__proto__" | "constructor" | "prototype"
+            ) && safe_json(v, depth + 1)
+        }),
+        _ => true,
+    }
+}
+
+pub(super) async fn tthc(
+    api: &dyn Medinet,
+    t: &Target,
+    workplace: Option<(u32, &str)>,
+) -> ApiResult<RequestSpec> {
+    let citizen = t.cd_id.clone().unwrap_or_else(|| t.record_id.to_string());
+    let id = t.form_id.to_string();
+    let mut query = form_query("1000092", t.form_id, TTHC_NAV, &citizen, t.sample);
+    query.insert("SessionSiteId".into(), SITE.into());
+    let fail = || {
+        api_error(
+            "write-rejected",
+            "Không xác minh được đúng phiếu TTHC; chưa ghi thay đổi.",
+        )
+    };
+    let response = api
+        .request(RequestSpec {
+            path: FORM_READ.into(),
+            query,
+            kind: RequestKind::Read,
+            body: pairs([
+                ("cdId", json!(citizen)),
+                ("phieukhamId", json!(id)),
+                ("MauKham", json!(t.sample.exam())),
+                ("KSKDK_TTHC_guid", guid()),
+                ("DataFlowData", json!("")),
+            ]),
+        })
+        .await
+        .map_err(|e| if auth_failure(&e) { e } else { fail() })?;
+    read_check(&response).map_err(|e| if auth_failure(&e) { e } else { fail() })?;
+    let forms = response
+        .pointer("/result/data/formData")
+        .and_then(Value::as_array)
+        .filter(|v| v.len() == 1)
+        .ok_or_else(fail)?;
+    let form = forms[0]
+        .as_object()
+        .filter(|v| v.len() >= 2)
+        .ok_or_else(fail)?;
+    let real_cd = equal_aliases(form, &["Id", "id", "ID"], safe_cd)
+        .flatten()
+        .ok_or_else(fail)?;
+    let explicit_cd = equal_aliases(form, CD_KEYS, safe_cd).ok_or_else(fail)?;
+    let explicit_form = equal_aliases(form, FORM_KEYS, safe_number).ok_or_else(fail)?;
+    let pre_match = if let Some(cd) = &t.cd_id {
+        cd.eq_ignore_ascii_case(&real_cd)
+    } else {
+        t.cccd.as_deref().is_some_and(|id| exact_id(form, id))
+    };
+    if !pre_match
+        || explicit_cd.is_some_and(|v| !v.eq_ignore_ascii_case(&real_cd))
+        || explicit_form.is_some_and(|id| id != t.form_id)
+        || t.cccd.as_deref().is_some_and(|id| id_conflict(form, id))
+    {
+        return Err(fail());
+    }
+    let attach = form
+        .get("AttachmentFile")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!(ATTACHMENT));
+    if !safe_json(&attach, 0) {
+        return Err(fail());
+    }
+    let meta = [
+        ("KSKDK_TTHC_guid", guid()),
+        (
+            "navguid",
+            json!(Uuid::new_v4().to_string().to_ascii_uppercase()),
+        ),
+        ("MauKham", json!(t.sample.exam())),
+        ("phieukhamId", json!(id)),
+        ("cdId", json!(real_cd)),
+        ("AttachmentFile", attach),
+    ];
+    let tail = [
+        ("__label_action_code", json!(ACTION)),
+        ("Id", json!(real_cd)),
+        ("nav_selected_items", json!("{}")),
+        ("labelactioncode", json!("SAVE")),
+        ("formdata_parent", json!("null")),
+    ];
+    let mut override_fields = if let Some((work, name)) = workplace {
+        vec![
+            ("NoiCongTac", json!(work)),
+            ("NoiCongTac_Display", json!(name)),
+        ]
+    } else {
+        vec![
+            ("TinhTrangThucHienXetNghiem", json!("5352")),
+            (
+                "TinhTrangThucHienXetNghiem-Display",
+                json!("Từ chối xét nghiệm"),
+            ),
+        ]
+    };
+    let mut reserved: BTreeSet<_> = meta
+        .iter()
+        .chain(&tail)
+        .chain(&override_fields)
+        .map(|(k, _)| k.to_ascii_lowercase())
+        .collect();
+    reserved.extend(
+        RECORD_KEYS
+            .iter()
+            .chain(FORM_KEYS)
+            .chain(CD_KEYS)
+            .map(|k| k.to_ascii_lowercase()),
+    );
+    if workplace.is_none() {
+        reserved.insert("tinhtrangthuchienxetnghiem_display".into());
+    }
+    let mut preserved = Map::new();
+    for (key, value) in form {
+        if reserved.contains(&key.to_ascii_lowercase()) {
+            continue;
+        }
+        if !safe_key(key) || !safe_json(value, 0) {
+            return Err(fail());
+        }
+        preserved.insert(key.clone(), value.clone());
+    }
+    let displays = [
+        (
+            "HinhThucChiTraKhamSK_ChiTiet-Display",
+            "HinhThucChiTraKhamSK_ChiTiet",
+        ),
+        ("HinhThucChiTraKhamSK_Display", "HinhThucChiTraKhamSK"),
+        ("GioiTinh-Display", "GioiTinh"),
+    ];
+    for (display, key) in displays {
+        preserved
+            .entry(display)
+            .or_insert_with(|| old_display(key, form.get(key)));
+    }
+    for display in ["DiaChiHienTai_Tinh_Display", "DoiTuongKham_Display"] {
+        preserved.entry(display).or_insert(json!("[object Object]"));
+    }
+    if workplace.is_some() {
+        preserved
+            .entry("TinhTrangThucHienXetNghiem-Display")
+            .or_insert_with(|| {
+                old_display(
+                    "TinhTrangThucHienXetNghiem",
+                    form.get("TinhTrangThucHienXetNghiem"),
+                )
+            });
+    }
+    let body = Value::Array(
+        meta.into_iter()
+            .map(|(k, v)| (k.into(), v))
+            .chain(preserved)
+            .chain(
+                tail.into_iter()
+                    .chain(override_fields.drain(..))
+                    .map(|(k, v)| (k.into(), v)),
+            )
+            .map(|(key, v): (String, Value)| json!({"Varible":key,"Value":v}))
+            .collect(),
+    );
+    Ok(RequestSpec {
+        path: LEGACY.into(),
+        query: legacy_query(t.form_id, "KSKDK_TTHC_Set", "1001278", "97"),
+        kind: RequestKind::Write,
+        body,
+    })
+}

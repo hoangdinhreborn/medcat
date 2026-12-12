@@ -1,0 +1,740 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "$description": "Enterprise Awesome Design W3C DTCG tokens for Medinet Tổng hợp",
+  "$extensions": {
+    "application": "Medinet Tổng hợp",
+    "presetPalette": "indigo-trust",
+    "presetTypography": "inter-plexmono",
+    "neutralMode": "pure",
+    "radiusStyle": "round",
+    "typeScaleRatio": 1.25,
+    "language": [
+      "vi",
+      "Latin"
+    ],
+    "googleFontsUrl": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap"
+  },
+  "palette": {
+    "primary": {
+      "$description": "Core brand identity, primary actions, active navigation, and key focus indicators",
+      "100": {
+        "$type": "color",
+        "$value": "#EEF2FF"
+      },
+      "300": {
+        "$type": "color",
+        "$value": "#A5B4FC"
+      },
+      "500": {
+        "$type": "color",
+        "$value": "#4338CA"
+      },
+      "700": {
+        "$type": "color",
+        "$value": "#312E81"
+      },
+      "900": {
+        "$type": "color",
+        "$value": "#1E1B4B"
+      }
+    },
+    "accent": {
+      "$description": "Complementary highlights, secondary callouts, and key analytical series",
+      "100": {
+        "$type": "color",
+        "$value": "#FEF3C7"
+      },
+      "300": {
+        "$type": "color",
+        "$value": "#FCD34D"
+      },
+      "500": {
+        "$type": "color",
+        "$value": "#D97706"
+      },
+      "700": {
+        "$type": "color",
+        "$value": "#92400E"
+      },
+      "900": {
+        "$type": "color",
+        "$value": "#451A03"
+      }
+    },
+    "success": {
+      "$description": "Completed workflows, positive confirmations, and valid states",
+      "100": {
+        "$type": "color",
+        "$value": "#DCFCE7"
+      },
+      "300": {
+        "$type": "color",
+        "$value": "#86EFAC"
+      },
+      "500": {
+        "$type": "color",
+        "$value": "#15803D"
+      },
+      "700": {
+        "$type": "color",
+        "$value": "#166534"
+      },
+      "900": {
+        "$type": "color",
+        "$value": "#052E16"
+      }
+    },
+    "warning": {
+      "$description": "Caution notices, pending approvals, and recoverable warnings",
+      "100": {
+        "$type": "color",
+        "$value": "#FEF9C3"
+      },
+      "300": {
+        "$type": "color",
+        "$value": "#FDE047"
+      },
+      "500": {
+        "$type": "color",
+        "$value": "#B45309"
+      },
+      "700": {
+        "$type": "color",
+        "$value": "#78350F"
+      },
+      "900": {
+        "$type": "color",
+        "$value": "#422006"
+      }
+    },
+    "destroy": {
+      "$description": "Irreversible destructive actions, critical failures, and blocking errors",
+      "100": {
+        "$type": "color",
+        "$value": "#FEE2E2"
+      },
+      "300": {
+        "$type": "color",
+        "$value": "#FCA5A5"
+      },
+      "500": {
+        "$type": "color",
+        "$value": "#DC2626"
+      },
+      "700": {
+        "$type": "color",
+        "$value": "#991B1B"
+      },
+      "900": {
+        "$type": "color",
+        "$value": "#450A0A"
+      }
+    },
+    "neutral": {
+      "$description": "Pure grayscale canvas, surfaces, text hierarchy, and structural dividers",
+      "white": {
+        "100": {
+          "$type": "color",
+          "$value": "#FFFFFF"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#F5F5F5"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#EBEBEB"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#D9D9D9"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#BFBFBF"
+        }
+      },
+      "black": {
+        "100": {
+          "$type": "color",
+          "$value": "#8C8C8C"
+        },
+        "300": {
+          "$type": "color",
+          "$value": "#595959"
+        },
+        "500": {
+          "$type": "color",
+          "$value": "#333333"
+        },
+        "700": {
+          "$type": "color",
+          "$value": "#1A1A1A"
+        },
+        "900": {
+          "$type": "color",
+          "$value": "#0A0A0A"
+        }
+      }
+    }
+  },
+  "font": {
+    "family": {
+      "main": {
+        "$type": "fontFamily",
+        "$value": [
+          "Inter",
+          "system-ui",
+          "-apple-system",
+          "Segoe UI",
+          "sans-serif"
+        ],
+        "$description": "High-density UI chrome, data grids, forms, and headings"
+      },
+      "sub": {
+        "$type": "fontFamily",
+        "$value": [
+          "IBM Plex Mono",
+          "ui-monospace",
+          "SFMono-Regular",
+          "Consolas",
+          "monospace"
+        ],
+        "$description": "IDs, timestamps, tabular KPIs, query editors, and audit logs"
+      },
+      "mono": {
+        "$type": "fontFamily",
+        "$value": [
+          "IBM Plex Mono",
+          "ui-monospace",
+          "SFMono-Regular",
+          "Consolas",
+          "monospace"
+        ],
+        "$description": "Code, IDs, and tabular technical literals"
+      }
+    },
+    "weight": {
+      "400": {
+        "$type": "fontWeight",
+        "$value": 400,
+        "$description": "Regular"
+      },
+      "500": {
+        "$type": "fontWeight",
+        "$value": 500,
+        "$description": "Medium"
+      },
+      "600": {
+        "$type": "fontWeight",
+        "$value": 600,
+        "$description": "SemiBold"
+      },
+      "700": {
+        "$type": "fontWeight",
+        "$value": 700,
+        "$description": "Bold"
+      }
+    }
+  },
+  "type": {
+    "display": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "49px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "56px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 700
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "-0.03em"
+      }
+    },
+    "h1": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "39px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "48px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 700
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "-0.025em"
+      }
+    },
+    "h2": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "31px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "40px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 700
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "-0.02em"
+      }
+    },
+    "h3": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "25px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "32px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 700
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "-0.01em"
+      }
+    },
+    "h4": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "28px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 600
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0em"
+      }
+    },
+    "body-l": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "32px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 400
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0em"
+      }
+    },
+    "body-m": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "16px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "24px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 400
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0em"
+      }
+    },
+    "body-s": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "13px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 400
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0em"
+      }
+    },
+    "caption": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "12px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "16px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 500
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0.04em"
+      }
+    },
+    "overline": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "12px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "16px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 700
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0.08em"
+      }
+    },
+    "button": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.main}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "14px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 600
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0em"
+      }
+    },
+    "code": {
+      "fontFamily": {
+        "$type": "fontFamily",
+        "$value": "{font.family.mono}"
+      },
+      "fontSize": {
+        "$type": "dimension",
+        "$value": "13px"
+      },
+      "lineHeight": {
+        "$type": "dimension",
+        "$value": "20px"
+      },
+      "fontWeight": {
+        "$type": "fontWeight",
+        "$value": 400
+      },
+      "letterSpacing": {
+        "$type": "dimension",
+        "$value": "0em"
+      }
+    }
+  },
+  "spacing": {
+    "0": {
+      "$type": "dimension",
+      "$value": "0px"
+    },
+    "4": {
+      "$type": "dimension",
+      "$value": "4px"
+    },
+    "8": {
+      "$type": "dimension",
+      "$value": "8px"
+    },
+    "12": {
+      "$type": "dimension",
+      "$value": "12px"
+    },
+    "16": {
+      "$type": "dimension",
+      "$value": "16px"
+    },
+    "24": {
+      "$type": "dimension",
+      "$value": "24px"
+    },
+    "32": {
+      "$type": "dimension",
+      "$value": "32px"
+    },
+    "48": {
+      "$type": "dimension",
+      "$value": "48px"
+    }
+  },
+  "radius": {
+    "xs": {
+      "$type": "dimension",
+      "$value": "6px",
+      "$description": "Badges, tags, skeleton text bars"
+    },
+    "sm": {
+      "$type": "dimension",
+      "$value": "8px",
+      "$description": "Compact 28-32px controls, menu items"
+    },
+    "md": {
+      "$type": "dimension",
+      "$value": "10px",
+      "$description": "Standard 36px buttons and inputs"
+    },
+    "lg": {
+      "$type": "dimension",
+      "$value": "12px",
+      "$description": "40-44px controls, standard containers"
+    },
+    "xl": {
+      "$type": "dimension",
+      "$value": "16px",
+      "$description": "Feature cards, dialogs, drawers"
+    },
+    "2xl": {
+      "$type": "dimension",
+      "$value": "18px",
+      "$description": "Large modals and pricing containers"
+    },
+    "full": {
+      "$type": "dimension",
+      "$value": "9999px",
+      "$description": "Intrinsic circles and standalone pills"
+    }
+  },
+  "elevation": {
+    "light": {
+      "1": {
+        "$type": "shadow",
+        "$value": "0 1px 2px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.05)"
+      },
+      "2": {
+        "$type": "shadow",
+        "$value": "0 2px 4px rgba(0,0,0,0.07), 0 8px 20px rgba(0,0,0,0.08)"
+      },
+      "3": {
+        "$type": "shadow",
+        "$value": "0 4px 8px rgba(0,0,0,0.08), 0 16px 36px rgba(0,0,0,0.12)"
+      },
+      "4": {
+        "$type": "shadow",
+        "$value": "0 6px 12px rgba(0,0,0,0.10), 0 24px 48px rgba(0,0,0,0.16)"
+      }
+    },
+    "darkTonalSurface": {
+      "0": {
+        "$type": "color",
+        "$value": "#0A0A0A",
+        "$description": "Dark canvas (layer 0)"
+      },
+      "1": {
+        "$type": "color",
+        "$value": "#141414",
+        "$description": "Dark docked surface (layer 1)"
+      },
+      "2": {
+        "$type": "color",
+        "$value": "#1F1F1F",
+        "$description": "Dark raised container (layer 2)"
+      },
+      "3": {
+        "$type": "color",
+        "$value": "#292929",
+        "$description": "Dark floating popover/menu (layer 3)"
+      },
+      "4": {
+        "$type": "color",
+        "$value": "#333333",
+        "$description": "Dark modal/toast surface (layer 4-5)"
+      }
+    }
+  },
+  "layer": {
+    "canvas": {
+      "$type": "number",
+      "$value": 0
+    },
+    "surface": {
+      "$type": "number",
+      "$value": 10
+    },
+    "raised": {
+      "$type": "number",
+      "$value": 20
+    },
+    "floating": {
+      "$type": "number",
+      "$value": 100
+    },
+    "modal": {
+      "$type": "number",
+      "$value": 200
+    },
+    "notify": {
+      "$type": "number",
+      "$value": 300
+    }
+  },
+  "motion": {
+    "fast": {
+      "$type": "duration",
+      "$value": "120ms"
+    },
+    "normal": {
+      "$type": "duration",
+      "$value": "180ms"
+    },
+    "slow": {
+      "$type": "duration",
+      "$value": "240ms"
+    },
+    "easingOut": {
+      "$type": "cubicBezier",
+      "$value": [
+        0.16,
+        1.0,
+        0.3,
+        1.0
+      ]
+    },
+    "skeletonDuration": {
+      "$type": "duration",
+      "$value": "1400ms"
+    }
+  },
+  "gradient": {
+    "premium": {
+      "$type": "gradient",
+      "$value": {
+        "angleDeg": 135,
+        "stops": [
+          "#4338CA",
+          "#6D28D9"
+        ],
+        "foreground": "#FFFFFF",
+        "css": "linear-gradient(135deg, #4338CA 0%, #6D28D9 100%)"
+      },
+      "$description": "Reserved strictly for Pro/Upgrade CTAs, highlighted pricing tier, or flagship AI trigger (max 1 per viewport)"
+    }
+  },
+  "skeleton": {
+    "lightBase": {
+      "$type": "color",
+      "$value": "rgba(0, 0, 0, 0.06)"
+    },
+    "lightHighlight": {
+      "$type": "color",
+      "$value": "rgba(0, 0, 0, 0.12)"
+    },
+    "darkBase": {
+      "$type": "color",
+      "$value": "rgba(255, 255, 255, 0.08)"
+    },
+    "darkHighlight": {
+      "$type": "color",
+      "$value": "rgba(255, 255, 255, 0.15)"
+    },
+    "delayMs": {
+      "$type": "number",
+      "$value": 200
+    },
+    "minVisibleMs": {
+      "$type": "number",
+      "$value": 350
+    }
+  },
+  "state": {
+    "hoverSurfaceAlpha": {
+      "$type": "number",
+      "$value": 0.06
+    },
+    "activeSurfaceAlpha": {
+      "$type": "number",
+      "$value": 0.1
+    },
+    "focusRingWidth": {
+      "$type": "dimension",
+      "$value": "2px"
+    },
+    "focusRingOffset": {
+      "$type": "dimension",
+      "$value": "2px"
+    },
+    "disabledOpacity": {
+      "$type": "number",
+      "$value": 0.45
+    }
+  }
+}

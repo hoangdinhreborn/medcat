@@ -1,0 +1,16 @@
+# Chính sách sử dụng và bảo vệ dữ liệu — Medinet Tổng hợp
+
+Chỉ dành cho người được đơn vị cấp quyền xử lý hồ sơ trên Medinet. Chính sách này là hướng dẫn sử dụng ứng dụng, không phải ý kiến pháp lý, không thay thế quy chế của đơn vị và không miễn trách nhiệm pháp lý.
+
+1. **Đúng quyền, đúng mục đích.** Dùng tài khoản được cấp cho mình, xử lý tối thiểu dữ liệu cần cho nhiệm vụ. Không tra cứu vì mục đích cá nhân, không chuyển hoặc chia sẻ dữ liệu với người không được phép.
+2. **Kiểm tra trước khi ghi.** Đối chiếu đúng hồ sơ và kết quả gốc; không suy diễn ô CLS trống thành kết quả xét nghiệm. Khi chưa xác định Medinet đã ghi hay chưa, kiểm tra hồ sơ trước khi tiếp tục.
+3. **Bảo vệ dữ liệu lưu và xuất.** App gửi yêu cầu đến Medinet để đăng nhập, tra cứu và ghi hồ sơ; không lưu mật khẩu. Lịch sử và bản sao tệp được mã hóa cục bộ bằng Windows. CSV xuất ra không được app mã hóa. Chỉ dùng máy và thư mục được đơn vị cho phép; tuân thủ thời hạn lưu, quy trình sao lưu và xóa dữ liệu của đơn vị.
+4. **Báo sự cố.** Nếu ghi sai phiếu, mất thiết bị hoặc nghi ngờ lộ dữ liệu, dừng xử lý và báo ngay đầu mối bảo vệ dữ liệu hoặc quản lý của đơn vị để xử lý theo quy trình.
+
+## Căn cứ tham chiếu tại Việt Nam
+
+- [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 — bản PDF Chính phủ](https://datafiles.chinhphu.vn/cpp/files/vbpq/2025/7/91-2025-qh15.pdf): xem nghĩa vụ xử lý dữ liệu đúng mục đích, căn cứ xử lý, bảo mật và quyền của chủ thể dữ liệu.
+- Nghị định **356/2025/NĐ-CP** quy định chi tiết và biện pháp thi hành Luật Bảo vệ dữ liệu cá nhân. Tra số văn bản tại [Cổng Văn bản Chính phủ](https://vanban.chinhphu.vn/).
+- Luật Khám bệnh, chữa bệnh số **15/2023/QH15**: xem **Điều 10** về bí mật thông tin và **Điều 69** về hồ sơ bệnh án khi áp dụng. Tra tại [Cơ sở dữ liệu quốc gia về văn bản pháp luật](https://vbpl.vn/).
+
+Checkbox trước đăng nhập là cam kết của **người thao tác**, không phải sự đồng ý của người bệnh, không xác lập căn cứ xử lý thay cho đơn vị, và không bảo đảm tránh xử phạt. Ứng dụng không lưu một hồ sơ pháp lý riêng về lần tích checkbox. Đơn vị nên rà soát căn cứ, phân quyền, điều khoản thông báo, thời hạn lưu trữ và quy trình sự cố trước khi triển khai.

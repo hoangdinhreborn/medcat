@@ -1,0 +1,28 @@
+node_modules/
+build/
+dist/
+apps/tong-hop/ui-build/
+apps/tong-hop/src-tauri/target/
+apps/tong-hop/src-tauri/gen/
+*.log
+
+# Local tooling and retired sources are not part of the GitHub build.
+.agents/
+legacy/
+
+# Do not commit credentials or exported patient records.
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.csv
+*.xlsx
+*.xlsm
+*.xls
+*.exe

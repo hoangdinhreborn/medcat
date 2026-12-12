@@ -1,0 +1,50 @@
+[package]
+name = "medinet-tong-hop"
+version = "3.0.0"
+description = "Medinet Tổng hợp cho Windows"
+edition = "2024"
+license = "UNLICENSED"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-build"]
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+calamine = { version = "0.35", features = ["dates"] }
+chrono = { version = "0.4", features = ["serde", "clock"] }
+csv = "1"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "json", "gzip"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", optional = true, features = [] }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros"] }
+unicode-normalization = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+zip = { version = "7.4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "medinet-tong-hop"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

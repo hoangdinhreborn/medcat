@@ -1,0 +1,37 @@
+import type { Action, DesktopApi, Result, Snapshot } from './contracts.mjs';
+
+type NativeBridge = {
+  core: { invoke<T>(command: string, args: Record<string, unknown>): Promise<T> };
+  event: { listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void> };
+};
+const native = (window as Window & { __TAURI__?: NativeBridge }).__TAURI__;
+
+async function call<T>(action: Action, payload?: unknown): Promise<Result<T>> {
+  try {
+    if (!native) throw new Error('Native bridge unavailable');
+    return { ok: true, value: await native.core.invoke<T>('medinet', { action, payload: payload ?? null }) };
+  } catch (e) {
+    const shape = e as { code?: unknown; message?: unknown } | null;
+    const code = typeof shape?.code === 'string' ? shape.code : 'app-error';
+    const message = typeof shape?.code === 'string' && typeof shape.message === 'string' ? shape.message : 'Không thể thực hiện thao tác trong ứng dụng.';
+    return { ok: false, error: { code, message } };
+  }
+}
+
+const bridge: DesktopApi = {
+  state: () => call('state'), login: input => call('login', input), logout: () => call('logout'), pickFile: () => call('pickFile'),
+  preview: input => call('preview', input), choose: input => call('choose', input), start: input => call('start', input), stop: input => call('stop', input),
+  restore: input => call('restore', input), discard: input => call('discard', input), reconcile: input => call('reconcile', input), exportCsv: input => call('exportCsv', input),
+  history: () => call('history'), historyDetails: input => call('historyDetails', input),
+  downloadTemplate: input => call('downloadTemplate', input),
+  onChange(callback) {
+    let closed = false;
+    let stop: (() => void) | undefined;
+    if (native) void native.event.listen<Snapshot>('medinet-state', event => {
+      if (!closed) callback(event.payload);
+    }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; }).catch(() => {});
+    return () => { closed = true; stop?.(); };
+  },
+};
+// An in-memory fixture can provide the same bridge in the offline UI tests.
+if (!window.medinet) window.medinet = bridge;

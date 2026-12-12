@@ -1,0 +1,1010 @@
+import './bridge.mjs';
+import type { DesktopApi, HistoryInfo, JobView, PickedFile, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
+
+declare global { interface Window { medinet: DesktopApi } }
+
+function dom<T extends HTMLElement = HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`Missing renderer element: ${id}`);
+  return element as T;
+}
+function text(element: HTMLElement, value: string) {
+  if (element.textContent !== value) element.textContent = value;
+}
+const toolIds: readonly Tool[] = ['lookup', 'conclusion', 'cls', 'workplace'];
+const tools = {
+  lookup: { title: 'Tra cứu hồ sơ', description: 'Tìm phiếu khám và xem trạng thái hồ sơ theo số định danh.', mode: 'Chỉ đọc', source: 'Nhập CCCD/CMND, chọn tệp hoặc kết hợp cả hai. Có thể để trống cả hai ngày.', options: 'Chọn mẫu phiếu cần tra cứu. Công cụ này không ghi dữ liệu.', samples: ['m3', 'all', 'm2', 'm4'] },
+  conclusion: { title: 'Cập nhật kết luận', description: 'Đối chiếu đề nghị từ tệp với đúng phiếu khám trước khi ghi.', mode: 'Có ghi dữ liệu', source: 'Tệp cần có cột CCCD, Đề nghị (1–4) và Tuổi hoặc Ngày sinh.', options: 'Chọn mẫu phiếu hoặc để ứng dụng xác định mẫu theo độ tuổi.', samples: ['auto', 'm2', 'm3', 'm4'] },
+  cls: { title: 'Cập nhật cận lâm sàng', description: 'Đối chiếu dữ liệu xét nghiệm từ tệp với phiếu khám M3 hoặc M4.', mode: 'Có ghi dữ liệu', source: 'Tệp cần có họ tên, tuổi hoặc ngày sinh và các cột kết quả. Thêm CCCD để đối chiếu chính xác hơn.', options: 'Chọn mẫu phiếu và cách xử lý các dòng không có kết quả xét nghiệm.', samples: ['auto', 'm3', 'm4'] },
+  workplace: { title: 'Cập nhật nơi công tác', description: 'Đối chiếu các phiếu khám theo định danh trước khi đổi nơi công tác.', mode: 'Có ghi dữ liệu', source: 'Nhập CCCD/CMND hoặc dùng tệp danh sách có cột định danh.', options: 'Mặc định chỉ áp dụng cho phiếu mới nhất của mỗi người.', samples: [] },
+} as const satisfies Record<Tool, { title: string; description: string; mode: string; source: string; options: string; samples: readonly string[] }>;
+const sampleLabels: Readonly<Record<string, string>> = { auto: 'Tự xác định theo độ tuổi', all: 'Tất cả mẫu (M2, M3, M4)', m2: 'Mẫu M2', m3: 'Mẫu M3', m4: 'Mẫu M4' };
+const phaseLabels: Record<JobView['phase'], string> = { preparing: 'Đang đối chiếu', review: 'Chờ xác nhận', running: 'Đang ghi', paused: 'Đã tạm dừng', finished: 'Đã xử lý xong', failed: 'Chưa hoàn tất' };
+const rowLabels: Record<RowView['state'], string> = { ready: 'Sẵn sàng', choose: 'Cần chọn phiếu', skipped: 'Đã bỏ qua', failed: 'Không xử lý được', done: 'Đã xử lý', working: 'Đang ghi', unknown: 'Cần kiểm tra' };
+const errors: Readonly<Record<string, string>> = {
+  'invalid-input': 'Dữ liệu chưa hợp lệ. Kiểm tra ngày, tệp và các lựa chọn rồi thử lại.',
+  'signed-out': 'Hãy đăng nhập để tiếp tục.', expired: 'Phiên làm việc đã hết hạn. Hãy đăng nhập lại.',
+  'policy-required': 'Hãy đọc và xác nhận chính sách trước khi đăng nhập.',
+  'login-rejected': 'Medinet không chấp nhận thông tin đăng nhập. Hãy kiểm tra lại tên đăng nhập và mật khẩu.',
+  'auth-unavailable': 'Không thể xác minh phiên Medinet. Hãy thử lại sau.',
+  permission: 'Tài khoản này không có quyền thực hiện thao tác.', busy: 'Đang có thao tác xử lý. Vui lòng chờ hoặc dừng công việc hiện tại.',
+  network: 'Không thể kết nối Medinet. Hãy kiểm tra kết nối rồi thử lại.', timeout: 'Medinet phản hồi chậm. Hãy thử lại sau.',
+  size: 'Dữ liệu vượt giới hạn cho phép. Hãy dùng danh sách nhỏ hơn.',
+  'write-unknown': 'Chưa xác nhận được kết quả ghi. Hãy kiểm tra trực tiếp hồ sơ trên Medinet trước khi tiếp tục.',
+  'read-rejected': 'Không thể đối chiếu báo cáo. Hãy kiểm tra phiên đăng nhập và thu hẹp khoảng ngày.',
+  'write-rejected': 'Medinet không xác nhận đã lưu thay đổi.',
+  'missing-file': 'Hãy chọn lại đúng tệp đã dùng để tạo bản lưu.',
+  'file-mismatch': 'Tệp này không khớp với tệp của bản lưu. Hãy chọn tệp ban đầu.',
+  'file-too-large': 'Tệp vượt giới hạn dung lượng. Hãy chọn tệp nhỏ hơn.',
+  cancelled: 'Thao tác đã dừng. Hãy kiểm tra phiên hiện tại trước khi tiếp tục.',
+};
+const defaultError = 'Không thể thực hiện thao tác. Hãy thử lại hoặc kiểm tra phiên đăng nhập.';
+const number = new Intl.NumberFormat('vi-VN');
+const time = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+const main = dom('main');
+const finish = dom<HTMLButtonElement>('next');
+const dates = { from: dom<HTMLInputElement>('from'), to: dom<HTMLInputElement>('to') };
+const identityList = dom<HTMLTextAreaElement>('identity-list');
+const sample = dom<HTMLSelectElement>('sample');
+const workplace = dom<HTMLSelectElement>('workplace');
+const all = dom<HTMLInputElement>('all');
+const refusal = dom<HTMLInputElement>('refuse-blanks');
+const filter = dom<HTMLInputElement>('filter');
+const resultBody = dom<HTMLTableSectionElement>('result-body');
+const progress = dom<HTMLProgressElement>('progress');
+const dialog = dom<HTMLDialogElement>('safety-dialog');
+const confirmButton = dom<HTMLButtonElement>('safety-confirm');
+const cancelButton = dom<HTMLButtonElement>('safety-cancel');
+const signIn = dom<HTMLButtonElement>('signin');
+const passwordField = dom<HTMLInputElement>('password');
+const alerts = { login: dom('login-alert'), work: dom('work-alert') };
+const api = window.medinet;
+
+type FormState = { step: 1 | 2; from: string; to: string; list: string; sample: string; workplace: string; all: boolean; refuseBlanks: boolean; file?: PickedFile; filter: string; page: number };
+function createForms() {
+  return Object.fromEntries(toolIds.map(key => [key, {step: 1, from: '', to: '', list: '', sample: tools[key].samples[0] ?? '', workplace: '', all: false, refuseBlanks: false, filter: '', page: 0}])) as Record<Tool, FormState>;
+}
+let forms = createForms();
+let tool: Tool = 'lookup';
+let snapshot: Snapshot | undefined;
+let updates = 0;
+let busy = '';
+let owner: string | undefined;
+let confirmAction: (() => void) | undefined;
+let dialogOpener: HTMLElement | null = null;
+let loadingTimer: number | undefined;
+let loadingVisible = false;
+let renderedJobId = '';
+let renderedWorkplaces = '';
+let visibleView: 'login' | 'work' | undefined;
+let pendingChoice: string | undefined;
+const stoppedJobs = new Set<string>();
+const pageSize = 40;
+const historyPageSize = 12;
+let historyOpen = false;
+let historyItems: HistoryInfo[] = [];
+let historySelected = '';
+let historyJob: JobView | undefined;
+let historyPage = 0;
+let historyListPage = 0;
+let historyFetching = false;
+let historyDetailFetching = false;
+let historyLoadError = false;
+let historyDetailError = false;
+let historyVersion = 0;
+let historyDetailVersion = 0;
+let historyMarker = '';
+let historyTimer: number | undefined;
+let historySkeleton = false;
+let historySkeletonTimer: number | undefined;
+let historyListSkeleton = false;
+let historyListSkeletonTimer: number | undefined;
+const historySearch = dom<HTMLInputElement>('history-search');
+const historyState = dom<HTMLSelectElement>('history-state');
+const historyList = dom('history-list');
+const historyRows = dom<HTMLTableSectionElement>('history-row-body');
+
+function alertAt(where: keyof typeof alerts, value = '', isError = true) {
+  const target = where === 'work' && historyOpen ? dom('history-alert') : alerts[where];
+  target.hidden = !value;
+  target.dataset.intent = isError ? 'error' : 'info';
+  target.setAttribute('role', isError ? 'alert' : 'status');
+  text(target, value);
+}
+function withButton(id: string, hidden: boolean, disabled = false, title?: string) {
+  const button = dom<HTMLButtonElement>(id);
+  button.hidden = hidden;
+  button.disabled = disabled;
+  if (title !== undefined) text(button, title);
+}
+function outcome(error: string): string { return Object.hasOwn(errors, error) ? errors[error] : defaultError; }
+async function perform<T>(task: string, call: () => Promise<Result<T>>, success?: (value: T) => void) {
+  if (busy) return;
+  const origin = tool;
+  const where = task === 'login' ? 'login' : 'work';
+  alertAt(where);
+  busy = task;
+  render();
+  try {
+    const result = await call();
+    if (result.ok) success?.(result.value);
+    else if (where === 'login' || (tool === origin && visibleView === 'work')) {
+      // These two codes carry only curated application copy from the main process.
+      const {code, message} = result.error;
+      const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint') ? message : undefined;
+      alertAt(where, detail || outcome(code));
+    }
+  } catch {
+    if (where === 'login' || (tool === origin && visibleView === 'work')) alertAt(where, defaultError);
+  } finally {
+    busy = '';
+    pendingChoice = undefined;
+    render();
+  }
+}
+function ask(title: string, message: string, affirmative: string, cancel: string, action: () => void, risk = false) {
+  if (dialog.open || busy) return;
+  text(dom('safety-title'), title);
+  text(dom('safety-text'), message);
+  text(confirmButton, affirmative);
+  text(cancelButton, cancel);
+  confirmButton.classList.toggle('btn--risk', risk);
+  dialogOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  confirmAction = action;
+  dialog.returnValue = '';
+  dialog.showModal();
+  cancelButton.focus();
+}
+confirmButton.addEventListener('click', () => dialog.close('confirm'));
+cancelButton.addEventListener('click', () => dialog.close('cancel'));
+dialog.addEventListener('close', () => {
+  const action = dialog.returnValue === 'confirm' ? confirmAction : undefined;
+  const opener = dialogOpener;
+  confirmAction = undefined;
+  dialogOpener = null;
+  if (opener?.isConnected && !opener.closest('[hidden]')) opener.focus();
+  action?.();
+});
+
+function setOptions(target: HTMLSelectElement, options: ReadonlyArray<readonly [string, string]>) {
+  target.replaceChildren(...options.map(([value, label]) => {
+    const option = document.createElement('option');
+    option.value = value;
+    text(option, label);
+    return option;
+  }));
+}
+function bindForm() {
+  const f = forms[tool];
+  const meta = tools[tool];
+  text(dom('tool-title'), meta.title);
+  text(dom('tool-description'), meta.description);
+  text(dom('tool-mode'), meta.mode);
+  text(dom('source-hint'), meta.source);
+  text(dom('options-hint'), meta.options);
+  dom('workbench-panel').setAttribute('aria-labelledby', `tab-${tool}`);
+  for (const key of toolIds) {
+    const tab = dom(`tab-${key}`);
+    tab.tabIndex = key === tool ? 0 : -1;
+    tab.setAttribute('aria-selected', String(key === tool));
+  }
+  const useList = tool === 'lookup' || tool === 'workplace';
+  dom('list-field').hidden = !useList;
+  dom('sample-field').hidden = tool === 'workplace';
+  dom('workplace-field').hidden = tool !== 'workplace';
+  dom('all-field').hidden = tool !== 'workplace';
+  dom('refusal-field').hidden = tool !== 'cls';
+  dates.from.required = dates.to.required = tool !== 'lookup';
+  dates.from.value = f.from;
+  dates.to.value = f.to;
+  identityList.value = f.list;
+  setOptions(sample, meta.samples.map(key => [key, sampleLabels[key]]));
+  sample.value = f.sample;
+  workplace.value = f.workplace;
+  all.checked = f.all;
+  refusal.checked = f.refuseBlanks;
+  filter.value = f.filter;
+}
+function updateDraft() {
+  const draft = snapshot?.drafts[tool];
+  dom('draft-panel').hidden = !draft;
+  if (!draft) return;
+  text(dom('draft-source'), draft.sourceName || 'Danh sách định danh');
+  const date = Number.isFinite(draft.updatedAt) ? ` · ${time.format(draft.updatedAt)}` : '';
+  text(dom('draft-detail'), `Còn ${number.format(draft.remaining)} / ${number.format(draft.total)} dòng${date}${draft.requiresFile ? ' · Cần chọn lại tệp gốc' : ''}`);
+  const job = snapshot?.jobs[tool];
+  const disabled = Boolean(busy || job?.phase === 'preparing' || job?.phase === 'running');
+  withButton('restore', false, disabled, draft.requiresFile ? 'Chọn tệp và khôi phục' : 'Tiếp tục');
+  withButton('discard', false, disabled);
+}
+function updateForm() {
+  const f = forms[tool];
+  const setupBusy = Boolean(busy);
+  const job = snapshot?.jobs[tool];
+  const jobActive = job?.phase === 'running' || job?.phase === 'preparing';
+  const stepOne = f.step === 1;
+  dom('step-source').hidden = !stepOne;
+  dom('step-options').hidden = stepOne;
+  dates.from.disabled = dates.to.disabled = !stepOne;
+  text(dom('step-label'), `Bước ${f.step}/2`);
+  text(dom('file-name'), f.file?.name ?? 'Chưa chọn tệp');
+  text(dom('file-hint'), f.file ? `${number.format(Math.max(1, Math.ceil(f.file.size / 1024)))} KB · Chỉ dùng cho yêu cầu này` : 'Định dạng .xlsx, .xlsm, .xls hoặc .csv');
+  withButton('pick-file', false, setupBusy, f.file ? 'Đổi tệp' : 'Chọn tệp');
+  withButton('remove-file', !f.file, setupBusy);
+  withButton('download-template', tool !== 'conclusion' && tool !== 'cls', setupBusy);
+  withButton('previous', stepOne, setupBusy);
+  const draftExists = Boolean(snapshot?.drafts[tool]);
+  finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists));
+  text(dom('options-hint'), draftExists ? 'Khôi phục hoặc bỏ bản lưu trước khi tạo yêu cầu mới.' : tools[tool].options);
+  text(finish, stepOne ? 'Tiếp theo' : busy === 'preview' ? 'Đang gửi yêu cầu…' : 'Xem trước');
+}
+function updateWorkplaces() {
+  const values = snapshot?.workplaces ?? [];
+  const list = JSON.stringify(values);
+  if (list === renderedWorkplaces) return;
+  renderedWorkplaces = list;
+  setOptions(workplace, [['', 'Chọn nơi công tác'], ...values.map(point => [String(point.id), point.name] as const)]);
+  workplace.value = forms[tool].workplace;
+}
+function changeTool(next: Tool, focus = false) {
+  const wasHistory = historyOpen;
+  if (wasHistory) { clearHistory(); main.scrollTop = 0; }
+  if (next !== tool || wasHistory) {
+    tool = next;
+    renderedJobId = '';
+    loadingVisible = false;
+    window.clearTimeout(loadingTimer);
+    loadingTimer = undefined;
+    alertAt('work');
+    bindForm();
+    render();
+  }
+  if (focus) dom(`tab-${tool}`).focus();
+}
+for (const id of toolIds) dom(`tab-${id}`).addEventListener('click', () => changeTool(id));
+dom('tabs').addEventListener('keydown', event => {
+  const position = toolIds.indexOf(tool);
+  const next = event.key === 'ArrowLeft' ? (position + 3) % 4 : event.key === 'ArrowRight' ? (position + 1) % 4 : event.key === 'Home' ? 0 : event.key === 'End' ? 3 : -1;
+  if (next >= 0) { event.preventDefault(); changeTool(toolIds[next], true); }
+});
+
+function isoDate(value: string): string | null {
+  if (!value.trim()) return '';
+  const parts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
+  if (!parts) return null;
+  const [, dd, mm, yyyy] = parts;
+  const iso = `${yyyy}-${mm}-${dd}`;
+  const parsed = new Date(`${iso}T00:00:00Z`);
+  return yyyy !== '0000' && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === iso ? iso : null;
+}
+function validateSource(): string {
+  const f = forms[tool];
+  const from = isoDate(f.from), to = isoDate(f.to);
+  if (from === null || to === null) return 'Hãy nhập ngày hợp lệ theo định dạng dd/mm/yyyy.';
+  if (Boolean(from) !== Boolean(to) || (tool !== 'lookup' && !from)) return 'Hãy nhập đủ ngày bắt đầu và ngày kết thúc.';
+  if (from && to < from) return 'Ngày kết thúc không được trước ngày bắt đầu.';
+  if (tool === 'lookup' || tool === 'workplace') {
+    if (!f.file && !f.list.trim()) return 'Hãy nhập định danh hoặc chọn tệp danh sách.';
+  } else if (!f.file) return 'Hãy chọn tệp dữ liệu để đối chiếu.';
+  return '';
+}
+function stepTo(value: 1 | 2) {
+  forms[tool].step = value;
+  updateForm();
+  (value === 1 ? dates.from : tool === 'workplace' ? workplace : sample).focus();
+}
+function submitPreview(input: PreviewInput) {
+  const sourceTool = input.tool;
+  void perform('preview', () => api.preview(input), () => {
+    forms[sourceTool].page = 0;
+    forms[sourceTool].filter = '';
+    if (tool === sourceTool) filter.value = '';
+  });
+}
+dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy) return;
+  const f = forms[tool];
+  const problem = validateSource();
+  if (problem) { alertAt('work', problem); if (f.step !== 1) stepTo(1); return; }
+  alertAt('work');
+  if (f.step === 1) { stepTo(2); return; }
+  if (tool === 'workplace' && !f.workplace) { alertAt('work', 'Hãy chọn nơi công tác mới.'); workplace.focus(); return; }
+  const input: PreviewInput = {tool, from: isoDate(f.from) ?? '', to: isoDate(f.to) ?? ''};
+  if (f.file) input.fileId = f.file.id;
+  if ((tool === 'lookup' || tool === 'workplace') && f.list.trim()) input.list = f.list;
+  if (tool !== 'workplace') input.sample = f.sample;
+  else { input.workplace = Number(f.workplace); input.all = f.all; }
+  if (tool === 'cls') input.refuseBlanks = f.refuseBlanks;
+  const current = snapshot?.jobs[tool];
+  if (snapshot?.drafts[tool] || current?.phase === 'preparing' || current?.phase === 'running') return;
+  if (current?.phase === 'review') {
+    ask('Thay bản xem trước?', 'Yêu cầu mới sẽ thay thế bản xem trước hiện tại và các lựa chọn phiếu chưa ghi.', 'Tạo yêu cầu mới', 'Giữ bản xem trước', () => submitPreview(input), true);
+  } else submitPreview(input);
+});
+dom('previous').addEventListener('click', () => { alertAt('work'); stepTo(1); });
+dates.from.addEventListener('input', () => { forms[tool].from = dates.from.value; });
+dates.to.addEventListener('input', () => { forms[tool].to = dates.to.value; });
+identityList.addEventListener('input', () => { forms[tool].list = identityList.value; });
+sample.addEventListener('change', () => { forms[tool].sample = sample.value; });
+workplace.addEventListener('change', () => { forms[tool].workplace = workplace.value; });
+all.addEventListener('change', () => { forms[tool].all = all.checked; });
+refusal.addEventListener('change', () => { forms[tool].refuseBlanks = refusal.checked; });
+dom('pick-file').addEventListener('click', () => {
+  const selected = forms[tool];
+  void perform('pick', () => api.pickFile(), file => { if (file) selected.file = file; });
+});
+dom('remove-file').addEventListener('click', () => { delete forms[tool].file; updateForm(); dom('pick-file').focus(); });
+dom('download-template').addEventListener('click', () => {
+  const target = tool;
+  if (target === 'conclusion' || target === 'cls') void perform('template', () => api.downloadTemplate({tool: target}), saved => {
+    if (saved && tool === target) alertAt('work', 'Đã lưu tệp mẫu Excel.', false);
+  });
+});
+function restoreDraft(key: Tool, jobId?: string) {
+  const draft = snapshot?.drafts[key];
+  if (!draft) { alertAt('work', 'Lô này không còn phần việc để tiếp tục.'); return; }
+  const target = {tool: key, ...(jobId ? {jobId} : {})};
+  void perform('restore', async () => {
+    if (!draft.requiresFile) return api.restore(target);
+    const picked = await api.pickFile();
+    if (!picked.ok) return picked;
+    if (picked.value) return api.restore({...target, fileId: picked.value.id});
+    return {ok: true, value: undefined};
+  });
+}
+dom('restore').addEventListener('click', () => restoreDraft(tool));
+dom('discard').addEventListener('click', () => {
+  const target = tool;
+  ask('Bỏ bản lưu?', 'Bạn sẽ không thể tiếp tục công việc từ bản lưu này. Những thay đổi đã ghi vào Medinet không bị hoàn tác.', 'Bỏ bản lưu', 'Giữ bản lưu', () => { void perform('discard', () => api.discard({tool: target})); }, true);
+});
+
+const policyDialog = dom<HTMLDialogElement>('policy-dialog');
+const policyOpen = dom<HTMLButtonElement>('policy-open');
+policyOpen.addEventListener('click', () => { if (!policyDialog.open) policyDialog.showModal(); });
+dom('policy-close').addEventListener('click', () => policyDialog.close());
+policyDialog.addEventListener('close', () => { if (!dom('login-view').hidden) policyOpen.focus(); });
+const policyAccepted = dom<HTMLInputElement>('policy-accepted');
+policyAccepted.addEventListener('change', render);
+dom<HTMLFormElement>('login-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (busy || !snapshot) return;
+  const username = dom<HTMLInputElement>('username').value.trim();
+  const password = passwordField.value;
+  if (!username || !password) { alertAt('login', 'Nhập tên đăng nhập và mật khẩu để tiếp tục.'); return; }
+  if (!policyAccepted.checked) { alertAt('login', 'Hãy đọc và xác nhận chính sách trước khi đăng nhập.'); policyAccepted.focus(); return; }
+  void perform('login', () => api.login({username, password, policyAccepted: true}));
+  passwordField.value = '';
+});
+dom('signout').addEventListener('click', () => {
+  const active = Object.values(snapshot?.jobs ?? {}).find(job => job?.phase === 'running' || job?.phase === 'preparing');
+  if (active) {
+    alertAt('work', `Hãy dừng công việc trong mục ${tools[active.tool].title} và đợi xử lý xong trước khi đăng xuất.`);
+    return;
+  }
+  ask('Đăng xuất khỏi Medinet?', 'Phiên hiện tại sẽ kết thúc. Hãy đăng nhập lại để tiếp tục xử lý hồ sơ.', 'Đăng xuất', 'Ở lại', () => {
+    void perform('logout', () => api.logout(), () => { dom<HTMLInputElement>('username').value = ''; });
+  });
+});
+
+function reconcileRow(jobId: string, rowId: string, choice: 'done' | 'skipped') {
+  const done = choice === 'done';
+  ask(done ? 'Xác nhận dòng đã ghi?' : 'Bỏ qua dòng này?', done ? 'Chỉ xác nhận nếu bạn đã mở đúng hồ sơ trên Medinet và kiểm tra rằng thay đổi đã được ghi.' : 'Chỉ bỏ qua sau khi đã kiểm tra trực tiếp hồ sơ. Thao tác này không ghi lại hoặc hoàn tác thay đổi trên Medinet.', done ? 'Đã kiểm tra và đã ghi' : 'Bỏ qua dòng', 'Quay lại kiểm tra', () => { void perform('reconcile', () => api.reconcile({jobId, rowId, outcome: choice})); }, !done);
+}
+function emptyResults(title: string, detail: string, tone = '') {
+  const empty = dom('empty-results');
+  empty.dataset.tone = tone;
+  text(dom('empty-title'), title);
+  text(dom('empty-detail'), detail);
+  empty.hidden = false;
+  dom('result-table').hidden = true;
+  dom('pagination').hidden = true;
+  resultBody.replaceChildren();
+}
+function skeletalResults() {
+  dom('empty-results').hidden = true;
+  dom('result-table').hidden = false;
+  dom('pagination').hidden = true;
+  if (resultBody.firstElementChild?.classList.contains('skeleton-row')) return;
+  const fragment = document.createDocumentFragment();
+  for (let i = 0; i < 4; i++) {
+    const row = document.createElement('tr');
+    row.className = 'skeleton-row';
+    row.setAttribute('aria-hidden', 'true');
+    for (let col = 0; col < 4; col++) {
+      const cell = row.insertCell();
+      const bar = document.createElement('span');
+      bar.className = 'skeleton';
+      cell.append(bar);
+    }
+    fragment.append(row);
+  }
+  resultBody.replaceChildren(fragment);
+}
+function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
+  const item = document.createElement('tr');
+  item.dataset.rowId = row.id;
+  for (let i = 0; i < 4; i++) item.insertCell();
+  item.cells[1].append(document.createElement('span'), document.createElement('small'));
+  const status = document.createElement('span');
+  status.className = 'row-status';
+  const explain = document.createElement('small');
+  item.cells[2].append(status, explain);
+  const select = document.createElement('select');
+  select.className = 'input row-choice';
+  select.addEventListener('change', () => {
+    if (busy || !select.value) return;
+    const candidateId = select.value;
+    pendingChoice = row.id;
+    void perform('choose', () => api.choose({jobId: job.id, rowId: row.id, candidateId}));
+  });
+  const decisions = document.createElement('div');
+  decisions.className = 'actions row-actions';
+  for (const [outcome, label] of [['done', 'Đã ghi'], ['skipped', 'Bỏ qua']] as const) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn--outline';
+    text(button, label);
+    button.addEventListener('click', () => reconcileRow(job.id, row.id, outcome));
+    decisions.append(button);
+  }
+  item.cells[3].append(select, decisions);
+  return item;
+}
+function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
+  const [label, detail, status, action] = item.cells;
+  text(label, row.label || '—');
+  text(detail.firstElementChild as HTMLElement, row.detail || '—');
+  const target = row.candidates.find(candidate => candidate.id === row.choice) ?? (row.state !== 'choose' && row.candidates.length === 1 ? row.candidates[0] : undefined);
+  const targetDetail = detail.lastElementChild as HTMLElement;
+  text(targetDetail, target ? `Phiếu đối chiếu: ${target.label}` : '');
+  targetDetail.hidden = !target;
+  const kind = status.firstElementChild as HTMLElement;
+  kind.dataset.state = row.state;
+  text(kind, row.state === 'ready' && row.choice ? 'Đã chọn phiếu' : job.tool === 'lookup' && row.state === 'done' ? row.message || 'Đã tra cứu' : rowLabels[row.state]);
+  const explanation = status.lastElementChild as HTMLElement;
+  text(explanation, (job.tool === 'lookup' && row.state === 'done') || (row.state === 'ready' && target) ? '' : row.message);
+  explanation.hidden = !explanation.textContent || explanation.textContent === kind.textContent;
+  const select = action.firstElementChild as HTMLSelectElement;
+  const choicesCurrent = row.candidates.length && (row.state === 'choose' || Boolean(row.choice));
+  select.hidden = !choicesCurrent;
+  select.disabled = Boolean(busy && pendingChoice !== row.id) || !['review', 'paused'].includes(job.phase) || !['choose', 'ready'].includes(row.state);
+  select.setAttribute('aria-busy', String(pendingChoice === row.id));
+  if (choicesCurrent) {
+    select.setAttribute('aria-label', `Chọn phiếu cho ${row.label}`);
+    const options = JSON.stringify(row.candidates);
+    if (select.dataset.choices !== options) {
+      setOptions(select, [['', 'Chọn đúng phiếu…'], ...row.candidates.map(choice => [choice.id, choice.label] as const)]);
+      select.options[0].disabled = true;
+      select.dataset.choices = options;
+    }
+    if (pendingChoice !== row.id) select.value = row.choice ?? '';
+  }
+  const decisions = action.lastElementChild as HTMLElement;
+  decisions.hidden = row.state !== 'unknown';
+  if (!decisions.hidden) for (const button of decisions.querySelectorAll('button')) {
+    button.disabled = Boolean(busy);
+    button.setAttribute('aria-label', `${button.textContent}: ${row.label}`);
+  }
+}
+function normalize(value: string) {
+  return value.toLocaleLowerCase('vi').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
+}
+function showRows(job: JobView) {
+  const f = forms[tool];
+  const needle = normalize(f.filter.trim());
+  const rows = !needle ? job.rows : job.rows.filter(row => normalize([row.label, row.detail, row.message, rowLabels[row.state], ...row.candidates.map(candidate => candidate.label)].join(' ')).includes(needle));
+  if (!rows.length) {
+    if (job.phase === 'preparing') {
+      if (loadingVisible) skeletalResults();
+      else emptyResults('Đang đối chiếu hồ sơ', 'Bạn có thể chờ tại đây hoặc chuyển sang công cụ khác.');
+    } else if (needle) emptyResults('Không có dòng phù hợp', 'Thử nhập từ khóa khác hoặc xóa bộ lọc.');
+    else if (job.phase === 'failed') emptyResults('Chưa thể đối chiếu hồ sơ', 'Kiểm tra kết nối hoặc phiên đăng nhập để tiếp tục.', 'error');
+    else emptyResults('Không có dòng kết quả', 'Kiểm tra lại nguồn dữ liệu và điều kiện đã chọn.');
+    return;
+  }
+  dom('empty-results').hidden = true;
+  dom('result-table').hidden = false;
+  const pages = Math.ceil(rows.length / pageSize);
+  f.page = Math.max(0, Math.min(pages - 1, f.page));
+  const first = f.page * pageSize;
+  const page = rows.slice(first, first + pageSize);
+  const existing = new Map(Array.from(resultBody.rows).map(item => [item.dataset.rowId, item]));
+  const retained = new Set<string>();
+  for (const [index, row] of page.entries()) {
+    retained.add(row.id);
+    const item = existing.get(row.id) ?? makeRow(job, row);
+    updateRow(item, job, row);
+    if (resultBody.rows[index] !== item) resultBody.insertBefore(item, resultBody.rows[index] ?? null);
+  }
+  for (const [key, stale] of existing) if (!key || !retained.has(key)) stale.remove();
+  dom('pagination').hidden = pages <= 1;
+  text(dom('page-count'), `${number.format(first + 1)}–${number.format(first + page.length)} / ${number.format(rows.length)} dòng`);
+  withButton('page-prev', false, f.page === 0);
+  withButton('page-next', false, f.page >= pages - 1);
+}
+function updateResults() {
+  const job = snapshot?.jobs[tool];
+  const loading = job?.phase === 'preparing' && job.rows.length === 0;
+  if (job?.id !== renderedJobId) {
+    renderedJobId = job?.id ?? '';
+    resultBody.replaceChildren();
+    window.clearTimeout(loadingTimer);
+    loadingTimer = undefined;
+    loadingVisible = false;
+  }
+  if (loading && !loadingVisible && loadingTimer === undefined) {
+    loadingTimer = window.setTimeout(() => { loadingTimer = undefined; loadingVisible = true; updateResults(); }, 200);
+  } else if (!loading) {
+    window.clearTimeout(loadingTimer);
+    loadingTimer = undefined;
+    loadingVisible = false;
+  }
+  dom('results').setAttribute('aria-busy', String(job?.phase === 'preparing'));
+  for (const id of ['job-phase', 'progress-block']) dom(id).hidden = !job;
+  dom('filter-field').hidden = !job?.rows.length && !filter.value;
+  if (job) {
+    const unknown = job.rows.some(row => row.state === 'unknown');
+    const waiting = job.rows.some(row => row.state === 'choose' && !row.choice);
+    const runnable = job.rows.some(row => row.state === 'ready' || (row.state === 'choose' && Boolean(row.choice)));
+    const canStart = tool !== 'lookup' && (job.phase === 'review' || job.phase === 'paused') && (runnable || waiting || unknown);
+    const canStop = job.phase === 'preparing' || job.phase === 'running';
+    const canExport = job.rows.length > 0 && !canStop;
+    const phase = dom('job-phase');
+    phase.dataset.phase = job.phase;
+    text(phase, phaseLabels[job.phase]);
+    text(dom('job-message'), unknown ? 'Kiểm tra trực tiếp hồ sơ có kết quả ghi chưa xác định.' : waiting && canStart ? 'Chọn đúng phiếu ở các dòng cần đối chiếu.' : job.message || phaseLabels[job.phase]);
+    text(dom('progress-count'), job.phase === 'preparing' ? `${number.format(job.total)} dòng` : `${number.format(job.completed)} / ${number.format(job.total)}`);
+    progress.max = Math.max(1, job.total);
+    if (job.phase === 'preparing') progress.removeAttribute('value');
+    else progress.value = job.completed;
+    dom('result-actions').hidden = !canStart && !canStop && !canExport;
+    withButton('start', !canStart, Boolean(busy || waiting || unknown || !runnable), job.phase === 'paused' ? 'Tiếp tục ghi' : 'Ghi vào Medinet');
+    withButton('stop', !canStop, Boolean(busy || stoppedJobs.has(job.id)), busy === 'stop' || stoppedJobs.has(job.id) ? 'Đang dừng…' : job.phase === 'preparing' ? 'Dừng đối chiếu' : 'Dừng sau dòng hiện tại');
+    withButton('export', !canExport, Boolean(busy));
+    showRows(job);
+  } else {
+    dom('result-actions').hidden = true;
+    emptyResults('Chưa có kết quả', 'Hoàn thành phần yêu cầu và chọn Xem trước để đối chiếu hồ sơ.');
+  }
+}
+dom('start').addEventListener('click', () => {
+  const job = snapshot?.jobs[tool];
+  if (!job) return;
+  const refusalRequired = job.requiresRefusalConfirmation;
+  const count = job.rows.filter(row => row.state === 'ready' || (row.state === 'choose' && Boolean(row.choice))).length;
+  ask(refusalRequired ? 'Xác nhận ghi và từ chối xét nghiệm?' : 'Xác nhận ghi vào Medinet?', refusalRequired
+    ? `Yêu cầu có dòng đánh dấu từ chối xét nghiệm. Việc ghi có thể xóa kết quả cận lâm sàng đã có của những dòng đó. Hãy kiểm tra đúng phiếu trước khi xác nhận.`
+    : `${number.format(count)} dòng đã sẵn sàng. Hãy kiểm tra đúng hồ sơ và nội dung thay đổi. Sau khi ghi, ứng dụng không thể hoàn tác.`,
+    refusalRequired ? 'Xác nhận ghi và từ chối' : 'Xác nhận ghi', 'Quay lại kiểm tra',
+    () => { void perform('start', () => api.start({jobId: job.id, confirmRefusal: refusalRequired})); }, refusalRequired);
+});
+dom('stop').addEventListener('click', () => {
+  const job = snapshot?.jobs[tool];
+  if (job) void perform('stop', () => api.stop({jobId: job.id}), () => {
+    const current = snapshot?.jobs[job.tool];
+    if (current?.id === job.id && (current.phase === 'preparing' || current.phase === 'running')) stoppedJobs.add(job.id);
+  });
+});
+dom('export').addEventListener('click', () => {
+  const job = snapshot?.jobs[tool];
+  const key = tool;
+  if (job) void perform('export', () => api.exportCsv({jobId: job.id}), saved => { if (saved && tool === key) alertAt('work', 'Đã lưu tệp CSV.', false); });
+});
+filter.addEventListener('input', () => {
+  forms[tool].filter = filter.value;
+  forms[tool].page = 0;
+  updateResults();
+});
+dom('page-prev').addEventListener('click', () => { forms[tool].page--; updateResults(); });
+dom('page-next').addEventListener('click', () => { forms[tool].page++; updateResults(); });
+
+function clearHistory() {
+  historyOpen = false;
+  historyItems = [];
+  historySelected = '';
+  historyJob = undefined;
+  historyPage = historyListPage = 0;
+  historyVersion++;
+  historyDetailVersion++;
+  historyFetching = historyDetailFetching = historyLoadError = historyDetailError = historySkeleton = historyListSkeleton = false;
+  window.clearTimeout(historyTimer);
+  window.clearTimeout(historySkeletonTimer);
+  window.clearTimeout(historyListSkeletonTimer);
+  historyTimer = historySkeletonTimer = historyListSkeletonTimer = undefined;
+  historyMarker = '';
+  historySearch.value = '';
+  historyState.value = 'all';
+  historyList.replaceChildren();
+  historyRows.replaceChildren();
+  const alert = dom('history-alert');
+  text(alert, '');
+  alert.hidden = true;
+  for (const id of ['history-source', 'history-summary', 'history-page-count', 'history-list-count']) text(dom(id), '');
+}
+function historySignal(value: Snapshot | undefined): string {
+  if (!value) return '';
+  return JSON.stringify(toolIds.map(id => {
+    const job = value.jobs[id];
+    const draft = value.drafts[id];
+    return [job?.id, job?.phase, job?.total, job?.completed, job?.message, draft?.updatedAt, draft?.remaining, draft?.requiresFile];
+  }));
+}
+function syncHistory() {
+  if (!historyOpen || historySignal(snapshot) === historyMarker || historyTimer !== undefined) return;
+  historyTimer = window.setTimeout(() => {
+    historyTimer = undefined;
+    if (!historyFetching && historySignal(snapshot) !== historyMarker) void loadHistory();
+  }, 600);
+}
+function historyError(value: string) {
+  const alert = dom('history-alert');
+  text(alert, value);
+  alert.hidden = !value;
+}
+function historyDate(entry: HistoryInfo): string {
+  return Number.isFinite(entry.updatedAt) ? time.format(entry.updatedAt) : '';
+}
+function historyPhase(entry: HistoryInfo): string {
+  if (entry.phase === 'discarded') return 'Đã bỏ bản lưu';
+  if (entry.resumable && (entry.phase === 'paused' || entry.phase === 'review')) return entry.unknown ? 'Cần đối chiếu' : 'Có thể tiếp tục';
+  return phaseLabels[entry.phase];
+}
+function historySource(entry: HistoryInfo): string { return entry.sourceName || 'Danh sách định danh'; }
+function historyQuery(entry: HistoryInfo): string {
+  return normalize([historySource(entry), tools[entry.tool].title, historyPhase(entry), historyDate(entry)].join(' '));
+}
+function renderHistoryList() {
+  dom('history-runs').setAttribute('aria-busy', String(historyFetching));
+  const active = document.activeElement;
+  const focused = active instanceof HTMLButtonElement && historyList.contains(active) ? active.dataset.jobId : '';
+  const needle = normalize(historySearch.value.trim());
+  const entries = needle ? historyItems.filter(entry => historyQuery(entry).includes(needle)) : historyItems;
+  const message = historyFetching && !historyItems.length ? 'Đang tải lịch sử…' : historyLoadError ? 'Chưa tải được lịch sử.' : needle && !entries.length ? 'Không có lô nào khớp từ khóa.' : !entries.length ? 'Chưa có lô nào được lưu.' : '';
+  const state = dom('history-list-state');
+  text(state, message);
+  state.hidden = !message;
+  const pages = Math.ceil(entries.length / historyPageSize);
+  historyListPage = Math.max(0, Math.min(pages - 1, historyListPage));
+  const first = historyListPage * historyPageSize;
+  const view = entries.slice(first, first + historyPageSize);
+  const list = document.createDocumentFragment();
+  let focusAfter: HTMLButtonElement | undefined;
+  if (historyFetching && historyListSkeleton && !historyItems.length) {
+    for (let i = 0; i < 3; i++) {
+      const item = document.createElement('li');
+      item.className = 'history-skeleton';
+      item.setAttribute('aria-hidden', 'true');
+      for (let line = 0; line < 3; line++) {
+        const bar = document.createElement('span');
+        bar.className = 'skeleton';
+        item.append(bar);
+      }
+      list.append(item);
+    }
+  }
+  for (const entry of view) {
+    const li = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'history-entry';
+    button.dataset.jobId = entry.id;
+    button.setAttribute('aria-pressed', String(entry.id === historySelected));
+    const title = document.createElement('strong');
+    text(title, historySource(entry));
+    const meta = document.createElement('small');
+    text(meta, [tools[entry.tool].title, historyDate(entry)].filter(Boolean).join(' · '));
+    const status = document.createElement('small');
+    status.className = 'history-entry-status';
+    text(status, `${historyPhase(entry)} · ${number.format(entry.done)}/${number.format(entry.total)} dòng đã xử lý`);
+    button.append(title, meta, status);
+    button.addEventListener('click', () => { void openHistoryDetails(entry.id); });
+    li.append(button);
+    list.append(li);
+    if (entry.id === focused) focusAfter = button;
+  }
+  historyList.replaceChildren(list);
+  focusAfter?.focus({preventScroll: true});
+  dom('history-list-pagination').hidden = pages <= 1;
+  text(dom('history-list-count'), `${number.format(first + 1)}–${number.format(first + view.length)} / ${number.format(entries.length)} lô`);
+  withButton('history-list-prev', false, historyListPage === 0);
+  withButton('history-list-next', false, historyListPage >= pages - 1);
+  withButton('history-refresh', false, historyFetching);
+}
+function historyEmpty(title: string, copy: string) {
+  text(dom('history-empty-title'), title);
+  text(dom('history-empty-copy'), copy);
+  dom('history-detail-empty').hidden = false;
+  dom('history-row-table').hidden = true;
+  historyRows.replaceChildren();
+}
+function showHistorySkeleton() {
+  if (historyRows.firstElementChild?.classList.contains('skeleton-row')) return;
+  const rows = document.createDocumentFragment();
+  for (let i = 0; i < 4; i++) {
+    const tr = document.createElement('tr');
+    tr.className = 'skeleton-row';
+    tr.setAttribute('aria-hidden', 'true');
+    for (let col = 0; col < 4; col++) {
+      const bar = document.createElement('span');
+      bar.className = 'skeleton';
+      tr.insertCell().append(bar);
+    }
+    rows.append(tr);
+  }
+  historyRows.replaceChildren(rows);
+  dom('history-detail-empty').hidden = true;
+  dom('history-row-table').hidden = false;
+}
+function renderHistoryDetails() {
+  const entry = historyItems.find(item => item.id === historySelected);
+  const source = dom('history-source');
+  const summary = dom('history-summary');
+  source.hidden = summary.hidden = !entry;
+  text(source, entry ? [historySource(entry), tools[entry.tool].title, historyDate(entry)].filter(Boolean).join(' · ') : '');
+  text(summary, entry ? `${historyPhase(entry)} · Đã xử lý ${number.format(entry.done)} / ${number.format(entry.total)} · Còn ${number.format(entry.remaining)} · Lỗi ${number.format(entry.failed)}${entry.unknown ? ` · Cần đối chiếu ${number.format(entry.unknown)}` : ''}` : '');
+  const active = Object.values(snapshot?.jobs ?? {}).some(job => job?.phase === 'running' || job?.phase === 'preparing');
+  const canResume = Boolean(entry?.resumable);
+  const resumeButton = dom<HTMLButtonElement>('history-resume');
+  resumeButton.title = canResume && active ? 'Dừng lô đang hoạt động trước khi tiếp tục lô khác.' : '';
+  withButton('history-resume', !canResume, active || Boolean(busy) || !historyJob || historyDetailFetching || historyDetailError);
+  dom('history-details').setAttribute('aria-busy', String(historyDetailFetching));
+  dom('history-state-field').hidden = !historyJob?.rows.length;
+  dom('history-pagination').hidden = true;
+  if (!entry) {
+    historyEmpty('Chưa chọn lô', 'Chọn một lô ở danh sách để xem tiến độ theo từng dòng.');
+    return;
+  }
+  if (!historyJob) {
+    if (historyDetailFetching && historySkeleton) showHistorySkeleton();
+    else if (historyDetailFetching) historyEmpty('Đang tải các dòng', 'Đợi một chút để xem chi tiết tiến độ.');
+    else historyEmpty('Chưa tải được chi tiết', 'Chọn lại lô hoặc bấm Làm mới để thử lại.');
+    return;
+  }
+  const filterValue = historyState.value;
+  const pending = new Set<RowView['state']>(['ready', 'choose', 'working']);
+  const rows = historyJob.rows.map((row, index) => ({row, index})).filter(({row}) => filterValue === 'all' || (filterValue === 'pending' ? pending.has(row.state) : filterValue === row.state));
+  if (!rows.length) {
+    historyEmpty('Không có dòng phù hợp', filterValue === 'all' ? 'Lô này chưa có dòng dữ liệu.' : 'Chọn trạng thái khác để xem các dòng còn lại.');
+    return;
+  }
+  const pages = Math.ceil(rows.length / pageSize);
+  historyPage = Math.max(0, Math.min(pages - 1, historyPage));
+  const first = historyPage * pageSize;
+  const view = rows.slice(first, first + pageSize);
+  const fragment = document.createDocumentFragment();
+  for (const {row, index} of view) {
+    const tr = document.createElement('tr');
+    tr.dataset.rowId = row.id;
+    const originalLine = /^Dòng\s+(\d+)(?:\s+·|$)/u.exec(row.detail)?.[1];
+    text(tr.insertCell(), number.format(originalLine ? Number(originalLine) : index + 1));
+    const record = tr.insertCell();
+    const label = document.createElement('span');
+    text(label, row.label || '—');
+    const detail = document.createElement('small');
+    const selected = row.candidates.find(candidate => candidate.id === row.choice) ?? (row.candidates.length === 1 ? row.candidates[0] : undefined);
+    const detailText = [row.detail, selected?.label].filter(Boolean).join(' · ');
+    text(detail, detailText);
+    detail.hidden = !detailText;
+    record.append(label, detail);
+    const status = document.createElement('span');
+    status.className = 'row-status';
+    status.dataset.state = row.state;
+    text(status, row.state === 'unknown' ? 'Cần đối chiếu' : row.state === 'done' && historyJob.tool === 'lookup' ? 'Đã tra cứu' : rowLabels[row.state]);
+    tr.insertCell().append(status);
+    text(tr.insertCell(), row.message || '—');
+    fragment.append(tr);
+  }
+  historyRows.replaceChildren(fragment);
+  dom('history-detail-empty').hidden = true;
+  dom('history-row-table').hidden = false;
+  dom('history-pagination').hidden = pages <= 1;
+  text(dom('history-page-count'), `${number.format(first + 1)}–${number.format(first + view.length)} / ${number.format(rows.length)} dòng`);
+  withButton('history-prev', false, historyPage === 0);
+  withButton('history-next', false, historyPage >= pages - 1);
+}
+async function openHistoryDetails(jobId: string, refresh = false) {
+  const version = ++historyDetailVersion;
+  if (!refresh || historySelected !== jobId) {
+    historyJob = undefined;
+    historyPage = 0;
+    historyState.value = 'all';
+  }
+  historySelected = jobId;
+  historyDetailFetching = true;
+  historyDetailError = historySkeleton = false;
+  window.clearTimeout(historySkeletonTimer);
+  historySkeletonTimer = window.setTimeout(() => {
+    if (historyOpen && version === historyDetailVersion && historyDetailFetching && !historyJob) { historySkeleton = true; renderHistoryDetails(); }
+  }, 200);
+  if (!historyLoadError) historyError('');
+  renderHistoryList();
+  renderHistoryDetails();
+  try {
+    const result = await api.historyDetails({jobId});
+    if (!historyOpen || version !== historyDetailVersion) return;
+    if (result.ok && result.value.id === jobId) historyJob = result.value;
+    else historyDetailError = true;
+  } catch {
+    if (!historyOpen || version !== historyDetailVersion) return;
+    historyDetailError = true;
+  } finally {
+    if (historyOpen && version === historyDetailVersion) {
+      historyDetailFetching = historySkeleton = false;
+      window.clearTimeout(historySkeletonTimer);
+      historySkeletonTimer = undefined;
+      if (historyDetailError) historyError('Không đọc được tiến độ của lô. Hãy thử lại.');
+      renderHistoryDetails();
+    }
+  }
+}
+async function loadHistory(force = false) {
+  if (!historyOpen || historyFetching) return;
+  const version = ++historyVersion;
+  historyMarker = historySignal(snapshot);
+  historyFetching = true;
+  historyLoadError = historyListSkeleton = false;
+  historyError('');
+  renderHistoryList();
+  historyListSkeletonTimer = window.setTimeout(() => {
+    if (historyOpen && version === historyVersion && historyFetching && !historyItems.length) { historyListSkeleton = true; renderHistoryList(); }
+  }, 200);
+  try {
+    const result = await api.history();
+    if (!historyOpen || version !== historyVersion) return;
+    if (!result.ok) { historyLoadError = true; return; }
+    const oldEntry = historyItems.find(entry => entry.id === historySelected);
+    historyItems = [...result.value].sort((a, b) => b.updatedAt - a.updatedAt);
+    const entry = historyItems.find(item => item.id === historySelected);
+    if (entry) {
+      if (force || !historyJob && !historyDetailFetching || JSON.stringify(entry) !== JSON.stringify(oldEntry)) void openHistoryDetails(entry.id, true);
+    } else if (historyItems.length) void openHistoryDetails(historyItems[0].id);
+    else {
+      historyDetailVersion++;
+      historySelected = '';
+      historyJob = undefined;
+      historyDetailFetching = historyDetailError = false;
+    }
+  } catch {
+    if (historyOpen && version === historyVersion) historyLoadError = true;
+  } finally {
+    if (historyOpen && version === historyVersion) {
+      historyFetching = historyListSkeleton = false;
+      window.clearTimeout(historyListSkeletonTimer);
+      historyListSkeletonTimer = undefined;
+      if (historyLoadError) historyError('Không đọc được danh sách lô đã lưu. Hãy bấm Làm mới để thử lại.');
+      renderHistoryList();
+      renderHistoryDetails();
+      syncHistory();
+    }
+  }
+}
+dom('history-toggle').addEventListener('click', () => {
+  if (historyOpen) { changeTool(tool); dom('history-toggle').focus(); return; }
+  historyOpen = true;
+  main.scrollTop = 0;
+  render();
+  dom('history-title').focus();
+  void loadHistory();
+});
+dom('history-back').addEventListener('click', () => changeTool(tool, true));
+dom('history-refresh').addEventListener('click', () => { void loadHistory(true); });
+dom('history-resume').addEventListener('click', () => {
+  const item = historyItems.find(entry => entry.id === historySelected);
+  if (!item?.resumable) return;
+  changeTool(item.tool, true);
+  restoreDraft(item.tool, item.id);
+});
+historySearch.addEventListener('input', () => { historyListPage = 0; renderHistoryList(); });
+historyState.addEventListener('change', () => { historyPage = 0; renderHistoryDetails(); });
+dom('history-list-prev').addEventListener('click', () => { historyListPage--; renderHistoryList(); });
+dom('history-list-next').addEventListener('click', () => { historyListPage++; renderHistoryList(); });
+dom('history-prev').addEventListener('click', () => { historyPage--; renderHistoryDetails(); });
+dom('history-next').addEventListener('click', () => { historyPage++; renderHistoryDetails(); });
+
+function renderSessionClock() {
+  const status = snapshot?.session;
+  const clock = dom('session-clock');
+  if (!status || (status.state !== 'active' && status.state !== 'refreshing')) { text(clock, ''); return; }
+  if (status.state === 'refreshing') { text(clock, 'Đang làm mới phiên…'); return; }
+  if (typeof status.expiresAt !== 'number' || !Number.isFinite(status.expiresAt)) { text(clock, 'Phiên: chưa rõ thời hạn'); return; }
+  const remaining = Math.max(0, Math.ceil((status.expiresAt - Date.now()) / 1000));
+  if (remaining === 0) { text(clock, 'Token hết hạn · đang chờ làm mới'); return; }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  text(clock, `Token còn ${pad(Math.floor(remaining / 3600))}:${pad(Math.floor(remaining / 60) % 60)}:${pad(remaining % 60)}`);
+}
+const sessionTimer = window.setInterval(renderSessionClock, 1000);
+window.addEventListener('pagehide', () => window.clearInterval(sessionTimer), { once: true });
+
+function render() {
+  renderSessionClock();
+  const session = snapshot?.session;
+  const showWork = session?.state === 'active' || session?.state === 'refreshing';
+  const nextView = showWork ? 'work' : 'login';
+  if (!showWork && historyOpen) clearHistory();
+  main.setAttribute('aria-busy', String(!snapshot));
+  dom('login-panel').setAttribute('aria-busy', String(session?.state === 'signing-in' || busy === 'login'));
+  dom('login-view').hidden = showWork;
+  dom('workbench-view').hidden = !showWork || historyOpen;
+  dom('history-view').hidden = !showWork || !historyOpen;
+  dom('history-toggle').setAttribute('aria-expanded', String(historyOpen));
+  dom('account').hidden = !showWork;
+  dom('tabs').hidden = !showWork;
+  if (visibleView !== nextView) {
+    const wasWork = visibleView === 'work';
+    visibleView = nextView;
+    main.scrollTop = 0;
+    if (showWork) { if (policyDialog.open) policyDialog.close(); bindForm(); dom(`tab-${tool}`).focus(); }
+    else if (wasWork) {
+      if (dialog.open) dialog.close('cancel');
+      policyAccepted.checked = false;
+      dom<HTMLInputElement>('username').focus();
+    }
+  }
+  if (!showWork) {
+    text(dom('login-description'), session?.state === 'expired' ? 'Phiên đã hết hạn. Đăng nhập lại để tiếp tục công việc.' : 'Sử dụng tài khoản Medinet của bạn để tiếp tục.');
+    policyAccepted.disabled = session?.state === 'signing-in' || busy === 'login';
+    signIn.disabled = !session || !policyAccepted.checked || session.state === 'signing-in' || Boolean(busy);
+    text(signIn, session?.state === 'signing-in' || busy === 'login' ? 'Đang đăng nhập…' : 'Đăng nhập');
+    return;
+  }
+  const accountName = dom('account-name');
+  text(accountName, session.account ?? 'Tài khoản Medinet');
+  accountName.title = session.account ?? '';
+  withButton('signout', false, Boolean(busy));
+  for (const key of toolIds) {
+    const tab = dom(`tab-${key}`);
+    const phase = snapshot?.jobs[key]?.phase;
+    const active = phase === 'preparing' || phase === 'running';
+    tab.toggleAttribute('data-active-job', active);
+    tab.setAttribute('aria-selected', String(!historyOpen && key === tool));
+    if (active) tab.setAttribute('aria-description', phaseLabels[phase]);
+    else tab.removeAttribute('aria-description');
+  }
+  if (historyOpen) {
+    renderHistoryDetails();
+    syncHistory();
+  } else {
+    updateWorkplaces();
+    updateForm();
+    updateDraft();
+    updateResults();
+  }
+}
+function accept(value: Snapshot) {
+  if ((owner && value.session.account && owner !== value.session.account) || value.session.state === 'signed-out') {
+    clearHistory();
+    forms = createForms();
+    tool = 'lookup';
+    renderedJobId = '';
+    stoppedJobs.clear();
+    dialogOpener = null;
+    if (dialog.open) dialog.close('cancel');
+    resultBody.replaceChildren();
+    for (const id of ['file-name', 'draft-source', 'draft-detail', 'job-message', 'account-name']) text(dom(id), '');
+    bindForm();
+    alertAt('work');
+    owner = undefined;
+  }
+  if (value.session.account) owner = value.session.account;
+  snapshot = value;
+  for (const id of stoppedJobs) if (!Object.values(value.jobs).some(job => job?.id === id && (job.phase === 'preparing' || job.phase === 'running'))) stoppedJobs.delete(id);
+  render();
+}
+async function init() {
+  bindForm();
+  if (!api) { main.setAttribute('aria-busy', 'false'); alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng Medinet Tổng hợp.'); return; }
+  try {
+    const unsubscribe = api.onChange(value => { updates++; accept(value); });
+    window.addEventListener('pagehide', unsubscribe, {once: true});
+    const sent = updates;
+    const initial = await api.state();
+    if (updates !== sent) return;
+    if (initial.ok) accept(initial.value);
+    else { main.setAttribute('aria-busy', 'false'); alertAt('login', outcome(initial.error.code)); }
+  } catch {
+    main.setAttribute('aria-busy', 'false');
+    alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng Medinet Tổng hợp.');
+  }
+}
+void init();

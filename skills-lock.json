@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "enterprise-awesome-design": {
+      "commit": "c2ad23902e070e9e2b3f27222f4731b6477c6e51",
+      "computedHash": "f3a7c56b373e423a60549c4f941586655f198d2baaf4b704ee07ccc3782e27dd",
+      "skillPath": "skills/enterprise-awesome-design/SKILL.md",
+      "source": "Hiennguyen278610/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

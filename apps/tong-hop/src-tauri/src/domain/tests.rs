@@ -1,0 +1,527 @@
+use super::*;
+use crate::medinet::{RequestKind, RequestSpec};
+use async_trait::async_trait;
+use serde_json::json;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use std::io::{Cursor, Write};
+
+const CCCD: &str = "001201012345";
+
+fn workbook(xlsm: bool) -> Upload {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let main_type = if xlsm {
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+    } else {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+    };
+    let files = [
+        ("[Content_Types].xml", format!(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{main_type}"/></Types>"#)),
+        ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into()),
+        ("xl/workbook.xml", r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Notes" sheetId="1" r:id="rId1"/><sheet name="Mẫu 4" sheetId="2" r:id="rId2"/></sheets></workbook>"#.into()),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#.into()),
+        ("xl/worksheets/sheet1.xml", r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Not data</t></is></c></row></sheetData></worksheet>"#.into()),
+        ("xl/worksheets/sheet2.xml", format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Họ tên</t></is></c><c r="B1" t="inlineStr"><is><t>Số CCCD</t></is></c><c r="C1" t="inlineStr"><is><t>Tuổi</t></is></c><c r="D1" t="inlineStr"><is><t>AST</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Hồ Thử</t></is></c><c r="B2" t="inlineStr"><is><t>{CCCD}</t></is></c><c r="C2"><v>65</v></c><c r="D2"><v>20</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Hồ Thử</t></is></c><c r="B3" t="inlineStr"><is><t>{CCCD}</t></is></c><c r="C3"><v>65</v></c><c r="D3"><f>10+10</f><v>20</v></c></row></sheetData></worksheet>"#)),
+    ];
+    for (path, data) in files {
+        zip.start_file(path, options).unwrap();
+        zip.write_all(data.as_bytes()).unwrap();
+    }
+    Upload {
+        name: if xlsm { "test.xlsm" } else { "test.xlsx" }.into(),
+        bytes: zip.finish().unwrap().into_inner(),
+    }
+}
+
+#[test]
+fn workbook_sheet_selection_keeps_strings_and_rejects_cached_formulas() {
+    for xlsm in [false, true] {
+        let input = workbook(xlsm);
+        let rows = import::exams(Some(&input), false, today()).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].cccd.as_deref(), Some(CCCD));
+        assert_eq!(rows[0].age, Some(65));
+        assert_eq!(rows[0].labs["SinhHoaMau_ASAT_GOT"], "20");
+        assert!(rows[1].labs.is_empty());
+        assert_eq!(rows[1].invalid_labs, ["ast"]);
+    }
+    let bad = Upload {
+        name: "test.xlsx".into(),
+        bytes: b"not a workbook".to_vec(),
+    };
+    assert_eq!(
+        import::exams(Some(&bad), false, today()).unwrap_err().code,
+        "invalid-input"
+    );
+}
+const OTHER: &str = "001201098765";
+fn test_input(tool: Tool) -> Input {
+    Input {
+        tool,
+        from: "2025-01-02".into(),
+        to: "30/12/2026".into(),
+        list: None,
+        file: None,
+        sample: None,
+        workplace: None,
+        all: false,
+        refuse_blanks: false,
+    }
+}
+fn upload(s: &str) -> Upload {
+    Upload {
+        name: "offline.csv".into(),
+        bytes: format!("\u{feff}{s}").into_bytes(),
+    }
+}
+fn row(s: &str) -> Value {
+    serde_json::from_str(s).unwrap()
+}
+fn patient(id: u64, form: u64, cd: &str, cccd: &str, age: u32) -> Value {
+    json!({"Id":id,"PhieuKhamId":form,"KSKDK_CDID":cd,"KSKDK_DinhDanhCaNhan":cccd,
+        "KSKDK_HoVaTen":"Hồ Thử","KSKDK_GioiTinh":263,"Age":age,"KSKDK_NgayKham":"2025-06-07T09:20:00Z"})
+}
+fn results(data: Vec<Value>) -> ApiResult<Value> {
+    Ok(json!({"result":{"data":data}}))
+}
+fn ok() -> ApiResult<Value> {
+    Ok(json!({"result":{"isSucceeded":true}}))
+}
+fn var<'a>(request: &'a RequestSpec, key: &str) -> &'a Value {
+    request
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["Varible"] == key)
+        .map(|p| &p["Value"])
+        .unwrap_or(&Value::Null)
+}
+fn has(request: &RequestSpec, key: &str) -> bool {
+    request
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["Varible"] == key)
+}
+
+struct Fake<F> {
+    calls: Mutex<Vec<RequestSpec>>,
+    runner: F,
+}
+impl<F> Fake<F> {
+    fn new(runner: F) -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            runner,
+        }
+    }
+    fn taken(&self) -> Vec<RequestSpec> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+#[async_trait]
+impl<F> Medinet for Fake<F>
+where
+    F: Fn(&RequestSpec) -> ApiResult<Value> + Send + Sync,
+{
+    async fn request(&self, request: RequestSpec) -> ApiResult<Value> {
+        let response = (self.runner)(&request);
+        self.calls.lock().unwrap().push(request);
+        response
+    }
+}
+
+#[tokio::test]
+async fn lookup_report_aliases_status_and_matching() {
+    let gateway = Fake::new(|r: &RequestSpec| {
+        assert_eq!(r.kind, RequestKind::Read);
+        assert_eq!(r.path, adapter::REPORT);
+        assert_eq!(r.query["SessionSiteId"], "130");
+        assert_eq!(r.query["ispopup"], "false");
+        assert_eq!(r.query["istab"], "false");
+        assert_eq!(var(r, "KSKDK_DinhDanhCaNhan"), CCCD);
+        assert_eq!(var(r, "NgayTao"), "02/01/2025 - 30/12/2026");
+        assert_eq!(var(r, "CurrentSiteId"), "2");
+        assert!(has(r, "KSKDK_NoiLamViecHocTap"));
+        let mut matched = patient(91, 81, "777", CCCD, 40);
+        matched["HoanTat_Display"] = json!("<span class=\"badge-warning\">Chưa hoàn tất</span>");
+        matched["HinhThucChiTraKhamSK_ChiTiet"] = json!(5083);
+        Ok(json!({"result":{"items":[matched,patient(92,82,"888",OTHER,40)]}}))
+    });
+    let mut input = test_input(Tool::Lookup);
+    input.list = Some(format!("{CCCD},{CCCD}"));
+    input.sample = Some("all".into());
+    let rows = prepare(&gateway, input).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    let report = rows.first().unwrap().lookup.as_ref().unwrap();
+    assert_eq!(report.status, LookupStatus::Incomplete);
+    assert_eq!(report.status_text, "Chưa hoàn tất");
+    assert_eq!(report.date, "07/06/2025");
+    assert_eq!(report.payment, "Khám theo hợp đồng");
+    assert_eq!(report.form_id, "81");
+    assert_eq!(report.record_id, "91");
+    let calls = gateway.taken();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|r| r.query["id"].as_str())
+            .collect::<Vec<_>>(),
+        ["1002123", "1002176", "1002181"]
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .map(|r| var(r, "ReportId").as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1002123, 1002176, 1002181]
+    );
+    assert!(calls[0].query["UrlPage"].ends_with("KSKDK_DanhSach_KSK_M12"));
+    assert!(calls[2].query["UrlPage"].ends_with("KSKDK_DanhSach_KSK_NguoiCaoTuoi_Report"));
+    assert_eq!(
+        execute(&gateway, &rows[0], None).await.unwrap_err().code,
+        "invalid-input"
+    );
+    assert!(gateway.taken().is_empty());
+}
+
+#[tokio::test]
+async fn conclusion_routes_and_exact_choice_survive_checkpoint() {
+    let gateway = Fake::new(|r: &RequestSpec| {
+        if r.kind == RequestKind::Write {
+            return ok();
+        }
+        if r.query["id"] == "1002176" {
+            return results(vec![
+                patient(101, 91, "777", CCCD, 40),
+                patient(102, 92, "777", CCCD, 40),
+                patient(103, 93, "888", OTHER, 40),
+            ]);
+        }
+        results(vec![patient(88, 78, "777", CCCD, 40)])
+    });
+    let mut input = test_input(Tool::Conclusion);
+    input.file = Some(upload(&format!(
+        "Bảng kiểm\r\nĐịnh danh cá nhân,Tuổi,Đề nghị\r\n{CCCD},17,1\r\n{CCCD},40,2\r\n{CCCD},67,4\r\n{CCCD},40,x\r\n"
+    )));
+    let prepared = prepare(&gateway, input).await.unwrap();
+    assert_eq!(
+        prepared.iter().map(|r| r.state).collect::<Vec<_>>(),
+        [
+            RowState::Ready,
+            RowState::Choose,
+            RowState::Ready,
+            RowState::Skipped
+        ]
+    );
+    assert_eq!(
+        prepared[1]
+            .candidates
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m3:102:92", "m3:101:91"]
+    );
+    assert_eq!(gateway.taken().len(), 3);
+    let stored: Vec<PreparedRow> =
+        serde_json::from_slice(&serde_json::to_vec(&prepared).unwrap()).unwrap();
+    for invalid in [None, Some("m3:103:93"), Some("101")] {
+        assert_eq!(
+            execute(&gateway, &stored[1], invalid)
+                .await
+                .unwrap_err()
+                .code,
+            "invalid-input"
+        );
+    }
+    assert!(gateway.taken().is_empty());
+    execute(&gateway, &stored[0], None).await.unwrap();
+    execute(&gateway, &stored[1], Some("m3:101:91"))
+        .await
+        .unwrap();
+    execute(&gateway, &stored[2], None).await.unwrap();
+    let writes = gateway.taken();
+    assert_eq!(writes[0].path, adapter::LEGACY);
+    assert_eq!(writes[0].query["StoreName"], "KSKDK_KetLuanKham_Set");
+    assert_eq!(writes[0].query["dataSrcId"], "96");
+    assert_eq!(writes[0].query["labelactionId"], "1001294");
+    assert_eq!(var(&writes[0], "DeNghi"), "5172");
+    assert_eq!(writes[1].query["Id"], "101");
+    assert_eq!(var(&writes[1], "phieukhamId"), "101");
+    assert_eq!(var(&writes[1], "DeNghi"), "5173");
+    assert_eq!(writes[2].path, adapter::FORM_WRITE);
+    assert_eq!(writes[2].query["form_id"], "1000159");
+    assert_eq!(writes[2].query["record_id"], "88");
+    assert!(
+        writes[2].query["UrlPage"]
+            .contains("/KNCT_KetLuanKham/88?cdId=777&phieukhamId=88&MauKham=mauphieunct")
+    );
+    assert_eq!(writes[2].body["DeNghi"], "5175");
+}
+
+#[tokio::test]
+async fn cls_preserves_only_measured_values_for_legacy_and_m4() {
+    let gateway = Fake::new(|r: &RequestSpec| {
+        if r.kind == RequestKind::Write {
+            return ok();
+        }
+        assert_eq!(var(r, "KSKDK_HoVaTen"), "Hồ Thử");
+        assert_eq!(var(r, "KSKDK_DinhDanhCaNhan"), CCCD);
+        results(vec![patient(
+            91,
+            81,
+            "777",
+            CCCD,
+            if r.query["id"] == "1002181" { 65 } else { 41 },
+        )])
+    });
+    let mut input = test_input(Tool::Cls);
+    input.file = Some(upload(&format!(
+        "Họ và tên,Số CCCD,Tuổi,GLU.MM,CREA1,HCT,HGB,MCHC,LEU,SG,NIT,ERY\r\n\"Hồ Thử\",{CCCD},44,\"5,1\",7,40,12.3,31,Positive,1.03,,0\r\nHồ Thử,{CCCD},65,5.2,9,50,13,30,Neg,1.02,Dương tính,\r\n"
+    )));
+    let rows = prepare(&gateway, input).await.unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.state).collect::<Vec<_>>(),
+        [RowState::Ready, RowState::Ready]
+    );
+    let reads = gateway.taken();
+    assert_eq!(
+        reads
+            .iter()
+            .map(|r| r.query["id"].as_str())
+            .collect::<Vec<_>>(),
+        ["1002176", "1002181"]
+    );
+    for row in &rows {
+        execute(&gateway, row, None).await.unwrap();
+    }
+    let writes = gateway.taken();
+    assert_eq!(writes[0].path, adapter::LEGACY);
+    assert_eq!(writes[0].query["labelactionId"], "1001380");
+    assert_eq!(writes[0].query["Id"], "91");
+    assert_eq!(var(&writes[0], "phieukhamId"), "81");
+    assert_eq!(var(&writes[0], "SinhHoaMau_DuongMau"), "5,1");
+    assert_eq!(var(&writes[0], "SinhHoaMau_Creatinin"), "7");
+    assert_eq!(var(&writes[0], "XNM_Hematocrit"), "0.4");
+    assert_eq!(var(&writes[0], "XNM_HuyetSacTo"), "123");
+    assert_eq!(var(&writes[0], "XNM_MCHC"), "310");
+    assert_eq!(var(&writes[0], "IsNamGioi"), "1");
+    assert_eq!(var(&writes[0], "NuocTieu_BC"), 1);
+    assert_eq!(var(&writes[0], "NuocTieu_HC").as_f64(), Some(0.0));
+    assert!(!has(&writes[0], "NuocTieu_Protein"));
+    assert!(!has(&writes[0], "NuocTieu_NiTrit"));
+    assert_eq!(writes[1].path, adapter::FORM_WRITE);
+    assert_eq!(writes[1].query["form_id"], "1000293");
+    assert_eq!(writes[1].query["record_id"], "81");
+    assert_eq!(writes[1].body["SinhHoaMau_DuongMau"], 5.2);
+    assert_eq!(writes[1].body["XNM_Hematocrit"], 0.5);
+    assert_eq!(writes[1].body["NuocTieu_NiTrit"], 5121);
+    assert_eq!(writes[1].body["NuocTieu_NiTrit-Display"], "Dương Tính");
+    assert!(writes[1].body.get("NuocTieu_HC").is_none());
+    assert!(writes[1].body.get("DHDL_SinhHoaMau_DuongMau").is_none());
+}
+
+#[tokio::test]
+async fn cls_aliases_exact_name_and_age() {
+    let gateway = Fake::new(|r: &RequestSpec| {
+        assert_eq!(r.kind, RequestKind::Read);
+        assert_eq!(var(r, "KSKDK_DinhDanhCaNhan"), &Value::Null);
+        let mut different = patient(91, 81, "777", CCCD, 42);
+        different["KSKDK_HoVaTen"] = json!("Hổ Thử");
+        results(vec![
+            patient(90, 80, "777", CCCD, 42),
+            different,
+            patient(94, 84, "777", CCCD, 49),
+        ])
+    });
+    let mut input = test_input(Tool::Cls);
+    input.file = Some(upload("Họ tên;Tuổi;AST\nHồ Thử;41;20\n"));
+    input.sample = Some("m4".into());
+    assert_eq!(
+        prepare(&gateway, input.clone()).await.unwrap()[0].state,
+        RowState::Skipped
+    );
+    assert!(gateway.taken().is_empty());
+    input.sample = Some("m3".into());
+    let rows = prepare(&gateway, input).await.unwrap();
+    assert_eq!(rows[0].state, RowState::Ready);
+    assert_eq!(rows[0].candidates[0].id, "m3:90:80");
+}
+
+#[tokio::test]
+async fn refusal_opt_in_checks_schema_and_preserves_tthc() {
+    let gateway = Fake::new(|r: &RequestSpec| match r.path.as_str() {
+        adapter::REPORT => results(vec![patient(91, 81, "777", CCCD, 41)]),
+        adapter::FORM_READ => {
+            assert_eq!(r.query["form_id"], "1000092");
+            assert_eq!(r.query["SessionSiteId"], "130");
+            assert_eq!(var(r, "cdId"), "777");
+            Ok(
+                json!({"result":{"data":{"formData":[{"Id":777,"PhieuKhamId":81,"NoiCongTac":1,
+                "NoiCongTac_Display":"Cũ","TinhTrangThucHienXetNghiem":5350,"TinhTrangThucHienXetNghiem-Display":"Cũ",
+                "HinhThucChiTraKhamSK_Display":null,"HinhThucChiTraKhamSK":4039,
+                "SomeField":{"nested":[1,null,"stay"]},"AttachmentFile":"original"}]}}}),
+            )
+        }
+        adapter::LEGACY => ok(),
+        _ => panic!("unexpected endpoint"),
+    });
+    let mut input = test_input(Tool::Cls);
+    input.file = Some(upload(&format!(
+        "Họ tên,Tuổi,CCCD,NIT\nHồ Thử,41,{CCCD},\nHồ Thử,42,{CCCD},invalid\n"
+    )));
+    assert!(
+        prepare(&gateway, input.clone())
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.state == RowState::Skipped)
+    );
+    assert!(gateway.taken().is_empty());
+    input.refuse_blanks = true;
+    let rows = prepare(&gateway, input.clone()).await.unwrap();
+    assert_eq!(rows[0].state, RowState::Ready);
+    assert!(rows[0].requires_refusal_confirmation);
+    assert_eq!(rows[1].state, RowState::Skipped);
+    assert_eq!(gateway.taken().len(), 1);
+    execute(&gateway, &rows[0], None).await.unwrap();
+    let requests = gateway.taken();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].query["Id"], "81");
+    assert_eq!(requests[1].query["StoreName"], "KSKDK_TTHC_Set");
+    assert_eq!(requests[1].query["dataSrcId"], "97");
+    assert_eq!(requests[1].query["labelactionId"], "1001278");
+    assert_eq!(var(&requests[1], "TinhTrangThucHienXetNghiem"), "5352");
+    assert_eq!(
+        var(&requests[1], "TinhTrangThucHienXetNghiem-Display"),
+        "Từ chối xét nghiệm"
+    );
+    assert_eq!(var(&requests[1], "NoiCongTac"), 1);
+    assert_eq!(var(&requests[1], "AttachmentFile"), "original");
+    assert_eq!(
+        var(&requests[1], "SomeField"),
+        &json!({"nested":[1,null,"stay"]})
+    );
+    assert_eq!(
+        var(&requests[1], "HinhThucChiTraKhamSK_Display"),
+        &Value::Null
+    );
+    input.file = Some(upload(&format!("Họ tên,Tuổi,CCCD\nHồ Thử,41,{CCCD}\n")));
+    assert_eq!(
+        prepare(&gateway, input).await.unwrap()[0].state,
+        RowState::Skipped
+    );
+    assert!(gateway.taken().is_empty());
+}
+
+#[tokio::test]
+async fn workplace_one_row_per_target_fresh_form_proof_and_status() {
+    let gateway = Fake::new(|r: &RequestSpec| match r.path.as_str() {
+        adapter::REPORT => {
+            assert!(!has(r, "KSKDK_NoiLamViecHocTap"));
+            let (record, form) = match r.query["id"].as_str() {
+                "1002123" => (85, 75),
+                "1002176" => (91, 81),
+                _ => (102, 82),
+            };
+            results(vec![patient(record, form, "777", CCCD, 41)])
+        }
+        adapter::FORM_READ => Ok(
+            json!({"result":{"data":{"formData":[{"Id":777,"PhieuKhamId":r.query["record_id"],"TinhTrangThucHienXetNghiem":5351}]}}}),
+        ),
+        _ => ok(),
+    });
+    let mut input = test_input(Tool::Workplace);
+    input.list = Some(CCCD.into());
+    input.workplace = Some(16223);
+    let newest = prepare(&gateway, input.clone()).await.unwrap();
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].candidates[0].id, "m4:102:82");
+    input.all = true;
+    let rows = prepare(&gateway, input.clone()).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r.candidates[0].id.as_str())
+            .collect::<Vec<_>>(),
+        ["m4:102:82", "m3:91:81", "m2:85:75"]
+    );
+    assert!(gateway.taken().iter().all(|r| r.kind == RequestKind::Read));
+    execute(&gateway, &rows[1], None).await.unwrap();
+    let calls = gateway.taken();
+    assert_eq!(var(&calls[1], "NoiCongTac"), 16223);
+    assert_eq!(
+        var(&calls[1], "NoiCongTac_Display"),
+        "TRƯỜNG ĐẠI HỌC LUẬT TP.HCM"
+    );
+    assert_eq!(var(&calls[1], "TinhTrangThucHienXetNghiem"), 5351);
+    let bad = Fake::new(|r: &RequestSpec| match r.path.as_str() {
+        adapter::REPORT => {
+            let mut p = patient(91, 81, "777", CCCD, 41);
+            p.as_object_mut().unwrap().remove("KSKDK_CDID");
+            results(vec![p])
+        }
+        adapter::FORM_READ => {
+            Ok(json!({"result":{"data":{"formData":[{"Id":777,"HoTen":"Không xác định"}]}}}))
+        }
+        _ => panic!("no unverified write"),
+    });
+    let unsafely_missing = prepare(&bad, input).await.unwrap();
+    assert_eq!(
+        execute(&bad, &unsafely_missing[0], None)
+            .await
+            .unwrap_err()
+            .code,
+        "write-rejected"
+    );
+    assert!(bad.taken().iter().all(|r| r.kind == RequestKind::Read));
+}
+
+#[tokio::test]
+async fn uncertainty_auth_and_cancellation_never_replay() {
+    let mut input = test_input(Tool::Conclusion);
+    input.file = Some(upload(&format!("CCCD,Tuổi,DeNghi\n{CCCD},44,2")));
+    for (reply, code) in [
+        (row(r#"{"success":false}"#), "write-rejected"),
+        (row(r#"{"result":null}"#), "write-unknown"),
+    ] {
+        let gateway = Fake::new(|r: &RequestSpec| {
+            if r.kind == RequestKind::Read {
+                results(vec![patient(91, 81, "777", CCCD, 41)])
+            } else {
+                Ok(reply.clone())
+            }
+        });
+        let rows = prepare(&gateway, input.clone()).await.unwrap();
+        assert_eq!(
+            execute(&gateway, &rows[0], None).await.unwrap_err().code,
+            code
+        );
+        assert_eq!(
+            gateway.taken().iter().map(|r| r.kind).collect::<Vec<_>>(),
+            [RequestKind::Read, RequestKind::Write]
+        );
+    }
+    let auth = Fake::new(|_: &RequestSpec| Err(api_error("expired", "auth fixture")));
+    match prepare(&auth, input).await {
+        Err(e) => assert_eq!(e.message, "auth fixture"),
+        Ok(_) => panic!("auth is terminal"),
+    };
+    let stop = AtomicBool::new(false);
+    let gateway = Fake::new(|_: &RequestSpec| results(vec![patient(91, 81, "777", CCCD, 41)]));
+    let mut lookup = test_input(Tool::Lookup);
+    lookup.list = Some(format!("{CCCD},{OTHER}"));
+    let result = prepare_with(
+        &gateway,
+        lookup,
+        &|| stop.load(Ordering::Acquire),
+        &mut |_| stop.store(true, Ordering::Release),
+    )
+    .await;
+    assert!(result.is_err_and(|e| e.code == "cancelled"));
+    assert_eq!(gateway.taken().len(), 1);
+}

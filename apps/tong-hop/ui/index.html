@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Medinet Tổng hợp</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="shell-header">
+    <div class="shell-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.5 12h4l2.7-6 3.5 12 2.5-6h4.3"/></svg></span>
+        <div><p class="brand-name">Medinet <strong>Tổng hợp</strong></p><p class="brand-caption">BÀN LÀM VIỆC HỒ SƠ</p></div>
+      </div>
+      <div class="account" id="account" hidden>
+        <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
+        <button type="button" class="btn btn--ghost" id="history-toggle" aria-controls="history-view" aria-expanded="false">Lịch sử chạy</button>
+        <button type="button" class="btn btn--ghost" id="signout">Đăng xuất</button>
+      </div>
+    </div>
+    <nav class="tabs shell-inner" id="tabs" aria-label="Công cụ Medinet" hidden>
+      <div class="tabs-list" role="tablist" aria-label="Công cụ Medinet">
+        <button type="button" class="tab" role="tab" id="tab-lookup" aria-selected="true" aria-controls="workbench-panel" data-tool="lookup"><span aria-hidden="true">01</span>Tra cứu</button>
+        <button type="button" class="tab" role="tab" id="tab-conclusion" aria-selected="false" aria-controls="workbench-panel" data-tool="conclusion" tabindex="-1"><span aria-hidden="true">02</span>Kết luận</button>
+        <button type="button" class="tab" role="tab" id="tab-cls" aria-selected="false" aria-controls="workbench-panel" data-tool="cls" tabindex="-1"><span aria-hidden="true">03</span>Cận lâm sàng</button>
+        <button type="button" class="tab" role="tab" id="tab-workplace" aria-selected="false" aria-controls="workbench-panel" data-tool="workplace" tabindex="-1"><span aria-hidden="true">04</span>Nơi công tác</button>
+      </div>
+    </nav>
+  </header>
+  <main id="main" aria-busy="true">
+    <div class="page" id="login-view">
+      <div class="welcome">
+        <section class="welcome-copy" aria-labelledby="welcome-title">
+          <p class="eyebrow">PHIÊN LÀM VIỆC</p>
+          <h1 id="welcome-title">Một nơi để xử lý<br>hồ sơ khám sức khỏe.</h1>
+          <p class="lede">Tra cứu, đối chiếu và cập nhật hồ sơ Medinet. Bạn luôn được xem trước các thay đổi trước khi ghi.</p>
+          <ol class="welcome-flow" aria-label="Quy trình làm việc">
+            <li><span>01</span> Chuẩn bị dữ liệu</li><li><span>02</span> Đối chiếu hồ sơ</li><li><span>03</span> Xác nhận và ghi</li>
+          </ol>
+        </section>
+        <section class="panel login-panel" id="login-panel" aria-labelledby="login-title">
+          <p class="eyebrow">TÀI KHOẢN MEDINET</p>
+          <h2 id="login-title">Đăng nhập</h2>
+          <p class="muted" id="login-description">Sử dụng tài khoản Medinet của bạn để tiếp tục.</p>
+          <form id="login-form" class="stack" aria-describedby="login-description">
+            <label class="field"><span>Tên đăng nhập</span><input class="input" id="username" name="username" autocomplete="username" maxlength="256" required></label>
+            <label class="field"><span>Mật khẩu</span><input class="input" id="password" name="password" type="password" autocomplete="current-password" maxlength="4096" required></label>
+            <div class="login-policy">
+              <button type="button" class="btn btn--ghost policy-link" id="policy-open" aria-haspopup="dialog" aria-controls="policy-dialog">Xem chính sách bảo vệ dữ liệu</button>
+              <label class="policy-accept"><input type="checkbox" id="policy-accepted" required><span>Tôi đã đọc chính sách và cam kết chỉ xử lý dữ liệu trong phạm vi được giao.</span></label>
+            </div>
+            <p id="login-alert" class="notice" role="alert" hidden></p>
+            <button type="submit" class="btn btn--filled" id="signin" disabled>Đăng nhập</button>
+          </form>
+        </section>
+      </div>
+    </div>
+    <div class="page" id="workbench-view" hidden>
+      <div role="tabpanel" id="workbench-panel" aria-labelledby="tab-lookup">
+        <div class="page-heading">
+          <div><h1 id="tool-title"></h1><p class="lede" id="tool-description"></p></div>
+          <p class="mode-tag" id="tool-mode"></p>
+        </div>
+        <p class="notice" role="alert" id="work-alert" hidden></p>
+        <div class="workbench">
+          <div class="left-column">
+            <section class="panel setup-panel" aria-labelledby="setup-title">
+              <div class="section-title"><div><p class="eyebrow">THIẾT LẬP</p><h2 id="setup-title">Yêu cầu</h2></div><p class="step" id="step-label" aria-live="polite">Bước 1/2</p></div>
+              <form id="request-form" class="stack">
+                <div class="stack" id="step-source">
+                  <p class="muted" id="source-hint"></p>
+                  <div class="date-fields">
+                    <label class="field"><span>Từ ngày</span><input type="text" class="input" id="from" name="from" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="date-hint"></label>
+                    <label class="field"><span>Đến ngày</span><input type="text" class="input" id="to" name="to" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="date-hint"></label>
+                  </div>
+                  <p class="muted date-hint" id="date-hint">Định dạng: ngày/tháng/năm (dd/mm/yyyy).</p>
+                  <label class="field" id="list-field"><span>Danh sách định danh</span><textarea class="input" id="identity-list" rows="4" placeholder="Mỗi số định danh trên một dòng" spellcheck="false" autocomplete="off"></textarea></label>
+                  <div class="file-field" id="file-field">
+                    <div class="file-copy"><strong id="file-name">Chưa chọn tệp</strong><span class="muted" id="file-hint"></span></div>
+                    <div class="actions"><button type="button" class="btn btn--outline" id="pick-file">Chọn tệp</button><button type="button" class="btn btn--ghost" id="remove-file" hidden>Bỏ tệp</button><button type="button" class="btn btn--ghost" id="download-template" hidden>Tải tệp mẫu Excel</button></div>
+                  </div>
+                </div>
+                <div class="stack" id="step-options" hidden>
+                  <p class="muted" id="options-hint"></p>
+                  <label class="field" id="sample-field"><span>Mẫu phiếu</span><select class="input" id="sample"></select></label>
+                  <label class="field" id="workplace-field" hidden><span>Nơi công tác mới</span><select class="input" id="workplace"></select></label>
+                  <label class="check" id="all-field" hidden><input type="checkbox" id="all"><span>Áp dụng cho tất cả phiếu khớp</span></label>
+                  <div class="stack" id="refusal-field" hidden><label class="check"><input type="checkbox" id="refuse-blanks" aria-describedby="refusal-hint"><span>Đánh dấu từ chối xét nghiệm cho dòng trống</span></label><p class="muted risk-copy" id="refusal-hint">Thao tác này có thể xóa kết quả cận lâm sàng đã có. Ứng dụng sẽ yêu cầu bạn xác nhận riêng trước khi ghi.</p></div>
+                </div>
+                <div class="actions setup-actions"><button type="button" class="btn btn--ghost" id="previous" hidden>Quay lại</button><button type="submit" class="btn btn--filled" id="next">Tiếp theo</button></div>
+              </form>
+            </section>
+            <section class="panel draft-panel" id="draft-panel" aria-labelledby="draft-title" hidden>
+              <p class="eyebrow">CÔNG VIỆC ĐANG DỞ</p><h2 id="draft-title">Bản lưu</h2>
+              <p id="draft-source" class="draft-source"></p><p id="draft-detail" class="muted"></p>
+              <div class="actions"><button type="button" class="btn btn--outline" id="restore">Khôi phục</button><button type="button" class="btn btn--ghost btn--risk" id="discard">Bỏ bản lưu</button></div>
+            </section>
+          </div>
+          <section class="panel results-panel" id="results" aria-labelledby="results-title" aria-busy="false">
+            <div class="section-title"><div><p class="eyebrow">ĐỐI CHIẾU</p><h2 id="results-title">Kết quả</h2></div><span class="phase" id="job-phase" hidden></span></div>
+            <div class="progress-block" id="progress-block" hidden><div class="section-title"><p id="job-message" class="muted" role="status"></p><span class="progress-count" id="progress-count"></span></div><progress id="progress" value="0" max="1" aria-label="Tiến độ xử lý hồ sơ"></progress></div>
+            <div class="actions result-actions" id="result-actions" hidden><button type="button" class="btn btn--filled" id="start" hidden>Ghi vào Medinet</button><button type="button" class="btn btn--outline" id="stop" hidden>Dừng sau dòng hiện tại</button><button type="button" class="btn btn--outline" id="export" hidden>Xuất CSV</button></div>
+            <label class="field result-filter" id="filter-field" hidden><span>Tìm trong kết quả</span><input type="search" class="input" id="filter" placeholder="Tên, định danh hoặc trạng thái" autocomplete="off"></label>
+            <div class="results-body">
+              <div class="empty" id="empty-results"><span class="empty-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5h9l5 5v16H9zM18 5.5v5h5M12.5 16h7M12.5 20h5"/></svg></span><h3 id="empty-title">Chưa có kết quả</h3><p class="muted" id="empty-detail"></p></div>
+              <table class="results-table" id="result-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Hồ sơ</th><th scope="col">Trạng thái</th><th scope="col">Xử lý</th></tr></thead><tbody id="result-body"></tbody></table>
+              <div class="pagination" id="pagination" hidden><p class="muted" id="page-count" aria-live="polite"></p><div class="actions"><button type="button" class="btn btn--outline" id="page-prev">Trang trước</button><button type="button" class="btn btn--outline" id="page-next">Trang sau</button></div></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <div class="page" id="history-view" hidden>
+      <div class="page-heading">
+        <div><p class="eyebrow">THEO DÕI LÔ</p><h1 id="history-title" tabindex="-1">Lịch sử chạy</h1><p class="lede">Mở lô đã lưu để xem từng dòng đã xử lý hoặc tiếp tục phần còn lại.</p></div>
+        <button type="button" class="btn btn--outline" id="history-back">Về công cụ</button>
+      </div>
+      <p class="notice" role="alert" id="history-alert" hidden></p>
+      <div class="workbench">
+        <section class="panel history-runs" aria-labelledby="history-list-title" aria-busy="false" id="history-runs">
+          <div class="section-title"><h2 id="history-list-title">Các lô đã lưu</h2><button type="button" class="btn btn--ghost" id="history-refresh">Làm mới</button></div>
+          <label class="field"><span>Tìm theo tên tệp hoặc công cụ</span><input type="search" class="input" id="history-search" placeholder="Tên tệp, tên công cụ" autocomplete="off"></label>
+          <p class="muted" role="status" id="history-list-state">Chưa có lịch sử.</p>
+          <ul class="history-list" id="history-list"></ul>
+          <div class="pagination history-run-pages" id="history-list-pagination" hidden><p class="muted" id="history-list-count" aria-live="polite"></p><div class="actions"><button type="button" class="btn btn--outline" id="history-list-prev">Trang trước</button><button type="button" class="btn btn--outline" id="history-list-next">Trang sau</button></div></div>
+        </section>
+        <section class="panel results-panel" id="history-details" aria-labelledby="history-details-title" aria-busy="false">
+          <div class="section-title history-detail-heading"><div><p class="eyebrow">CHI TIẾT TIẾN ĐỘ</p><h2 id="history-details-title">Các dòng trong lô</h2><p id="history-source" class="muted" hidden></p></div><button type="button" class="btn btn--filled" id="history-resume" hidden>Tiếp tục</button></div>
+          <p class="muted" role="status" id="history-summary" hidden></p>
+          <label class="field" id="history-state-field" hidden><span>Trạng thái dòng</span><select class="input" id="history-state"><option value="all">Tất cả</option><option value="done">Đã xử lý</option><option value="pending">Chưa xử lý</option><option value="unknown">Cần đối chiếu</option><option value="failed">Không xử lý được</option><option value="skipped">Đã bỏ qua</option></select></label>
+          <div class="results-body">
+            <div class="empty" id="history-detail-empty"><h3 id="history-empty-title">Chưa chọn lô</h3><p class="muted" id="history-empty-copy">Chọn một lô ở danh sách để xem tiến độ theo từng dòng.</p></div>
+            <table id="history-row-table" class="results-table history-row-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Hồ sơ</th><th scope="col">Trạng thái</th><th scope="col">Ghi chú</th></tr></thead><tbody id="history-row-body"></tbody></table>
+            <div class="pagination" id="history-pagination" hidden><p class="muted" id="history-page-count" aria-live="polite"></p><div class="actions"><button type="button" class="btn btn--outline" id="history-prev">Trang trước</button><button type="button" class="btn btn--outline" id="history-next">Trang sau</button></div></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <dialog id="policy-dialog" class="modal-panel" aria-labelledby="policy-title">
+    <h2 id="policy-title">Chính sách sử dụng và bảo vệ dữ liệu</h2>
+    <div class="modal-panel__body policy-copy">
+      <p><strong>Phạm vi:</strong> Chỉ dùng tài khoản được cấp quyền, đúng nhiệm vụ và mục đích của đơn vị. Không tra cứu vì lý do cá nhân, không dùng chung tài khoản, không chia sẻ CCCD, hồ sơ sức khỏe hoặc tệp xuất cho người không có quyền.</p>
+      <p><strong>Trước khi ghi:</strong> Đối chiếu đúng người, phiếu và kết quả. Không tự suy diễn ô trống thành kết quả xét nghiệm. Nếu phát hiện sai hồ sơ, mất thiết bị hoặc lộ dữ liệu, dừng thao tác và báo ngay đầu mối phụ trách của đơn vị.</p>
+      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị.</p>
+      <p><strong>Căn cứ tham chiếu:</strong> Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP; Luật Khám bệnh, chữa bệnh số 15/2023/QH15 về bảo mật thông tin người bệnh và hồ sơ bệnh án khi áp dụng.</p>
+      <p>Việc tích ô không cấp thêm quyền, không thay cho căn cứ xử lý dữ liệu hoặc sự đồng ý của người bệnh khi pháp luật yêu cầu, và không miễn trách nhiệm vi phạm.</p>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="policy-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="safety-dialog" class="modal-panel" aria-labelledby="safety-title" aria-describedby="safety-text">
+    <h2 id="safety-title"></h2>
+    <div class="modal-panel__body"><p class="muted" id="safety-text"></p></div>
+    <div class="modal-footer--safety">
+      <button type="button" class="btn btn--ghost" id="safety-confirm"></button>
+      <button type="button" class="btn btn--filled" id="safety-cancel" autofocus>Hủy</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,93 @@
+name: Windows x64
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Kiểm thử và đóng gói
+    runs-on: windows-2025
+    timeout-minutes: 45
+    concurrency:
+      group: windows-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Dùng Rust Windows MSVC x64
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'RUSTUP_TOOLCHAIN=1.100.0-x86_64-pc-windows-msvc' >> $env:GITHUB_ENV
+      - name: Cài dependency đã khóa
+        run: npm ci --no-audit --no-fund
+      - name: Kiểm thử ngoại tuyến
+        run: npm run test:desktop
+      - name: Đóng gói Medinet Tổng hợp
+        run: npm run package:windows
+      - name: Đóng gói Medinet Điền nhanh
+        run: npm run package:fill
+      - name: Tạo SHA-256 cho file phát hành
+        shell: pwsh
+        run: |
+          $files = @('dist/tong-hop/Medinet-Tong-Hop-Windows-x64.exe', 'dist/fill/Medinet-Dien-Nhanh-Windows-x64.exe')
+          $lines = foreach ($file in $files) {
+            $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop
+            '{0}  {1}' -f $hash.Hash.ToLowerInvariant(), (Split-Path -Leaf $file)
+          }
+          $lines | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: medinet-windows-x64
+          path: |
+            dist/tong-hop/Medinet-Tong-Hop-Windows-x64.exe
+            dist/fill/Medinet-Dien-Nhanh-Windows-x64.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  release:
+    name: Đính kèm EXE vào GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medinet-windows-x64
+          path: out
+      - name: Tạo GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(
+            out/tong-hop/Medinet-Tong-Hop-Windows-x64.exe
+            out/fill/Medinet-Dien-Nhanh-Windows-x64.exe
+            out/SHA256SUMS.txt
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+          if gh release view -- "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload --clobber -- "$RELEASE_TAG" "${files[@]}"
+          else
+            gh release create --verify-tag --generate-notes --title "Medinet $RELEASE_TAG" -- "$RELEASE_TAG" "${files[@]}"
+          fi

@@ -1,0 +1,104 @@
+meta:
+  product: Medinet Tổng hợp 2.0
+  screen: operations-workbench
+  source: hybrid
+  viewport_min: 620
+  information_budget: { card_max_data_points: 4, table_max_columns: 6, form_max_fields_per_step: 4, overview_allow_full_crud: false, status_signaling: exception-only }
+  palette_budget: { neutral: true, groups: [primary, success, destroy] }
+shell: { type: topbar-main, scroll_owner: main, body_scroll: none, canvas_token: palette.neutral.white.300 }
+regions:
+  header:
+    attachment: fixed
+    layer: 1
+    scroll: none
+    zones:
+      account:
+        direction: row
+        justify: between
+        gap: 16
+        children:
+          - { el: text, role: h4, value: Medinet Tổng hợp }
+          - { el: text, role: caption, bind: session.remaining_time }
+          - { el: button, shape: ghost, intent: neutral, action: navigate(run_history) }
+          - { el: button, shape: ghost, intent: neutral, action: open(confirm_signout) }
+      navigation:
+        direction: row
+        gap: 4
+        children:
+          - { el: button, shape: ghost, intent: neutral, action: navigate(lookup) }
+          - { el: button, shape: ghost, intent: neutral, action: navigate(conclusion) }
+          - { el: button, shape: ghost, intent: neutral, action: navigate(cls) }
+          - { el: button, shape: ghost, intent: neutral, action: navigate(workplace) }
+  main:
+    layer: 1
+    scroll: y
+    padding: 24
+    zones:
+      login:
+        direction: stack
+        gap: 16
+        children:
+          - { el: field, shape: outline, intent: neutral, action: edit(username) }
+          - { el: field, shape: outline, intent: neutral, action: edit(password) }
+          - { el: button, shape: ghost, intent: neutral, action: open(policy) }
+          - { el: field, shape: outline, intent: neutral, action: confirm(policy) }
+          - { el: button, shape: filled, intent: primary, action: sign_in }
+      workbench:
+        direction: grid
+        columns: 'minmax(280px, 340px) minmax(0, 1fr)'
+        gap: 16
+        responsive: { stack_at: 850 }
+        children:
+          - { el: form, shape: filled, intent: neutral, action: edit_request, steps: [source_and_dates, options] }
+          - { el: field, shape: outline, intent: neutral, action: edit(date_range), format: dd/mm/yyyy }
+          - { el: button, shape: ghost, intent: neutral, action: download_excel_template }
+          - { el: button, shape: filled, intent: primary, action: preview_request }
+          - { el: button, shape: outline, intent: neutral, action: resume_checkpoint }
+          - { el: button, shape: outline, intent: neutral, action: stop_after_current_record }
+          - { el: button, shape: outline, intent: neutral, action: save_csv }
+      results:
+        direction: stack
+        gap: 12
+        data_source: job.rows
+        states:
+          loading: { type: skeleton, mirror: true, delay_ms: 200, animation: pulse }
+          empty: { message: Chưa có kết quả }
+          error: { message: Kiểm tra kết nối hoặc phiên đăng nhập để tiếp tục }
+        children:
+          - { el: button, shape: filled, intent: primary, action: open(confirm_writes) }
+          - { el: field, shape: outline, intent: neutral, action: filter_results }
+          - { el: data-table, columns: [item, record, status, action], max_columns: 4 }
+      run_history:
+        direction: grid
+        columns: 'minmax(280px, 340px) minmax(0, 1fr)'
+        gap: 16
+        responsive: { stack_at: 850 }
+        data_source: account.run_history
+        states:
+          loading: { type: skeleton, mirror: true, delay_ms: 200, animation: pulse }
+          empty: { message: Chưa có lô nào được lưu }
+          error: { message: Không đọc được lô đã lưu; dùng Làm mới để thử lại }
+        children:
+          - { el: field, shape: outline, intent: neutral, action: filter_run_history }
+          - { el: button, shape: ghost, intent: neutral, action: refresh_run_history }
+          - { el: list, shape: filled, intent: neutral, action: select_saved_run }
+          - { el: field, shape: outline, intent: neutral, action: filter_run_rows }
+          - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
+          - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
+overlays:
+  policy:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [open_policy]
+    children:
+      - { el: text, role: body-m, bind: login.policy }
+      - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
+  safety:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [confirm_writes, confirm_signout, discard_checkpoint, reconcile_row]
+    children:
+      - { el: button, shape: ghost, intent: neutral, action: confirm }
+      - { el: button, shape: filled, intent: primary, action: cancel, autofocus: true }

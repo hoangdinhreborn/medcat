@@ -1,0 +1,363 @@
+use crate::{
+    domain::Tool,
+    jobs::{Controller, MAX_FILE},
+    medinet::{ApiError, ApiResult, Session},
+    models::{Mark, PreviewInput},
+    store::Store,
+    templates::{self, TemplateKind},
+};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tauri::{Emitter, Manager, WebviewWindow, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+fn error(code: &'static str, message: &str) -> ApiError {
+    ApiError {
+        code,
+        message: message.into(),
+    }
+}
+fn decode<T: DeserializeOwned>(value: Value) -> ApiResult<T> {
+    serde_json::from_value(value).map_err(|_| ApiError::new("invalid-input"))
+}
+fn exact_id(value: &str) -> ApiResult<&str> {
+    if Uuid::parse_str(value).is_ok() && value.len() == 36 {
+        Ok(value)
+    } else {
+        Err(ApiError::new("invalid-input"))
+    }
+}
+fn value<T: serde::Serialize>(data: T) -> ApiResult<Value> {
+    serde_json::to_value(data).map_err(|_| ApiError::new("invalid-response"))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Login {
+    username: String,
+    password: String,
+    #[serde(default)]
+    policy_accepted: bool,
+}
+
+fn checked_login(payload: Value) -> ApiResult<Login> {
+    let request: Login = decode(payload)?;
+    if !request.policy_accepted {
+        return Err(error(
+            "policy-required",
+            "Hãy đọc và xác nhận chính sách trước khi đăng nhập.",
+        ));
+    }
+    if request.username.len() > 256 || request.password.len() > 4096 {
+        return Err(ApiError::new("invalid-input"));
+    }
+    Ok(request)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JobId {
+    job_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Choice {
+    job_id: String,
+    row_id: String,
+    candidate_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Start {
+    job_id: String,
+    confirm_refusal: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Restore {
+    tool: Tool,
+    job_id: Option<String>,
+    file_id: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolRequest {
+    tool: Tool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemplateRequest {
+    tool: TemplateKind,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Reconcile {
+    job_id: String,
+    row_id: String,
+    outcome: Mark,
+}
+
+fn device_id(base: &Path) -> String {
+    let file = base.join("device-id");
+    if let Ok(existing) = fs::read_to_string(&file)
+        && Uuid::parse_str(existing.trim()).is_ok()
+    {
+        return existing.trim().into();
+    }
+    let uuid = Uuid::new_v4().to_string();
+    let _ = fs::write(file, &uuid);
+    uuid
+}
+fn read_file(path: &Path) -> ApiResult<Vec<u8>> {
+    let fail = || {
+        error(
+            "file",
+            "Không đọc được file. Kiểm tra quyền truy cập và giới hạn 12 MB.",
+        )
+    };
+    let file = fs::File::open(path).map_err(|_| fail())?;
+    let info = file.metadata().map_err(|_| fail())?;
+    if !info.is_file() || info.len() == 0 || info.len() > MAX_FILE as u64 {
+        return Err(fail());
+    }
+    let mut bytes = Vec::with_capacity(info.len() as usize);
+    file.take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| fail())?;
+    if bytes.len() != info.len() as usize {
+        return Err(fail());
+    }
+    Ok(bytes)
+}
+enum SaveDialog<'a> {
+    Csv(&'a str),
+    Template(&'a str),
+}
+
+async fn choose_path(
+    win: &WebviewWindow,
+    save: Option<SaveDialog<'_>>,
+) -> ApiResult<Option<PathBuf>> {
+    let (tx, rx) = oneshot::channel();
+    let builder = win.dialog().file().set_parent(win);
+    if let Some(format) = save {
+        let (name, title, filter, ext) = match format {
+            SaveDialog::Csv(name) => (name, "Xuất kết quả", "CSV UTF-8", "csv"),
+            SaveDialog::Template(name) => (name, "Lưu file mẫu", "Bảng tính Excel", "xlsx"),
+        };
+        builder
+            .set_title(title)
+            .add_filter(filter, &[ext])
+            .set_file_name(name)
+            .save_file(move |item| {
+                let _ = tx.send(item);
+            });
+    } else {
+        builder
+            .set_title("Chọn danh sách hồ sơ")
+            .add_filter("Excel và CSV", &["xlsx", "xls", "xlsm", "csv"])
+            .pick_file(move |item| {
+                let _ = tx.send(item);
+            });
+    }
+    rx.await
+        .map_err(|_| error("file", "Không mở được hộp thoại file."))?
+        .map(|item| item.into_path().map_err(|_| ApiError::new("invalid-input")))
+        .transpose()
+}
+
+#[tauri::command]
+async fn medinet(
+    window: WebviewWindow,
+    state: tauri::State<'_, Arc<Controller>>,
+    action: String,
+    payload: Value,
+) -> ApiResult<Value> {
+    if window.label() != "main" {
+        return Err(ApiError::new("permission"));
+    }
+    let jobs = state.inner();
+    match action.as_str() {
+        "state" => return value(jobs.snapshot()),
+        "history" => return value(jobs.history()?),
+        "historyDetails" => {
+            let x: JobId = decode(payload)?;
+            return value(jobs.history_details(exact_id(&x.job_id)?)?);
+        }
+        "login" => {
+            let x = checked_login(payload)?;
+            jobs.login(&x.username, &x.password).await?;
+        }
+        "logout" => jobs.logout().await?,
+        "pickFile" => {
+            let owner = jobs.account_key()?;
+            let Some(path) = choose_path(&window, None).await? else {
+                return Ok(Value::Null);
+            };
+            let name = path
+                .file_name()
+                .ok_or_else(|| ApiError::new("invalid-input"))?
+                .to_string_lossy()
+                .into_owned();
+            let bytes = tokio::task::spawn_blocking(move || read_file(&path))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            return value(jobs.accept_file(&owner, name, bytes)?);
+        }
+        "preview" => jobs.preview(decode::<PreviewInput>(payload)?)?,
+        "choose" => {
+            let x: Choice = decode(payload)?;
+            if x.candidate_id.len() > 256 {
+                return Err(ApiError::new("invalid-input"));
+            }
+            jobs.choose(exact_id(&x.job_id)?, exact_id(&x.row_id)?, &x.candidate_id)?;
+        }
+        "start" => {
+            let x: Start = decode(payload)?;
+            jobs.start(exact_id(&x.job_id)?, x.confirm_refusal)?;
+        }
+        "stop" => {
+            let x: JobId = decode(payload)?;
+            jobs.stop(exact_id(&x.job_id)?)?;
+        }
+        "restore" => {
+            let x: Restore = decode(payload)?;
+            jobs.restore(
+                x.tool,
+                x.job_id.as_deref().map(exact_id).transpose()?,
+                x.file_id.as_deref().map(exact_id).transpose()?,
+            )?;
+        }
+        "discard" => jobs.discard(decode::<ToolRequest>(payload)?.tool)?,
+        "reconcile" => {
+            let x: Reconcile = decode(payload)?;
+            jobs.reconcile(exact_id(&x.job_id)?, exact_id(&x.row_id)?, x.outcome)?;
+        }
+        "downloadTemplate" => {
+            let owner = jobs.account_key()?;
+            let request = decode::<TemplateRequest>(payload)?;
+            let save = SaveDialog::Template(request.tool.filename());
+            let Some(path) = choose_path(&window, Some(save)).await? else {
+                return Ok(json!(false));
+            };
+            if jobs.account_key()? != owner {
+                return Err(ApiError::new("cancelled"));
+            }
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsx"))
+            {
+                return Err(error("file", "Hãy lưu file mẫu với phần mở rộng .xlsx."));
+            }
+            tokio::task::spawn_blocking(move || {
+                let bytes = templates::workbook(request.tool)
+                    .map_err(|_| error("file", "Không tạo được bảng tính mẫu."))?;
+                fs::write(path, bytes)
+                    .map_err(|_| error("file", "Không lưu được file mẫu vào vị trí đã chọn."))
+            })
+            .await
+            .map_err(|_| ApiError::new("invalid-response"))??;
+            return Ok(json!(true));
+        }
+        "exportCsv" => {
+            let x: JobId = decode(payload)?;
+            let name = match jobs.csv(exact_id(&x.job_id)?)?.0 {
+                Tool::Lookup => "medinet-tra-cuu.csv",
+                Tool::Conclusion => "medinet-ket-luan.csv",
+                Tool::Cls => "medinet-cls.csv",
+                Tool::Workplace => "medinet-noi-cong-tac.csv",
+            };
+            let owner = jobs.account_key()?;
+            let Some(path) = choose_path(&window, Some(SaveDialog::Csv(name))).await? else {
+                return Ok(json!(false));
+            };
+            if jobs.account_key()? != owner {
+                return Err(ApiError::new("cancelled"));
+            }
+            let (_, bytes) = jobs.csv(exact_id(&x.job_id)?)?;
+            tokio::task::spawn_blocking(move || fs::write(path, bytes))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))?
+                .map_err(|_| error("file", "Không lưu được CSV vào vị trí đã chọn."))?;
+            return Ok(json!(true));
+        }
+        _ => return Err(ApiError::new("permission")),
+    }
+    Ok(Value::Null)
+}
+
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let base = app.path().app_local_data_dir()?;
+            fs::create_dir_all(&base)?;
+            let store = Store::open(&base.join("jobs.sqlite3"))?;
+            let session = Arc::new(Session::new(device_id(&base))?);
+            let handle = app.handle().clone();
+            let jobs = Arc::new(Controller::new(session, store, move || {
+                if let Some(controller) = handle.try_state::<Arc<Controller>>()
+                    && let Ok(payload) = serde_json::to_value(controller.snapshot())
+                {
+                    let _ = handle.emit_to("main", "medinet-state", payload);
+                }
+            }));
+            app.manage(jobs.clone());
+            let weak = Arc::downgrade(&jobs);
+            tauri::async_runtime::spawn(async move {
+                let mut ticks = tokio::time::interval(Duration::from_secs(20));
+                ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    ticks.tick().await;
+                    let Some(controller) = weak.upgrade() else {
+                        break;
+                    };
+                    controller.tick().await;
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![medinet])
+        .on_window_event(|win, event| {
+            let Some(controller) = win.try_state::<Arc<Controller>>() else {
+                return;
+            };
+            let controller = controller.inner().clone();
+            match event {
+                WindowEvent::Focused(true) => {
+                    tauri::async_runtime::spawn(async move {
+                        controller.focus().await;
+                    });
+                }
+                WindowEvent::CloseRequested { api, .. } if controller.is_busy() => {
+                    api.prevent_close();
+                    controller.pause_for_close();
+                    let window = win.clone();
+                    tauri::async_runtime::spawn(async move {
+                        while controller.is_busy() {
+                            tokio::time::sleep(Duration::from_millis(120)).await;
+                        }
+                        let _ = window.close();
+                    });
+                }
+                _ => {}
+            }
+        });
+    if builder.run(tauri::generate_context!()).is_err() {
+        std::process::exit(1);
+    }
+}

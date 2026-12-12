@@ -1,0 +1,1347 @@
+use std::{
+    fmt,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+
+use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::{sync::watch, time::timeout};
+
+use super::api::{
+    AUTH_JSON, MAX_AUTH_RESPONSE, MAX_QUERY, MAX_RESPONSE, Medinet, ORIGIN, Prepared, READ_ACCEPT,
+    RequestKind, RequestSpec, TIMEOUT, Transport, WireRequest, WireResponse, decode, endpoint_url,
+    has_control, json_body, new_transport, prepare, reject_credentials,
+};
+use super::{ApiError, ApiResult};
+
+const LOGIN_PATHS: [&str; 3] = [
+    "/api/TokenAuth/Authenticate",
+    "/api/services/app/TokenAuth/Authenticate",
+    "/api/Account/Authenticate",
+];
+const REFRESH_PATH: &str = "/api/TokenAuth/RefreshToken";
+const REFRESH_AHEAD_SECONDS: f64 = 60.0;
+const REFRESH_RETRY_MIN_SECONDS: f64 = 60.0;
+const REFRESH_RETRY_MAX_SECONDS: f64 = 300.0;
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct SessionStatus {
+    pub state: String,
+    pub account: Option<String>,
+    #[serde(rename = "expiresAt", skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    #[serde(skip_serializing)]
+    pub key: Option<String>,
+}
+
+impl fmt::Debug for SessionStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionStatus")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+struct Tokens {
+    access: String,
+    refresh: Option<String>,
+    expiry: Option<f64>,
+    refresh_at: Option<f64>,
+}
+
+struct Identity {
+    account: String,
+    key: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    SignedOut,
+    SigningIn,
+    Active,
+    Expired,
+}
+
+struct Scope {
+    transport: Arc<dyn Transport>,
+    cancelled: watch::Sender<bool>,
+}
+
+struct RefreshFlight {
+    outcome: watch::Sender<Option<ApiResult<Arc<Tokens>>>>,
+}
+
+struct RefreshBackoff {
+    error: ApiError,
+    until: f64,
+    delay: f64,
+}
+
+struct Current {
+    phase: Phase,
+    scope: Option<Arc<Scope>>,
+    identity: Option<Identity>,
+    tokens: Option<Arc<Tokens>>,
+    rejected: bool,
+    flight: Option<Arc<RefreshFlight>>,
+    refresh_backoff: Option<RefreshBackoff>,
+}
+
+impl Current {
+    fn signed_out() -> Self {
+        Self {
+            phase: Phase::SignedOut,
+            scope: None,
+            identity: None,
+            tokens: None,
+            rejected: false,
+            flight: None,
+            refresh_backoff: None,
+        }
+    }
+
+    fn matches(&self, scope: &Arc<Scope>) -> bool {
+        self.scope
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, scope))
+    }
+
+    fn require(&self, scope: &Arc<Scope>) -> ApiResult<()> {
+        if self.matches(scope) {
+            Ok(())
+        } else {
+            Err(ApiError::new("cancelled"))
+        }
+    }
+
+    fn reset(&mut self, phase: Phase) {
+        let previous = self.scope.take();
+        self.phase = phase;
+        self.tokens = None;
+        self.rejected = false;
+        self.flight = None;
+        self.refresh_backoff = None;
+        if phase != Phase::Expired {
+            self.identity = None;
+        }
+        if let Some(scope) = previous {
+            scope.cancelled.send_replace(true);
+        }
+    }
+
+    fn status(&self) -> SessionStatus {
+        let (account, key) = self.identity.as_ref().map_or((None, None), |identity| {
+            (Some(identity.account.clone()), Some(identity.key.clone()))
+        });
+        SessionStatus {
+            state: match self.phase {
+                Phase::SignedOut => "signed-out",
+                Phase::SigningIn => "signing-in",
+                Phase::Active if self.flight.is_some() => "refreshing",
+                Phase::Active => "active",
+                Phase::Expired => "expired",
+            }
+            .into(),
+            account,
+            expires_at: self.tokens.as_ref().and_then(|tokens| {
+                let millis = tokens.expiry? * 1000.0;
+                // The renderer receives a JavaScript number, not a JWT or secret.
+                (0.0..=9_007_199_254_740_991.0)
+                    .contains(&millis)
+                    .then(|| millis as u64)
+            }),
+            key,
+        }
+    }
+}
+
+type Factory = dyn Fn() -> ApiResult<Arc<dyn Transport>> + Send + Sync;
+type Clock = dyn Fn() -> f64 + Send + Sync;
+
+struct Inner {
+    current: Mutex<Current>,
+    device_id: String,
+    factory: Box<Factory>,
+    now: Box<Clock>,
+    monotonic: Box<Clock>,
+}
+
+#[derive(Clone)]
+pub struct Session(Arc<Inner>);
+
+struct LoginGuard<'a> {
+    session: &'a Session,
+    scope: Arc<Scope>,
+}
+
+impl Drop for LoginGuard<'_> {
+    fn drop(&mut self) {
+        let mut current = self.session.current();
+        if current.phase == Phase::SigningIn && current.matches(&self.scope) {
+            current.reset(Phase::SignedOut);
+        }
+    }
+}
+
+enum Renewal {
+    Available(Arc<Tokens>),
+    Pending(Arc<RefreshFlight>),
+}
+
+fn epoch_seconds() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn printable(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_bytes
+        && value.bytes().all(|b| (b'!'..=b'~').contains(&b))
+}
+
+// The old query form uses encodeURIComponent, not a body or Authorization header.
+fn refresh_query(token: &str) -> String {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    let mut query = String::from("refreshToken=");
+    for byte in token.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            query.push(char::from(byte));
+        } else {
+            query.push('%');
+            query.push(char::from(HEX[(byte >> 4) as usize]));
+            query.push(char::from(HEX[(byte & 0x0f) as usize]));
+        }
+    }
+    query
+}
+
+fn jwt_expiry(access: &str) -> Option<f64> {
+    // Scheduling hint only. The server verifies the bearer; claims never decide authorization or identity.
+    let payload = URL_SAFE_NO_PAD.decode(access.split('.').nth(1)?).ok()?;
+    serde_json::from_slice::<Value>(&payload)
+        .ok()?
+        .get("exp")?
+        .as_f64()
+}
+
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Object(_) | Value::Array(_) => true,
+    }
+}
+
+fn parse_tokens(value: &Value, now: f64, previous: Option<&Tokens>) -> ApiResult<Tokens> {
+    let invalid = || ApiError::new("invalid-response");
+    if !value.is_object() {
+        return Err(invalid());
+    }
+    let root = |name: &str| value.get(name).filter(|v| !v.is_null());
+    let result = |name: &str| value.get("result")?.get(name).filter(|v| !v.is_null());
+    let no = Some(&Value::Bool(false));
+    if root("success") == no
+        || root("error").is_some_and(truthy)
+        || root("unAuthorizedRequest") == Some(&Value::Bool(true))
+        || result("success") == no
+        || result("isSucceeded") == no
+        || result("error").is_some_and(truthy)
+    {
+        return Err(invalid());
+    }
+    let access = result("accessToken")
+        .or_else(|| result("access_token"))
+        .or_else(|| root("accessToken"))
+        .or_else(|| root("token"))
+        .and_then(Value::as_str)
+        .filter(|value| printable(value, 16_000))
+        .ok_or_else(invalid)?;
+    let refresh = match result("refreshToken").or_else(|| root("refreshToken")) {
+        Some(value) => {
+            let token = value
+                .as_str()
+                .filter(|value| printable(value, 11_980))
+                .ok_or_else(invalid)?;
+            if refresh_query(token).len() + 1 > MAX_QUERY {
+                return Err(invalid());
+            }
+            Some(token.into())
+        }
+        None => previous.and_then(|tokens| tokens.refresh.clone()),
+    };
+    let mut expiry = jwt_expiry(access);
+    if let Some(lifetime) = result("expireInSeconds").or_else(|| root("expireInSeconds")) {
+        let seconds = lifetime.as_f64().filter(|s| *s > 0.0).ok_or_else(invalid)?;
+        let provided = now + seconds;
+        if !provided.is_finite() {
+            return Err(invalid());
+        }
+        expiry = Some(expiry.map_or(provided, |exp| exp.min(provided)));
+    }
+    if expiry.is_some_and(|exp| exp <= now) {
+        return Err(invalid());
+    }
+    // Short-lived tokens still get a usable interval rather than every API call
+    // immediately triggering a fresh rotation.
+    let refresh_at = expiry.map(|at| at - REFRESH_AHEAD_SECONDS.min((at - now) / 2.0));
+    Ok(Tokens {
+        access: access.into(),
+        refresh,
+        expiry,
+        refresh_at,
+    })
+}
+
+impl Session {
+    pub fn new(device_id: String) -> ApiResult<Self> {
+        let started_at = Instant::now();
+        Self::from_parts(
+            device_id,
+            Box::new(new_transport),
+            Box::new(epoch_seconds),
+            Box::new(move || started_at.elapsed().as_secs_f64()),
+        )
+    }
+
+    fn from_parts(
+        device_id: String,
+        factory: Box<Factory>,
+        now: Box<Clock>,
+        monotonic: Box<Clock>,
+    ) -> ApiResult<Self> {
+        if !printable(&device_id, 256) {
+            return Err(ApiError::new("invalid-input"));
+        }
+        Ok(Self(Arc::new(Inner {
+            current: Mutex::new(Current::signed_out()),
+            device_id,
+            factory,
+            now,
+            monotonic,
+        })))
+    }
+
+    fn current(&self) -> MutexGuard<'_, Current> {
+        self.0
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn status(&self) -> SessionStatus {
+        self.current().status()
+    }
+
+    pub async fn logout(&self) -> ApiResult<()> {
+        // Synchronously detach and cancel the generation on first poll, with no I/O or await.
+        self.current().reset(Phase::SignedOut);
+        Ok(())
+    }
+
+    async fn wire(
+        &self,
+        scope: &Arc<Scope>,
+        req: WireRequest,
+        protected: Option<(&Arc<Tokens>, &mut bool)>,
+    ) -> ApiResult<WireResponse> {
+        let mut cancelled = scope.cancelled.subscribe();
+        let send = async {
+            {
+                let current = self.current();
+                current.require(scope)?;
+                if let Some((token, dispatched)) = protected {
+                    // Linearize dispatch against logout and a concurrent token rejection.
+                    if current.rejected
+                        || current.flight.is_some()
+                        || !current
+                            .tokens
+                            .as_ref()
+                            .is_some_and(|known| Arc::ptr_eq(known, token))
+                    {
+                        return Err(ApiError::new("stale-auth"));
+                    }
+                    *dispatched = true;
+                }
+            }
+            scope.transport.send(req).await
+        };
+        let response = tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|gone| *gone) => Err(ApiError::new("cancelled")),
+            result = timeout(TIMEOUT, send) => result.unwrap_or_else(|_| Err(ApiError::new("timeout"))),
+        };
+        self.current().require(scope)?;
+        response
+    }
+
+    async fn send_protected(
+        &self,
+        scope: &Arc<Scope>,
+        input: &Prepared,
+        mut token: Arc<Tokens>,
+        dispatched: &mut bool,
+    ) -> ApiResult<(WireResponse, Arc<Tokens>)> {
+        loop {
+            let response = self
+                .wire(
+                    scope,
+                    input.wire(&token.access),
+                    Some((&token, &mut *dispatched)),
+                )
+                .await;
+            match response {
+                Err(error) if error.code == "stale-auth" && !*dispatched => {
+                    // No request was sent. Wait for any new auth flight and recheck at dispatch.
+                    token = self.ensure_fresh(scope, false).await?;
+                }
+                result => return result.map(|wire| (wire, token)),
+            }
+        }
+    }
+
+    pub async fn login(&self, username: &str, password: &str) -> ApiResult<SessionStatus> {
+        let account = username.trim();
+        if account.is_empty()
+            || account.encode_utf16().count() > 256
+            || has_control(account)
+            || password.is_empty()
+            || password.encode_utf16().count() > 4096
+        {
+            return Err(ApiError::new("invalid-input"));
+        }
+        let scope = {
+            let mut current = self.current();
+            if !matches!(current.phase, Phase::SignedOut | Phase::Expired) {
+                return Err(ApiError::new("busy"));
+            }
+            let scope = Arc::new(Scope {
+                transport: (self.0.factory)()?,
+                cancelled: watch::channel(false).0,
+            });
+            current.reset(Phase::SigningIn);
+            current.scope = Some(scope.clone());
+            scope
+        };
+        let _guard = LoginGuard {
+            session: self,
+            scope: scope.clone(),
+        };
+        for (index, path) in LOGIN_PATHS.into_iter().enumerate() {
+            let mut body = json!({
+                "userNameOrEmailAddress": account,
+                "password": password,
+                "rememberClient": true
+            });
+            if index == 0 {
+                body["deviceId"] = json!(&self.0.device_id);
+            }
+            let req = WireRequest {
+                url: endpoint_url(path)?,
+                body: Some(json_body(&body)?),
+                accept: if index == 0 { READ_ACCEPT } else { AUTH_JSON },
+                bearer: None,
+                max_response: MAX_AUTH_RESPONSE,
+            };
+            drop(body);
+            let response = self.wire(&scope, req, None).await?;
+            match response.status {
+                404 | 405 | 501 => continue,
+                400 | 401 | 403 | 422 => return Err(ApiError::new("login-rejected")),
+                200..=299 => (),
+                _ => return Err(ApiError::new("http")),
+            }
+            let tokens =
+                parse_tokens(&decode(&response, MAX_AUTH_RESPONSE)?, (self.0.now)(), None)?;
+            let key = format!("{:x}", Sha256::digest(format!("{ORIGIN}\0{account}")));
+            let mut current = self.current();
+            current.require(&scope)?;
+            current.tokens = Some(Arc::new(tokens));
+            current.identity = Some(Identity {
+                account: account.into(),
+                key,
+            });
+            current.phase = Phase::Active;
+            return Ok(current.status());
+        }
+        Err(ApiError::new("http"))
+    }
+
+    fn start_refresh(
+        &self,
+        current: &mut Current,
+        scope: &Arc<Scope>,
+        token: Arc<Tokens>,
+    ) -> ApiResult<Renewal> {
+        if let Some(backoff) = &current.refresh_backoff
+            && (self.0.monotonic)() < backoff.until
+        {
+            return Err(backoff.error.clone());
+        }
+        let flight = Arc::new(RefreshFlight {
+            outcome: watch::channel(None).0,
+        });
+        current.flight = Some(flight.clone());
+        let worker_flight = flight.clone();
+        let session = self.clone();
+        let scope = scope.clone();
+        // An individual caller may be dropped. The generation owns the flight until it completes or is cancelled.
+        tokio::spawn(async move {
+            let result = session.refresh_wire(&scope, &token).await;
+            let mut current = session.current();
+            let outcome = if !current.matches(&scope) {
+                Err(ApiError::new("cancelled"))
+            } else {
+                current.flight = None;
+                match result {
+                    Ok(tokens) => {
+                        let tokens = Arc::new(tokens);
+                        current.tokens = Some(tokens.clone());
+                        current.rejected = false;
+                        current.refresh_backoff = None;
+                        Ok(tokens)
+                    }
+                    Err(error) if error.code == "expired" => {
+                        current.reset(Phase::Expired);
+                        Err(error)
+                    }
+                    Err(error) => {
+                        let error = if error.code == "permission" {
+                            error
+                        } else {
+                            ApiError::new("auth-unavailable")
+                        };
+                        let delay = current
+                            .refresh_backoff
+                            .as_ref()
+                            .map_or(REFRESH_RETRY_MIN_SECONDS, |backoff| {
+                                (backoff.delay * 2.0).min(REFRESH_RETRY_MAX_SECONDS)
+                            });
+                        current.refresh_backoff = Some(RefreshBackoff {
+                            error: error.clone(),
+                            until: (session.0.monotonic)() + delay,
+                            delay,
+                        });
+                        Err(error)
+                    }
+                }
+            };
+            worker_flight.outcome.send_replace(Some(outcome));
+        });
+        Ok(Renewal::Pending(flight))
+    }
+
+    async fn refresh_wire(&self, scope: &Arc<Scope>, token: &Tokens) -> ApiResult<Tokens> {
+        let mut url = endpoint_url(REFRESH_PATH)?;
+        let (accept, body) = if let Some(refresh) = &token.refresh {
+            url.set_query(Some(&refresh_query(refresh)));
+            if url.query().is_some_and(|query| query.len() + 1 > MAX_QUERY) {
+                return Err(ApiError::new("size"));
+            }
+            (AUTH_JSON, None)
+        } else {
+            (
+                READ_ACCEPT,
+                Some(json_body(&json!({ "deviceId": &self.0.device_id }))?),
+            )
+        };
+        let response = self
+            .wire(
+                scope,
+                WireRequest {
+                    url,
+                    body,
+                    accept,
+                    bearer: None,
+                    max_response: MAX_AUTH_RESPONSE,
+                },
+                None,
+            )
+            .await?;
+        match response.status {
+            400 | 401 => Err(ApiError::new("expired")),
+            403 => Err(ApiError::new("permission")),
+            200..=299 => parse_tokens(
+                &decode(&response, MAX_AUTH_RESPONSE)?,
+                (self.0.now)(),
+                Some(token),
+            ),
+            _ => Err(ApiError::new("auth-unavailable")),
+        }
+    }
+
+    async fn resolve(&self, scope: &Arc<Scope>, renewal: Renewal) -> ApiResult<Arc<Tokens>> {
+        let outcome = match renewal {
+            Renewal::Available(token) => Ok(token),
+            Renewal::Pending(flight) => {
+                let mut receiver = flight.outcome.subscribe();
+                let outcome = receiver
+                    .wait_for(Option::is_some)
+                    .await
+                    .map_err(|_| ApiError::new("cancelled"))?;
+                outcome
+                    .as_ref()
+                    .cloned()
+                    .ok_or_else(|| ApiError::new("cancelled"))?
+            }
+        };
+        if !outcome.as_ref().is_err_and(|error| error.code == "expired") {
+            self.current().require(scope)?;
+        }
+        outcome
+    }
+
+    async fn ensure_fresh(&self, scope: &Arc<Scope>, proactive: bool) -> ApiResult<Arc<Tokens>> {
+        let renewal = {
+            let mut current = self.current();
+            current.require(scope)?;
+            if let Some(flight) = &current.flight {
+                Renewal::Pending(flight.clone())
+            } else {
+                let token = current
+                    .tokens
+                    .clone()
+                    .ok_or_else(|| ApiError::new("expired"))?;
+                if current.rejected
+                    || (proactive
+                        && token
+                            .refresh_at
+                            .is_some_and(|refresh_at| (self.0.now)() >= refresh_at))
+                {
+                    self.start_refresh(&mut current, scope, token)?
+                } else {
+                    Renewal::Available(token)
+                }
+            }
+        };
+        self.resolve(scope, renewal).await
+    }
+
+    async fn rejected(&self, scope: &Arc<Scope>, used: &Arc<Tokens>) -> ApiResult<Arc<Tokens>> {
+        let renewal = {
+            let mut current = self.current();
+            current.require(scope)?;
+            let token = current
+                .tokens
+                .clone()
+                .ok_or_else(|| ApiError::new("expired"))?;
+            if Arc::ptr_eq(&token, used) {
+                current.rejected = true;
+            }
+            if let Some(flight) = &current.flight {
+                Renewal::Pending(flight.clone())
+            } else if current.rejected {
+                self.start_refresh(&mut current, scope, token)?
+            } else {
+                Renewal::Available(token)
+            }
+        };
+        self.resolve(scope, renewal).await
+    }
+
+    /// Periodic maintenance. A missing expiry does not schedule renewal unless a request
+    /// already proved that the current bearer was rejected. All entry points share one flight.
+    pub async fn tick(&self) -> ApiResult<()> {
+        let scope = {
+            let current = self.current();
+            if current.phase != Phase::Active {
+                return Ok(());
+            }
+            current
+                .scope
+                .clone()
+                .ok_or_else(|| ApiError::new("expired"))?
+        };
+        self.ensure_fresh(&scope, true).await.map(|_| ())
+    }
+
+    pub async fn focus(&self) -> ApiResult<()> {
+        self.tick().await
+    }
+
+    pub async fn request(&self, spec: RequestSpec) -> ApiResult<Value> {
+        // Capture the initiating account before potentially expensive payload serialization.
+        let scope = {
+            let current = self.current();
+            match current.phase {
+                Phase::Active => current
+                    .scope
+                    .clone()
+                    .ok_or_else(|| ApiError::new("expired")),
+                Phase::Expired => Err(ApiError::new("expired")),
+                Phase::SignedOut => Err(ApiError::new("signed-out")),
+                Phase::SigningIn => Err(ApiError::new("busy")),
+            }
+        };
+        let input = prepare(spec)?;
+        let scope = scope?;
+        let write = input.kind == RequestKind::Write;
+        let token = self.ensure_fresh(&scope, true).await?;
+        let mut dispatched = false;
+        let result = async {
+            let (mut response, mut token) = self
+                .send_protected(&scope, &input, token, &mut dispatched)
+                .await?;
+            if response.status == 401 {
+                let refreshed = self.rejected(&scope, &token).await;
+                if write {
+                    return Err(ApiError::new("write-unknown"));
+                }
+                let mut read_replayed = false;
+                (response, token) = self
+                    .send_protected(&scope, &input, refreshed?, &mut read_replayed)
+                    .await?;
+                if response.status == 401 {
+                    let mut current = self.current();
+                    current.require(&scope)?;
+                    if current
+                        .tokens
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, &token))
+                    {
+                        current.reset(Phase::Expired);
+                    }
+                    return Err(ApiError::new("expired"));
+                }
+            }
+            match response.status {
+                403 => Err(ApiError::new("permission")),
+                200..=299 => {
+                    let value = decode(&response, MAX_RESPONSE)?;
+                    reject_credentials(&value, &token.access, token.refresh.as_deref())?;
+                    self.current().require(&scope)?;
+                    Ok(value)
+                }
+                400..=499 if response.status != 408 => Err(ApiError::new("http")),
+                _ if write => Err(ApiError::new("write-unknown")),
+                _ => Err(ApiError::new("http")),
+            }
+        }
+        .await;
+        result.map_err(|error| {
+            if write && dispatched && !matches!(error.code, "permission" | "http" | "write-unknown")
+            {
+                ApiError::new("write-unknown")
+            } else {
+                error
+            }
+        })
+    }
+}
+
+#[async_trait]
+impl Medinet for Session {
+    async fn request(&self, spec: RequestSpec) -> ApiResult<Value> {
+        Session::request(self, spec).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        collections::{BTreeMap, VecDeque},
+        sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst},
+    };
+    use tokio::sync::oneshot;
+
+    const NOW: u64 = 1_900_000_000;
+    const PASSWORD: &str = "synthetic-test-password";
+    const FIRST: &str = "synthetic-first-bearer";
+    const NEXT: &str = "synthetic-next-bearer";
+    const REFRESH: &str = "synthetic-refresh+/=?&";
+    const ROTATED: &str = "synthetic-rotated-refresh";
+    const REPORT: &str = "/api/services/app/DRViewer/PostDataWithDataOutput";
+    const UPDATE: &str = "/api/services/app/FormViewer/FormToDataBaseUpdate";
+
+    enum Reply {
+        Now(ApiResult<WireResponse>),
+        Later(oneshot::Receiver<WireResponse>),
+    }
+
+    struct Mock {
+        calls: Mutex<Vec<WireRequest>>,
+        replies: Mutex<VecDeque<Reply>>,
+        called: watch::Sender<usize>,
+        factories: AtomicUsize,
+    }
+
+    impl Mock {
+        async fn reached(&self, count: usize) {
+            let mut calls = self.called.subscribe();
+            timeout(
+                std::time::Duration::from_secs(2),
+                calls.wait_for(|actual| *actual >= count),
+            )
+            .await
+            .expect("mock transport not called")
+            .expect("transport observer closed");
+        }
+
+        fn paths(&self) -> Vec<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|req| req.url.path().into())
+                .collect()
+        }
+    }
+
+    #[async_trait]
+    impl Transport for Mock {
+        async fn send(&self, req: WireRequest) -> ApiResult<WireResponse> {
+            assert_eq!(req.url.origin().ascii_serialization(), ORIGIN);
+            let next = {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push(req);
+                let next = self
+                    .replies
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unexpected mock request");
+                self.called.send_replace(calls.len());
+                next
+            };
+            match next {
+                Reply::Now(reply) => reply,
+                Reply::Later(reply) => reply.await.map_err(|_| ApiError::new("network")),
+            }
+        }
+    }
+
+    fn fixture(replies: Vec<Reply>) -> (Session, Arc<Mock>, Arc<AtomicU64>) {
+        let mock = Arc::new(Mock {
+            calls: Mutex::default(),
+            replies: Mutex::new(replies.into()),
+            called: watch::channel(0).0,
+            factories: AtomicUsize::new(0),
+        });
+        let time = Arc::new(AtomicU64::new(NOW));
+        let factory = mock.clone();
+        let clock = time.clone();
+        let monotonic = time.clone();
+        let session = Session::from_parts(
+            "synthetic-device".into(),
+            Box::new(move || {
+                factory.factories.fetch_add(1, SeqCst);
+                Ok(factory.clone())
+            }),
+            Box::new(move || clock.load(SeqCst) as f64),
+            Box::new(move || monotonic.load(SeqCst) as f64),
+        )
+        .unwrap();
+        (session, mock, time)
+    }
+
+    fn response(status: u16, body: Value) -> WireResponse {
+        WireResponse {
+            status,
+            body: serde_json::to_vec(&body).unwrap(),
+        }
+    }
+
+    fn ok(body: Value) -> Reply {
+        Reply::Now(Ok(response(200, body)))
+    }
+
+    fn status(code: u16) -> Reply {
+        Reply::Now(Ok(response(code, json!({ "upstream-password": PASSWORD }))))
+    }
+
+    fn auth(access: &str, refresh: Option<&str>) -> Value {
+        json!({ "result": { "accessToken": access, "refreshToken": refresh } })
+    }
+
+    fn jwt(hint: &str, exp: u64) -> String {
+        format!(
+            "{hint}.{}.fixture",
+            URL_SAFE_NO_PAD.encode(format!("{{\"exp\":{exp}}}"))
+        )
+    }
+
+    fn spec(kind: RequestKind) -> RequestSpec {
+        RequestSpec {
+            kind,
+            path: match kind {
+                RequestKind::Read => REPORT.into(),
+                RequestKind::Write => UPDATE.into(),
+            },
+            query: BTreeMap::new(),
+            body: json!({ "Id": 10 }),
+        }
+    }
+
+    async fn login(session: &Session) -> SessionStatus {
+        let status = session.login("Operator", PASSWORD).await.unwrap();
+        assert_eq!(status.state, "active");
+        assert_eq!(status.account.as_deref(), Some("Operator"));
+        assert_eq!(status.key.as_ref().unwrap().len(), 64);
+        let mut expected = json!({"state":"active", "account":"Operator"});
+        if let Some(expires_at) = status.expires_at {
+            expected["expiresAt"] = json!(expires_at);
+        }
+        assert_eq!(serde_json::to_value(&status).unwrap(), expected);
+        status
+    }
+
+    fn error<T>(result: ApiResult<T>, code: &str) {
+        match result {
+            Err(error) => {
+                assert_eq!(error.code, code);
+                let public = serde_json::to_string(&error).unwrap();
+                for secret in [
+                    FIRST,
+                    NEXT,
+                    REFRESH,
+                    ROTATED,
+                    PASSWORD,
+                    ORIGIN,
+                    "upstream-password",
+                ] {
+                    assert!(!public.contains(secret));
+                }
+            }
+            Ok(_) => panic!("expected {code}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_login_fallback_and_safe_status() {
+        let (session, mock, _) = fixture(vec![status(404), status(405), ok(auth(FIRST, None))]);
+        login(&session).await;
+        assert_eq!(mock.paths(), LOGIN_PATHS);
+        let calls = mock.calls.lock().unwrap();
+        assert!(calls.iter().all(|call| call.bearer.is_none()));
+        assert_eq!(calls[0].accept, READ_ACCEPT);
+        assert_eq!(calls[1].accept, AUTH_JSON);
+        assert_eq!(
+            serde_json::from_slice::<Value>(calls[0].body.as_ref().unwrap()).unwrap(),
+            json!({
+                "userNameOrEmailAddress":"Operator","password":PASSWORD,"rememberClient":true,"deviceId":"synthetic-device"
+            })
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(calls[2].body.as_ref().unwrap()).unwrap(),
+            json!({
+                "userNameOrEmailAddress":"Operator","password":PASSWORD,"rememberClient":true
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn credential_rejections_and_malformed_auth_never_try_another_path() {
+        let (session, mock, _) = fixture(vec![
+            status(401),
+            ok(auth("bad\r\nheader", None)),
+            ok(json!({"success":false,"result":{"accessToken":FIRST}})),
+        ]);
+        error(session.login("Operator", PASSWORD).await, "login-rejected");
+        error(
+            session.login("Operator", PASSWORD).await,
+            "invalid-response",
+        );
+        error(
+            session.login("Operator", PASSWORD).await,
+            "invalid-response",
+        );
+        assert_eq!(session.status().state, "signed-out");
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0]; 3]);
+    }
+
+    #[tokio::test]
+    async fn focus_at_sixty_seconds_joins_request_and_rotates_both_tokens() {
+        let first = jwt("first", NOW + 120);
+        let second = jwt("next", NOW + 180);
+        let (release, flight) = oneshot::channel();
+        let (session, mock, time) = fixture(vec![
+            ok(auth(&first, Some(REFRESH))),
+            Reply::Later(flight),
+            ok(json!({"result": [10]})),
+            ok(auth(NEXT, None)),
+        ]);
+        let active = login(&session).await;
+        assert_eq!(active.expires_at, Some((NOW + 120) * 1000));
+        time.store(NOW + 59, SeqCst);
+        session.focus().await.unwrap();
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0]]);
+        time.store(NOW + 60, SeqCst);
+        let focus = tokio::spawn({
+            let session = session.clone();
+            async move { session.focus().await }
+        });
+        mock.reached(2).await;
+        assert_eq!(session.status().state, "refreshing");
+        let request = tokio::spawn({
+            let session = session.clone();
+            async move { session.request(spec(RequestKind::Read)).await }
+        });
+        release
+            .send(response(200, auth(&second, Some(ROTATED))))
+            .map_err(|_| "abandoned mock refresh")
+            .unwrap();
+        focus.await.unwrap().unwrap();
+        assert_eq!(request.await.unwrap().unwrap(), json!({"result":[10]}));
+        assert_eq!(session.status().expires_at, Some((NOW + 180) * 1000));
+        time.store(NOW + 120, SeqCst);
+        session.focus().await.unwrap();
+        assert_eq!(
+            session.status(),
+            SessionStatus {
+                expires_at: None,
+                ..active
+            }
+        );
+        assert_eq!(
+            mock.paths(),
+            [LOGIN_PATHS[0], REFRESH_PATH, REPORT, REFRESH_PATH]
+        );
+        let calls = mock.calls.lock().unwrap();
+        assert_eq!(
+            calls[1].url.query(),
+            Some("refreshToken=synthetic-refresh%2B%2F%3D%3F%26")
+        );
+        assert!(calls[1].body.is_none() && calls[1].bearer.is_none());
+        assert_eq!(calls[2].bearer.as_deref(), Some(second.as_str()));
+        assert_eq!(
+            calls[3]
+                .url
+                .query_pairs()
+                .find(|(name, _)| name == "refreshToken")
+                .unwrap()
+                .1,
+            ROTATED
+        );
+    }
+
+    #[tokio::test]
+    async fn tick_renews_an_idle_session_and_publishes_only_numeric_expiry_metadata() {
+        let (session, mock, time) = fixture(vec![
+            ok(auth(&jwt("first", NOW + 120), Some(REFRESH))),
+            ok(json!({"result":{"accessToken": NEXT, "expireInSeconds":180}})),
+        ]);
+        session.tick().await.unwrap();
+        assert!(mock.paths().is_empty());
+        login(&session).await;
+        time.store(NOW + 59, SeqCst);
+        session.tick().await.unwrap();
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0]]);
+        time.store(NOW + 120, SeqCst);
+        session.tick().await.unwrap();
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0], REFRESH_PATH]);
+        assert_eq!(
+            serde_json::to_value(session.status()).unwrap(),
+            json!({"state":"active","account":"Operator","expiresAt":(NOW + 300) * 1000})
+        );
+        session.logout().await.unwrap();
+        session.tick().await.unwrap();
+        assert_eq!(session.status().expires_at, None);
+        assert_eq!(mock.paths().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn tick_leaves_unknown_expiry_alone_and_transient_failures_back_off() {
+        let (session, mock, time) = fixture(vec![
+            ok(auth(FIRST, None)),
+            ok(auth(&jwt("known", NOW + 2_120), None)),
+            status(503),
+            status(503),
+            status(401),
+        ]);
+        login(&session).await;
+        assert_eq!(session.status().expires_at, None);
+        time.store(NOW + 1_000, SeqCst);
+        session.tick().await.unwrap();
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0]]);
+        session.logout().await.unwrap();
+        time.store(NOW + 2_000, SeqCst);
+        login(&session).await;
+        time.store(NOW + 2_060, SeqCst);
+        error(session.tick().await, "auth-unavailable");
+        time.store(NOW + 2_119, SeqCst);
+        error(session.tick().await, "auth-unavailable");
+        assert_eq!(mock.paths().len(), 3);
+        time.store(NOW + 2_120, SeqCst);
+        error(session.tick().await, "auth-unavailable");
+        time.store(NOW + 2_239, SeqCst);
+        error(session.tick().await, "auth-unavailable");
+        assert_eq!(mock.paths().len(), 4);
+        time.store(NOW + 2_240, SeqCst);
+        error(session.tick().await, "expired");
+        assert_eq!(session.status().state, "expired");
+        assert_eq!(session.status().expires_at, None);
+        session.tick().await.unwrap();
+        assert_eq!(mock.paths().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn reactive_read_refresh_uses_device_then_expires_after_second_401() {
+        let (session, mock, _) = fixture(vec![
+            ok(auth(FIRST, None)),
+            status(401),
+            ok(auth(NEXT, None)),
+            status(401),
+        ]);
+        login(&session).await;
+        error(session.request(spec(RequestKind::Read)).await, "expired");
+        error(session.request(spec(RequestKind::Write)).await, "expired");
+        assert_eq!(session.status().state, "expired");
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0], REPORT, REFRESH_PATH, REPORT]);
+        let calls = mock.calls.lock().unwrap();
+        assert_eq!(calls[2].url.query(), None);
+        assert_eq!(
+            serde_json::from_slice::<Value>(calls[2].body.as_ref().unwrap()).unwrap(),
+            json!({"deviceId":"synthetic-device"})
+        );
+        assert_eq!(calls[3].bearer.as_deref(), Some(NEXT));
+    }
+
+    #[tokio::test]
+    async fn late_read_401_reuses_rotated_token_instead_of_renewing_again() {
+        let (release, old) = oneshot::channel();
+        let (session, mock, _) = fixture(vec![
+            ok(auth(FIRST, Some(REFRESH))),
+            Reply::Later(old),
+            status(401),
+            ok(auth(NEXT, Some(ROTATED))),
+            ok(json!([20])),
+            ok(json!([10])),
+        ]);
+        login(&session).await;
+        let delayed = tokio::spawn({
+            let session = session.clone();
+            async move { session.request(spec(RequestKind::Read)).await }
+        });
+        mock.reached(2).await;
+        assert_eq!(
+            session.request(spec(RequestKind::Read)).await.unwrap(),
+            json!([20])
+        );
+        release
+            .send(response(401, json!({})))
+            .map_err(|_| "abandoned mock read")
+            .unwrap();
+        assert_eq!(delayed.await.unwrap().unwrap(), json!([10]));
+        assert_eq!(
+            mock.paths(),
+            [LOGIN_PATHS[0], REPORT, REPORT, REFRESH_PATH, REPORT, REPORT]
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_token_rejection_revalidates_before_a_write_dispatches() {
+        let (session, mock, _) = fixture(vec![
+            ok(auth(FIRST, Some(REFRESH))),
+            ok(auth(NEXT, Some(ROTATED))),
+            ok(json!({ "success": true })),
+        ]);
+        login(&session).await;
+        let (scope, old_token) = {
+            let mut current = session.current();
+            current.rejected = true;
+            (
+                current.scope.clone().unwrap(),
+                current.tokens.clone().unwrap(),
+            )
+        };
+        // Simulate a write that took a token snapshot before the unrelated 401 arrived.
+        let mut dispatched = false;
+        session
+            .send_protected(
+                &scope,
+                &prepare(spec(RequestKind::Write)).unwrap(),
+                old_token,
+                &mut dispatched,
+            )
+            .await
+            .unwrap();
+        assert!(dispatched);
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0], REFRESH_PATH, UPDATE]);
+        assert_eq!(mock.calls.lock().unwrap()[2].bearer.as_deref(), Some(NEXT));
+    }
+
+    #[tokio::test]
+    async fn permission_is_not_expiry_and_transient_refresh_pauses_dispatch() {
+        let (session, mock, time) = fixture(vec![
+            ok(auth(FIRST, Some(REFRESH))),
+            status(403),
+            status(401),
+            status(503),
+            status(403),
+            ok(auth(NEXT, None)),
+            ok(json!({"success":true})),
+        ]);
+        let active = login(&session).await;
+        error(session.request(spec(RequestKind::Read)).await, "permission");
+        assert_eq!(session.status(), active);
+        error(
+            session.request(spec(RequestKind::Read)).await,
+            "auth-unavailable",
+        );
+        error(
+            session.request(spec(RequestKind::Write)).await,
+            "auth-unavailable",
+        );
+        time.store(NOW + 60, SeqCst);
+        error(
+            session.request(spec(RequestKind::Write)).await,
+            "permission",
+        );
+        assert_eq!(session.status(), active);
+        time.store(NOW + 180, SeqCst);
+        assert_eq!(
+            session.request(spec(RequestKind::Write)).await.unwrap(),
+            json!({"success":true})
+        );
+        assert_eq!(
+            mock.paths(),
+            [
+                LOGIN_PATHS[0],
+                REPORT,
+                REPORT,
+                REFRESH_PATH,
+                REFRESH_PATH,
+                REFRESH_PATH,
+                UPDATE
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn writes_never_replay_and_distinguish_definite_http_rejection() {
+        let (session, mock, _) = fixture(vec![
+            ok(auth(FIRST, Some(REFRESH))),
+            status(401),
+            ok(auth(NEXT, None)),
+            Reply::Now(Err(ApiError::new("timeout"))),
+            status(500),
+            status(422),
+            status(403),
+            ok(json!({"accessToken":NEXT})),
+        ]);
+        login(&session).await;
+        for code in [
+            "write-unknown",
+            "write-unknown",
+            "write-unknown",
+            "http",
+            "permission",
+            "write-unknown",
+        ] {
+            error(session.request(spec(RequestKind::Write)).await, code);
+        }
+        assert_eq!(
+            mock.paths(),
+            [
+                LOGIN_PATHS[0],
+                UPDATE,
+                REFRESH_PATH,
+                UPDATE,
+                UPDATE,
+                UPDATE,
+                UPDATE,
+                UPDATE
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_cancels_in_flight_login_and_refresh_without_reusing_the_generation() {
+        let (stale_login, pending_login) = oneshot::channel();
+        let (stale_refresh, pending_refresh) = oneshot::channel();
+        let (stale_write, pending_write) = oneshot::channel();
+        let (session, mock, time) = fixture(vec![
+            Reply::Later(pending_login),
+            ok(auth(&jwt("first", NOW + 120), None)),
+            Reply::Later(pending_write),
+            Reply::Later(pending_refresh),
+            ok(auth(NEXT, None)),
+        ]);
+        let signing = tokio::spawn({
+            let session = session.clone();
+            async move { session.login("Operator", PASSWORD).await }
+        });
+        mock.reached(1).await;
+        session.logout().await.unwrap();
+        assert_eq!(session.status().state, "signed-out");
+        error(signing.await.unwrap(), "cancelled");
+        assert!(stale_login.send(response(200, auth(FIRST, None))).is_err());
+        login(&session).await;
+        let write = tokio::spawn({
+            let session = session.clone();
+            async move { session.request(spec(RequestKind::Write)).await }
+        });
+        mock.reached(3).await;
+        time.store(NOW + 60, SeqCst);
+        let refreshing = tokio::spawn({
+            let session = session.clone();
+            async move { session.focus().await }
+        });
+        mock.reached(4).await;
+        session.logout().await.unwrap();
+        let newer = session.login("Other", PASSWORD).await.unwrap();
+        error(refreshing.await.unwrap(), "cancelled");
+        error(write.await.unwrap(), "write-unknown");
+        assert_eq!(session.status(), newer);
+        assert!(
+            stale_refresh
+                .send(response(200, auth(FIRST, None)))
+                .is_err()
+        );
+        assert!(
+            stale_write
+                .send(response(200, json!({"success":true})))
+                .is_err()
+        );
+        assert_eq!(mock.factories.load(SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn allowlist_and_caps_prevent_dispatch_or_credential_reflection() {
+        let (session, mock, _) = fixture(vec![
+            ok(auth(FIRST, Some(REFRESH))),
+            Reply::Now(Ok(WireResponse {
+                status: 200,
+                body: vec![b' '; MAX_RESPONSE + 1],
+            })),
+            ok(json!({"result":{"message":format!("Bearer {FIRST}")}})),
+        ]);
+        for path in [
+            "https://evil.invalid/",
+            "/api/TokenAuth/Authenticate",
+            "/api/TokenAuth/RefreshToken",
+            "/api/services/app/DRViewer/PostDataWithDataOutput?",
+        ] {
+            let mut invalid = spec(RequestKind::Read);
+            invalid.path = path.into();
+            error(session.request(invalid).await, "invalid-input");
+        }
+        let mut invalid = spec(RequestKind::Write);
+        invalid.path = REPORT.into();
+        error(session.request(invalid).await, "invalid-input");
+        let mut invalid = spec(RequestKind::Read);
+        invalid.query.insert("SessionSiteId".into(), "999".into());
+        error(session.request(invalid).await, "invalid-input");
+        let mut invalid = spec(RequestKind::Read);
+        invalid.query.insert("UrlPage".into(), "ợ".repeat(2000));
+        error(session.request(invalid).await, "size");
+        let mut invalid = spec(RequestKind::Read);
+        invalid.body = json!("é".repeat(1024 * 1024));
+        error(session.request(invalid).await, "size");
+        assert!(mock.paths().is_empty());
+        login(&session).await;
+        error(session.request(spec(RequestKind::Read)).await, "size");
+        error(
+            session.request(spec(RequestKind::Read)).await,
+            "invalid-response",
+        );
+        assert_eq!(mock.paths(), [LOGIN_PATHS[0], REPORT, REPORT]);
+    }
+}

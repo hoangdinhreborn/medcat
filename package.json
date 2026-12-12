@@ -1,0 +1,21 @@
+{
+  "name": "medinet-desktop",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Hai ứng dụng Medinet desktop độc lập cho Windows",
+  "scripts": {
+    "build:ui": "node apps/tong-hop/build-ui.mjs",
+    "build:desktop": "node apps/tong-hop/build.mjs",
+    "start": "node apps/tong-hop/build.mjs run",
+    "start:fill": "node scripts/build-desktop.cjs fill && node scripts/run-electron.cjs build/desktop/fill",
+    "test:core": "node apps/tong-hop/build.mjs test",
+    "test:desktop": "npm run test:core && npm run build:ui && node scripts/run-electron.cjs desktop/fill/smoke.cjs",
+    "package:windows": "npm run build:desktop",
+    "package:fill": "node scripts/build-desktop.cjs fill && node scripts/package-windows.cjs fill"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3"
+  }
+}
