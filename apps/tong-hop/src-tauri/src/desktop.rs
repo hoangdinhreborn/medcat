@@ -154,6 +154,19 @@ struct UpdateRequest {
     version: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct IntakeFile {
+    file_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct IntakeExport {
+    file_id: String,
+    format: Format,
+}
+
 enum SaveDialog<'a> {
     Export(&'a str, Format),
     Template(&'a str),
@@ -191,6 +204,36 @@ async fn choose_path(
         .map_err(|_| error("file", "Không mở được hộp thoại file."))?
         .map(|item| item.into_path().map_err(|_| ApiError::new("invalid-input")))
         .transpose()
+}
+
+async fn save_intake(
+    window: &WebviewWindow,
+    jobs: &Controller,
+    owner: &str,
+    name: &str,
+    format: Format,
+    bytes: Vec<u8>,
+) -> ApiResult<Value> {
+    let Some(path) = choose_path(window, Some(SaveDialog::Export(name, format))).await? else {
+        return Ok(json!(false));
+    };
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
+    {
+        return Err(error(
+            "file",
+            "Phần mở rộng của tệp không đúng với định dạng đã chọn.",
+        ));
+    }
+    if jobs.account_key()? != owner {
+        return Err(ApiError::new("cancelled"));
+    }
+    tokio::task::spawn_blocking(move || fs::write(path, bytes))
+        .await
+        .map_err(|_| ApiError::new("invalid-response"))?
+        .map_err(|_| error("file", "Không lưu được tệp vào vị trí đã chọn."))?;
+    Ok(json!(true))
 }
 
 #[tauri::command]
@@ -239,6 +282,47 @@ async fn medinet(
                 .await
                 .map_err(|_| ApiError::new("invalid-response"))??;
             return value(jobs.accept_file(&owner, name, bytes)?);
+        }
+        "intakeInspect" => {
+            let x: IntakeFile = decode(payload)?;
+            let owner = jobs.account_key()?;
+            let file = jobs.intake_file(exact_id(&x.file_id)?, &owner)?;
+            let report = tokio::task::spawn_blocking(move || crate::intake::preview(&file))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            if jobs.account_key()? != owner {
+                return Err(ApiError::new("cancelled"));
+            }
+            return value(report);
+        }
+        "intakeAddresses" => {
+            let x: IntakeFile = decode(payload)?;
+            let owner = jobs.account_key()?;
+            return value(jobs.intake_addresses(exact_id(&x.file_id)?, &owner).await?);
+        }
+        "intakeExport" => {
+            let x: IntakeExport = decode(payload)?;
+            let owner = jobs.account_key()?;
+            let name = match x.format {
+                Format::Csv => "Medinet-Kiem-Tra-Tao-Phieu.csv",
+                Format::Xlsx => "Medinet-Kiem-Tra-Tao-Phieu.xlsx",
+                _ => return Err(ApiError::new("invalid-input")),
+            };
+            let file = jobs.intake_file(exact_id(&x.file_id)?, &owner)?;
+            let bytes = tokio::task::spawn_blocking(move || crate::intake::export(&file, x.format))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            if jobs.account_key()? != owner {
+                return Err(ApiError::new("cancelled"));
+            }
+            return save_intake(&window, jobs, &owner, name, x.format, bytes).await;
+        }
+        "intakeTemplate" => {
+            let owner = jobs.account_key()?;
+            let kind = TemplateKind::Create;
+            let bytes = templates::workbook(kind)
+                .map_err(|_| error("file", "Không tạo được bảng tính mẫu."))?;
+            return save_intake(&window, jobs, &owner, kind.filename(), Format::Xlsx, bytes).await;
         }
         "checkSource" => {
             let input: PreviewInput = decode(payload)?;

@@ -67,6 +67,18 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
             Read,
             &["id", "SessionSiteId", "UrlPage", "ispopup", "istab"],
         ),
+        "/api/services/app/FormViewer/FormViewerData"
+            if spec.query.len() == 5
+                && spec.query.get("form_id").is_some_and(|v| v == "1000092")
+                && spec.query.get("UrlPage").is_some_and(|v| v == "/nav_group/kskdk_thongtinkham/app/main/dynamicform/viewer/KSKDK_TTHC?MauKham=mauphieudk")
+                && spec.query.get("SessionSiteId").is_some_and(|v| v == SESSION_SITE)
+                && ["ispopup", "istab"].iter().all(|k| spec.query.get(*k).is_some_and(|v| v == "false")) =>
+            (Read, &["form_id", "SessionSiteId", "UrlPage", "ispopup", "istab"]),
+        "/api/services/app/DRReportService/HF_ExecuteServiceWithParam"
+            if spec.query.len() == 2
+                && spec.query.get("serviceId").is_some_and(|v| v == "1000058")
+                && spec.query.get("SessionSiteId").is_some_and(|v| v == SESSION_SITE) =>
+            (Read, &["serviceId", "SessionSiteId"]),
         "/api/services/app/FormViewer/FormViewerDataByRecord" => (
             Read,
             &[
@@ -79,6 +91,19 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
             ],
         ),
         "/api/services/app/DRViewerUtility/ActionWithParamIdAndReturnOutput" => {
+            if spec
+                .query
+                .get("StoreName")
+                .is_some_and(|store| store == "KSKDK_TTHC_Set")
+                && !spec
+                    .query
+                    .get("Id")
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .is_some_and(|id| id > 0)
+            {
+                // Existing administrative updates are enabled; provisional creation is not.
+                return Err(ApiError::new("invalid-input"));
+            }
             (Write, &["Id", "StoreName", "dataSrcId", "labelactionId"])
         }
         "/api/services/app/FormViewer/FormToDataBaseUpdate" => (
@@ -109,6 +134,31 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
         kind,
         body: json_body(&spec.body)?,
     })
+}
+
+#[cfg(test)]
+mod intake_guard_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gateway_rejects_live_creation_but_preserves_existing_administrative_save() {
+        let mut spec = RequestSpec {
+            path: "/api/services/app/DRViewerUtility/ActionWithParamIdAndReturnOutput".into(),
+            query: [
+                ("Id".into(), "0".into()),
+                ("StoreName".into(), "KSKDK_TTHC_Set".into()),
+                ("dataSrcId".into(), "97".into()),
+                ("labelactionId".into(), "1001278".into()),
+            ]
+            .into(),
+            body: json!([]),
+            kind: RequestKind::Write,
+        };
+        assert!(prepare(spec.clone()).is_err());
+        spec.query.insert("Id".into(), "101".into());
+        assert!(prepare(spec).is_ok());
+    }
 }
 
 pub(super) fn json_body(body: &Value) -> ApiResult<Vec<u8>> {

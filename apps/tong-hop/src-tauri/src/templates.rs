@@ -16,6 +16,7 @@ pub enum TemplateKind {
     Conclusion,
     Cls,
     Workplace,
+    Create,
 }
 
 const ID_HEADERS: &[&str] = &["CCCD"];
@@ -82,6 +83,7 @@ impl TemplateKind {
             Self::Conclusion => "Medinet-Mau-Ket-Luan.xlsx",
             Self::Cls => "Medinet-Mau-Can-Lam-Sang.xlsx",
             Self::Workplace => "Medinet-Mau-Noi-Cong-Tac.xlsx",
+            Self::Create => "Medinet-Mau-Tao-Phieu.xlsx",
         }
     }
 
@@ -90,6 +92,7 @@ impl TemplateKind {
             Self::Conclusion => CONCLUSION_HEADERS,
             Self::Cls => CLS_HEADERS,
             Self::Lookup | Self::Workplace => ID_HEADERS,
+            Self::Create => &crate::intake::HEADERS,
         }
     }
 
@@ -99,6 +102,14 @@ impl TemplateKind {
             Self::Conclusion => CONCLUSION_NOTES,
             Self::Cls => CLS_NOTES,
             Self::Workplace => WORKPLACE_NOTES,
+            Self::Create => &[
+                "Mẫu mauphieudk, một người một dòng. Điền đủ cột; dùng dd/mm/yyyy cho Ngày sinh và Ngày khám.",
+                "Nhập CCCD 12 chữ số và số điện thoại dưới dạng văn bản. Quy tắc kiểm tra của Medinet có thể chặt hơn kiểm tra định dạng trong app.",
+                "Nhập tên đúng như danh mục Medinet hoặc ID tương ứng. Xã/Phường phải thuộc Tỉnh/Thành đã chọn.",
+                "Tỉnh/Thành dùng ID của Medinet, không dùng mã tỉnh từ nguồn khác. Không suy ra tình trạng xét nghiệm từ dữ liệu trống.",
+                "Chèn dữ liệu từ dòng 2 ở trang Dữ liệu. Giữ nguyên tên cột; không dùng công thức và không tạo dòng trùng CCCD + ngày khám.",
+                "Mẫu này dùng để kiểm tra bản nháp. Không tạo phiếu hoặc tự gửi nội dung lên Medinet.",
+            ],
         }
     }
 }
@@ -174,7 +185,22 @@ fn data_sheet(kind: TemplateKind) -> String {
         r#"<worksheet xmlns="{SHEET_NS}"><dimension ref="A1:{}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" style="2" customWidth="1"/>"#,
         column_name(headers.len() - 1),
     );
-    if headers.len() > 1 {
+    if matches!(kind, TemplateKind::Create) {
+        for (index, header) in headers.iter().enumerate().skip(1) {
+            let col = index + 1;
+            let style = if matches!(*header, "Số điện thoại" | "Ngày sinh" | "Ngày khám")
+            {
+                2
+            } else {
+                0
+            };
+            write!(
+                sheet,
+                r#"<col min="{col}" max="{col}" width="26" style="{style}" customWidth="1"/>"#
+            )
+            .unwrap();
+        }
+    } else if headers.len() > 1 {
         sheet.push_str(r#"<col min="2" max="2" width="27" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/>"#);
     }
     if let TemplateKind::Cls = kind {
@@ -213,11 +239,14 @@ fn instructions_sheet(kind: TemplateKind) -> String {
             format!("{code} (hoặc {wire}): {label}")
         })
         .collect::<Vec<_>>();
+    let reference = crate::intake::template_catalog_notes()
+        .filter(|_| matches!(kind, TemplateKind::Create))
+        .collect::<Vec<_>>();
     let notes = COMMON_NOTES
         .iter()
         .chain(kind.notes())
         .copied()
-        .chain(codes.iter().map(String::as_str));
+        .chain(codes.iter().chain(&reference).map(String::as_str));
     for (index, note) in notes.enumerate() {
         let row = index + 2;
         write!(sheet, r#"<row r="{row}" ht="32" customHeight="1">"#).unwrap();

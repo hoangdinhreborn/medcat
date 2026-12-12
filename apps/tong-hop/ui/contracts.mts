@@ -22,7 +22,16 @@ export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobVie
 export type PreviewInput = { tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; all?: boolean; refuseBlanks?: boolean };
 export type PickedFile = { id: string; name: string; size: number };
 export type UpdateInfo = { currentVersion: string; update: {version: string; notes: string} | null };
+export type IntakePreview = {
+  totalRows: number; validRows: number; errorCount: number; truncated: boolean;
+  rows: {line: number; identity: string; name: string; examDate: string; province: string; ward: string}[];
+  issues: {line: number; message: string}[];
+};
 export type DesktopApi = {
+  intakeTemplate(): Promise<Result<boolean>>;
+  intakeInspect(input: {fileId: string}): Promise<Result<IntakePreview>>;
+  intakeAddresses(input: {fileId: string}): Promise<Result<{verifiedRows: number; rejectedRows: number; issues: {line: number; message: string}[]}>>;
+  intakeExport(input: {fileId: string; format: 'csv' | 'xlsx'}): Promise<Result<boolean>>;
   openAuthor(): Promise<Result<void>>;
   checkUpdate(): Promise<Result<UpdateInfo>>;
   openUpdate(input: {version: string}): Promise<Result<void>>;

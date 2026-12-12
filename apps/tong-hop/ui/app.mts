@@ -1,4 +1,5 @@
 import './bridge.mjs';
+import { setIntakeAccount } from './intake.mjs';
 import type { DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
 
 declare global { interface Window { medinet: DesktopApi } }
@@ -1116,6 +1117,7 @@ function render() {
   const session = snapshot?.session;
   const showWork = session?.state === 'active' || session?.state === 'refreshing';
   const nextView = showWork ? 'work' : 'login';
+  setIntakeAccount(showWork ? session.account : undefined);
   if (!showWork && historyOpen) clearHistory();
   main.setAttribute('aria-busy', String(!snapshot));
   dom('login-panel').setAttribute('aria-busy', String(session?.state === 'signing-in' || busy === 'login'));

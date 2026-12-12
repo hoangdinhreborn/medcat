@@ -20,6 +20,7 @@
         <button type="button" class="btn btn--ghost" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog">Buy me a coffee</button>
         <div class="account" id="account" hidden>
           <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
+          <button type="button" class="btn btn--ghost" id="intake-open" aria-haspopup="dialog" aria-controls="intake-dialog">Tạo phiếu</button>
           <button type="button" class="btn btn--ghost" id="history-toggle" aria-controls="history-view" aria-expanded="false">Lịch sử chạy</button>
           <button type="button" class="btn btn--ghost" id="signout">Đăng xuất</button>
         </div>
@@ -164,6 +165,34 @@
       <p class="muted" id="update-manual" hidden>Ứng dụng không tự tải hay cài đặt. Hãy đóng ứng dụng sau khi lô đang chạy đã lưu tiến độ, rồi mở file mới từ GitHub.</p>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="update-retry">Kiểm tra cập nhật</button><button type="button" class="btn btn--outline" id="update-release" hidden>Mở GitHub Releases</button><button type="button" class="btn btn--filled" id="update-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="intake-dialog" class="modal-panel intake-panel" aria-labelledby="intake-title">
+    <h2 id="intake-title">Tạo phiếu khám · Bản nháp</h2>
+    <div class="modal-panel__body stack" id="intake-body" aria-busy="false">
+      <p class="muted">Nhập danh sách hành chính mẫu <strong>mauphieudk</strong>. Tính năng này chỉ kiểm tra và xuất bản nháp, không tạo phiếu trên Medinet.</p>
+      <div class="actions">
+        <button type="button" class="btn btn--filled" id="intake-pick">Chọn Excel hoặc CSV</button>
+        <button type="button" class="btn btn--outline" id="intake-template">Tải mẫu Excel</button>
+      </div>
+      <p class="muted" id="intake-file">Chưa chọn tệp.</p>
+      <p class="notice" role="alert" id="intake-error" hidden></p>
+      <p class="muted" id="intake-status" role="status"></p>
+      <div class="stack" id="intake-results" hidden>
+        <h3>Các dòng hợp lệ cục bộ</h3>
+        <div class="intake-table-wrap">
+          <table class="results-table intake-table" id="intake-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Họ tên / CCCD</th><th scope="col">Ngày khám</th><th scope="col">Tỉnh / Xã</th></tr></thead><tbody id="intake-rows"></tbody></table>
+        </div>
+        <ul id="intake-issues" class="preflight-issues" hidden></ul>
+        <p class="muted" id="intake-truncated" hidden>Chỉ hiển thị các dòng đầu. Xem báo cáo để kiểm tra thêm.</p>
+        <p class="muted">Đã kiểm tra định dạng và trùng trong tệp. Có thể đối chiếu xã/phường theo danh mục Medinet; bước này không gửi thông tin người khám. Chưa xác nhận phiếu trùng trên Medinet. Tệp xuất không được mã hóa.</p>
+        <div class="actions">
+          <button type="button" class="btn btn--outline" id="intake-verify">Đối chiếu Xã/Phường</button>
+          <button type="button" class="btn btn--outline" id="intake-xlsx">Xuất Excel</button>
+          <button type="button" class="btn btn--outline" id="intake-csv">Xuất CSV</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--outline" id="intake-close" autofocus>Đóng</button></div>
   </dialog>
   <dialog id="preflight-dialog" class="modal-panel" aria-labelledby="preflight-title">
     <h2 id="preflight-title">Kiểm tra dữ liệu</h2>

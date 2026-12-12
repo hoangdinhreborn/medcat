@@ -412,7 +412,22 @@ pub(super) fn get_table(upload: &Upload) -> ApiResult<SourceTable> {
     read_table(upload, false)
 }
 
+/// Read bounded intake rows with physical source locations and without evaluating formulas.
+#[cfg_attr(not(any(feature = "desktop", test)), allow(dead_code))]
+pub(crate) fn intake_rows(upload: &Upload) -> ApiResult<Vec<(usize, Vec<String>)>> {
+    let table = read_table_for(upload, true, "Dữ liệu")?;
+    Ok(table.lines.into_iter().zip(table.rows).collect())
+}
+
 fn read_table(upload: &Upload, preserve_text: bool) -> ApiResult<SourceTable> {
+    read_table_for(upload, preserve_text, "Mẫu 4")
+}
+
+fn read_table_for(
+    upload: &Upload,
+    preserve_text: bool,
+    preferred_sheet: &str,
+) -> ApiResult<SourceTable> {
     let ext = upload
         .name
         .rsplit_once('.')
@@ -487,7 +502,7 @@ fn read_table(upload: &Upload, preserve_text: bool) -> ApiResult<SourceTable> {
     let names = book.sheet_names();
     let sheet = names
         .iter()
-        .find(|name| name.as_str() == "Mẫu 4")
+        .find(|name| name.as_str() == preferred_sheet)
         .or_else(|| names.first())
         .ok_or_else(malformed)?;
     let data = book.worksheet_range(sheet).map_err(|_| malformed())?;

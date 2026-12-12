@@ -3,6 +3,7 @@ pub mod desktop;
 pub mod domain;
 #[cfg(any(feature = "desktop", test))]
 mod export;
+pub mod intake;
 pub mod jobs;
 pub mod medinet;
 pub mod models;

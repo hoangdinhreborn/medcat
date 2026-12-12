@@ -19,6 +19,9 @@ async function call<T>(action: Action, payload?: unknown): Promise<Result<T>> {
 }
 
 const bridge: DesktopApi = {
+  intakeAddresses: input => call('intakeAddresses', input),
+  intakeTemplate: () => call('intakeTemplate'), intakeInspect: input => call('intakeInspect', input),
+  intakeExport: input => call('intakeExport', input),
   openAuthor: () => call('openAuthor'), checkUpdate: () => call('checkUpdate'), openUpdate: input => call('openUpdate', input),
   state: () => call('state'), login: input => call('login', input), restoreSession: () => call('restoreSession'), logout: () => call('logout'), pickFile: () => call('pickFile'),
   checkSource: input => call('checkSource', input), exportRetry: input => call('exportRetry', input),

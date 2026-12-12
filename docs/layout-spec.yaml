@@ -92,6 +92,19 @@ regions:
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
 overlays:
+  intake_draft:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [open_intake]
+    children:
+      - { el: text, role: body-m, bind: intake.draft_only_scope }
+      - { el: button, shape: filled, intent: primary, action: pick_intake_file }
+      - { el: button, shape: outline, intent: neutral, action: download_intake_template }
+      - { el: data-table, columns: [line, identity, exam_date, address], max_columns: 4 }
+      - { el: button, shape: outline, intent: neutral, action: verify_address_catalog }
+      - { el: button, shape: outline, intent: neutral, action: save_intake_xlsx }
+      - { el: button, shape: outline, intent: neutral, action: save_intake_csv }
   preflight:
     type: dialog
     layer: 3

@@ -349,6 +349,34 @@ impl Controller {
         })
         .transpose()
     }
+    #[cfg(feature = "desktop")]
+    pub(crate) fn intake_file(&self, id: &str, expected_owner: &str) -> ApiResult<Upload> {
+        let s = self.state();
+        if self.owner(&s)? != expected_owner {
+            return Err(ApiError::new("cancelled"));
+        }
+        let source = Self::selected(&s, Some(id), expected_owner)?
+            .ok_or_else(|| bad("Hãy chọn file trước."))?;
+        Ok(Upload {
+            name: source.name,
+            bytes: source.bytes,
+        })
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) async fn intake_addresses(
+        &self,
+        id: &str,
+        owner: &str,
+    ) -> ApiResult<crate::intake::AddressCheck> {
+        let file = self.intake_file(id, owner)?;
+        let outcome = crate::intake::verify_addresses(self.session.as_ref(), file).await;
+        if self.account_key()? != owner {
+            return Err(ApiError::new("cancelled"));
+        }
+        outcome
+    }
+
     fn live_by_id(s: &State, id: &str) -> ApiResult<StoredRun> {
         s.live
             .values()

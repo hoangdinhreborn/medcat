@@ -175,6 +175,36 @@ fn csv_cell(text: &str) -> String {
     }
 }
 
+pub(crate) fn encode_tabular(
+    title: &str,
+    note: &str,
+    headers: &[&str],
+    rows: &[Vec<String>],
+    format: Format,
+) -> ApiResult<Vec<u8>> {
+    if rows.is_empty() || rows.iter().any(|row| row.len() != headers.len()) {
+        return Err(ApiError::new("invalid-input"));
+    }
+    if matches!(format, Format::Xlsx) {
+        return xlsx::encode(title, note, headers, rows);
+    }
+    if matches!(format, Format::Pdf) {
+        return Err(ApiError::new("invalid-input"));
+    }
+    let mut writer = csv::Writer::from_writer(Vec::from("\u{feff}".as_bytes()));
+    let error = || ApiError {
+        code: "file",
+        message: "Không tạo được CSV.".into(),
+    };
+    writer.write_record(headers).map_err(|_| error())?;
+    for row in rows {
+        writer
+            .write_record(row.iter().map(|s| csv_cell(s)))
+            .map_err(|_| error())?;
+    }
+    writer.into_inner().map_err(|_| error())
+}
+
 pub(crate) fn encode(run: &StoredRun, format: Format) -> ApiResult<Vec<u8>> {
     let tool = run.header.tool;
     if run.rows.is_empty() {

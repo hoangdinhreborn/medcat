@@ -1,6 +1,7 @@
 mod adapter;
 mod compare;
 pub use compare::{CandidateComparison, FieldChange};
+pub mod create_contract;
 pub(crate) mod import;
 pub(crate) mod preflight;
 #[cfg(test)]

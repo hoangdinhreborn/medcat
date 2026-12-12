@@ -2,11 +2,11 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai bản tải độc lập, mỗi bản phát hành đính kèm một tệp `.exe`.
 
-[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.4.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.5.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.4](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.4) |
+| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.5](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.5) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với Tổng hợp
@@ -15,6 +15,12 @@
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
+
+### Tạo phiếu khám · Bản nháp
+
+Chọn **Tạo phiếu** ở thanh đầu ứng dụng. Tải mẫu `.xlsx` có hướng dẫn, rồi nhập Excel hoặc CSV cho mẫu `mauphieudk`. App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Có thể đối chiếu Xã/Phường theo Tỉnh/Thành: chỉ truy vấn danh mục, không gửi thông tin người khám. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.
+
+Không có nút ghi phiếu thật. Hợp đồng `SAVE` với `Id=0` mới được kiểm thử giả lập; chưa xác minh từ phản hồi tạo thành công và chưa có bằng chứng kiểm tra trùng đầy đủ trên Medinet.
 
 ### Kiểm tra dữ liệu, so sánh và xử lý dòng lỗi
 
