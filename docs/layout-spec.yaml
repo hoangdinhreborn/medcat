@@ -17,7 +17,7 @@ regions:
         justify: between
         gap: 16
         children:
-          - { el: image, asset: apps/tong-hop/ui/app-icon.svg, purpose: record_review_brand, decorative: true, size: 40 }
+          - { el: image, asset: apps/tong-hop/ui/app-icon.svg, purpose: owl_brand, decorative: true, size: 40 }
           - { el: text, role: h4, value: Medinet Tổng hợp }
           - { el: text, role: caption, value: 'Tác giả: hoangdinhreborn' }
           - { el: button, shape: ghost, intent: neutral, action: open(update), badge: update.available }
