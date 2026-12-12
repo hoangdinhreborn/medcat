@@ -5,16 +5,28 @@ use std::{
     io::{Cursor, Write},
 };
 
+use crate::domain::suggestion_label;
 use serde::Deserialize;
 use zip::{CompressionMethod, ZipWriter, result::ZipResult, write::SimpleFileOptions};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TemplateKind {
+    Lookup,
     Conclusion,
     Cls,
+    Workplace,
 }
 
+const ID_HEADERS: &[&str] = &["CCCD"];
+const LOOKUP_NOTES: &[&str] = &[
+    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Không điền họ tên hoặc ngày sinh.",
+    "Chọn tệp trong mục Tra cứu, rồi chọn mẫu phiếu và khoảng ngày nếu cần lọc kết quả.",
+];
+const WORKPLACE_NOTES: &[&str] = &[
+    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Không điền tên nơi công tác vào Excel.",
+    "Trong mục Nơi công tác, chọn khoảng ngày và Nơi công tác mới. Xem trước đúng phiếu trước khi ghi.",
+];
 const CONCLUSION_HEADERS: &[&str] = &["CCCD", "Họ tên", "Ngày sinh", "Tuổi", "Đề nghị"];
 const CLS_HEADERS: &[&str] = &[
     "CCCD",
@@ -51,14 +63,13 @@ const CLS_HEADERS: &[&str] = &[
 const COMMON_NOTES: &[&str] = &[
     "Nhập từ dòng 2 tại trang Dữ liệu. Giữ nguyên hàng tiêu đề và không nhập công thức.",
     "Cột CCCD dùng định dạng Văn bản để giữ số 0 ở đầu. Nếu sao chép, hãy dán giá trị vào mẫu.",
-    "Điền Tuổi hoặc Ngày sinh (dd/mm/yyyy). Dùng thông tin đã đối chiếu với hồ sơ gốc.",
 ];
 const CONCLUSION_NOTES: &[&str] = &[
-    "Bắt buộc điền CCCD, Đề nghị và ít nhất một trong hai cột Tuổi / Ngày sinh.",
+    "Bắt buộc điền CCCD, Đề nghị và ít nhất một trong hai cột Tuổi / Ngày sinh (dd/mm/yyyy).",
     "Đề nghị nhập mã đã được xác nhận: 1–4 hoặc 5172–5175. Không tự chọn mã khi chưa đối chiếu kết luận.",
 ];
 const CLS_NOTES: &[&str] = &[
-    "Bắt buộc điền Họ tên và ít nhất một trong hai cột Tuổi / Ngày sinh. Nên điền CCCD để đối chiếu.",
+    "Bắt buộc điền Họ tên và ít nhất một trong hai cột Tuổi / Ngày sinh (dd/mm/yyyy). Nên điền CCCD để đối chiếu.",
     "Chỉ nhập kết quả đã xác nhận. Ô trống không phải âm tính. Không dùng số 0 thay cho kết quả chưa có.",
     "Dòng không có kết quả chỉ được ghi là Từ chối xét nghiệm khi bật tùy chọn và xác nhận riêng trong ứng dụng.",
     "NIT dùng Âm tính / Dương tính (hoặc NEG / POS). Với HCT, nhập trị số phần trăm, không định dạng Phần trăm trong Excel.",
@@ -67,8 +78,10 @@ const CLS_NOTES: &[&str] = &[
 impl TemplateKind {
     pub fn filename(self) -> &'static str {
         match self {
+            Self::Lookup => "Medinet-Mau-Tra-Cuu-Ho-So.xlsx",
             Self::Conclusion => "Medinet-Mau-Ket-Luan.xlsx",
             Self::Cls => "Medinet-Mau-Can-Lam-Sang.xlsx",
+            Self::Workplace => "Medinet-Mau-Noi-Cong-Tac.xlsx",
         }
     }
 
@@ -76,13 +89,16 @@ impl TemplateKind {
         match self {
             Self::Conclusion => CONCLUSION_HEADERS,
             Self::Cls => CLS_HEADERS,
+            Self::Lookup | Self::Workplace => ID_HEADERS,
         }
     }
 
     fn notes(self) -> &'static [&'static str] {
         match self {
+            Self::Lookup => LOOKUP_NOTES,
             Self::Conclusion => CONCLUSION_NOTES,
             Self::Cls => CLS_NOTES,
+            Self::Workplace => WORKPLACE_NOTES,
         }
     }
 }
@@ -155,9 +171,12 @@ fn inline_cell(sheet: &mut String, reference: &str, style: u8, text: &str) {
 fn data_sheet(kind: TemplateKind) -> String {
     let headers = kind.headers();
     let mut sheet = format!(
-        r#"<worksheet xmlns="{SHEET_NS}"><dimension ref="A1:{}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" style="2" customWidth="1"/><col min="2" max="2" width="27" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/>"#,
+        r#"<worksheet xmlns="{SHEET_NS}"><dimension ref="A1:{}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" style="2" customWidth="1"/>"#,
         column_name(headers.len() - 1),
     );
+    if headers.len() > 1 {
+        sheet.push_str(r#"<col min="2" max="2" width="27" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/>"#);
+    }
     if let TemplateKind::Cls = kind {
         // Text cells for HCT let a typed percentage be preserved as entered, not as an Excel fraction.
         let hct = headers.iter().position(|&header| header == "HCT").unwrap() + 1;
@@ -171,7 +190,11 @@ fn data_sheet(kind: TemplateKind) -> String {
     for (index, header) in headers.iter().enumerate() {
         inline_cell(&mut sheet, &format!("{}1", column_name(index)), 1, header);
     }
-    sheet.push_str("</row></sheetData></worksheet>");
+    sheet.push_str("</row></sheetData>");
+    if matches!(kind, TemplateKind::Conclusion) {
+        sheet.push_str(r#"<dataValidations count="1"><dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Mã đề nghị" prompt="Xem bảng mã trên trang Hướng dẫn." errorTitle="Mã không hợp lệ" error="Chọn mã 1–4 hoặc 5172–5175." sqref="E2:E5001"><formula1>"1,2,3,4,5172,5173,5174,5175"</formula1></dataValidation></dataValidations>"#);
+    }
+    sheet.push_str("</worksheet>");
     sheet
 }
 
@@ -181,7 +204,21 @@ fn instructions_sheet(kind: TemplateKind) -> String {
     );
     inline_cell(&mut sheet, "A1", 1, "Hướng dẫn sử dụng mẫu Medinet");
     sheet.push_str("</row>");
-    for (index, note) in COMMON_NOTES.iter().chain(kind.notes()).enumerate() {
+    let codes = (1..=4)
+        .filter(|_| matches!(kind, TemplateKind::Conclusion))
+        .map(|code| {
+            let wire = 5171 + code;
+            let label =
+                suggestion_label(wire).expect("all conclusion codes must have an import label");
+            format!("{code} (hoặc {wire}): {label}")
+        })
+        .collect::<Vec<_>>();
+    let notes = COMMON_NOTES
+        .iter()
+        .chain(kind.notes())
+        .copied()
+        .chain(codes.iter().map(String::as_str));
+    for (index, note) in notes.enumerate() {
         let row = index + 2;
         write!(sheet, r#"<row r="{row}" ht="32" customHeight="1">"#).unwrap();
         inline_cell(&mut sheet, &format!("A{row}"), 3, note);
@@ -234,10 +271,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn real_importer_recognizes_both_templates_but_ignores_blank_data() {
+    async fn importer_recognizes_all_four_templates_but_ignores_blank_data() {
         for (kind, tool) in [
+            (TemplateKind::Lookup, Tool::Lookup),
             (TemplateKind::Conclusion, Tool::Conclusion),
             (TemplateKind::Cls, Tool::Cls),
+            (TemplateKind::Workplace, Tool::Workplace),
         ] {
             let result = domain::prepare(
                 &Offline,
@@ -251,7 +290,7 @@ mod tests {
                         bytes: workbook(kind).unwrap(),
                     }),
                     sample: None,
-                    workplace: None,
+                    workplace: (tool == Tool::Workplace).then(|| domain::workplaces()[0].id),
                     all: false,
                     refuse_blanks: true,
                 },
@@ -261,7 +300,11 @@ mod tests {
                 panic!("expected the importer to reject a workbook without data rows");
             };
             assert_eq!(error.code, "invalid-input");
-            assert!(error.message.contains("File phải có từ 1 đến 5.000 dòng"));
+            let expected = match tool {
+                Tool::Lookup | Tool::Workplace => "Cần 1–5.000 CCCD/CMND",
+                _ => "File phải có từ 1 đến 5.000 dòng",
+            };
+            assert!(error.message.contains(expected), "{}", error.message);
         }
     }
 
@@ -309,6 +352,40 @@ mod tests {
             "5172–5175",
             "E",
         );
+    }
+
+    #[test]
+    fn conclusion_instructions_match_all_import_codes_and_add_dropdown() {
+        let bytes = workbook(TemplateKind::Conclusion).unwrap();
+        let mut book = Xlsx::new(Cursor::new(bytes.as_slice())).unwrap();
+        let notes = book.worksheet_range("Hướng dẫn").unwrap();
+        for (short, wire, label) in [
+            (1, 5172, "Bình thường, hẹn khám định kỳ lần sau"),
+            (2, 5173, "Có yếu tố nguy cơ, cần theo dõi thêm"),
+            (
+                3,
+                5174,
+                "Đã có bệnh mạn tính, tiếp tục điều trị theo phác đồ/toa cũ",
+            ),
+            (4, 5175, "Chuyển tuyến, khám chuyên khoa"),
+        ] {
+            let expected = Data::String(format!("{short} (hoặc {wire}): {label}"));
+            assert!(notes.rows().flatten().any(|cell| *cell == expected));
+        }
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut sheet = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut sheet)
+            .unwrap();
+        assert!(sheet.contains(r#"sqref="E2:E5001""#));
+        assert!(sheet.contains("1,2,3,4,5172,5173,5174,5175"));
+    }
+
+    #[test]
+    fn identity_templates_are_single_text_column_with_tool_specific_help() {
+        check(TemplateKind::Lookup, &["CCCD"], "chọn mẫu phiếu", "A");
+        check(TemplateKind::Workplace, &["CCCD"], "Nơi công tác mới", "A");
     }
 
     #[test]

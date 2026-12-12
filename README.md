@@ -2,18 +2,18 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai bản tải độc lập, mỗi bản phát hành đính kèm một tệp `.exe`.
 
-[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.2.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.3.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.2](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.2) |
+| **Medinet Tổng hợp** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.3](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.3) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với Tổng hợp
 
 1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Tệp hiện chưa được ký số; chỉ tải từ Releases của repo này.
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
-3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. **Kết luận KSK** và **Nhập CLS** có nút tải tệp mẫu Excel.
+3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
 
 ### Giữ đăng nhập

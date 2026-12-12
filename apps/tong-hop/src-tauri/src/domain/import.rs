@@ -179,7 +179,7 @@ fn age_at(age: &str, birth: Option<NaiveDate>, today: NaiveDate) -> Option<u32> 
     (0..=120).contains(&diff).then_some(diff as u32)
 }
 
-pub(super) fn suggestion_label(id: u32) -> Option<&'static str> {
+pub(crate) fn suggestion_label(id: u32) -> Option<&'static str> {
     Some(match id {
         5172 => "Bình thường, hẹn khám định kỳ lần sau",
         5173 => "Có yếu tố nguy cơ, cần theo dõi thêm",

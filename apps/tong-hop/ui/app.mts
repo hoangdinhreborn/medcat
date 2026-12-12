@@ -237,7 +237,7 @@ function updateForm() {
   text(dom('file-hint'), f.file ? `${number.format(Math.max(1, Math.ceil(f.file.size / 1024)))} KB · Chỉ dùng cho yêu cầu này` : 'Định dạng .xlsx, .xlsm, .xls hoặc .csv');
   withButton('pick-file', false, setupBusy, f.file ? 'Đổi tệp' : 'Chọn tệp');
   withButton('remove-file', !f.file, setupBusy);
-  withButton('download-template', tool !== 'conclusion' && tool !== 'cls', setupBusy);
+  withButton('download-template', false, setupBusy);
   withButton('previous', stepOne, setupBusy);
   const draftExists = Boolean(snapshot?.drafts[tool]);
   finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists));
@@ -359,7 +359,7 @@ dom('pick-file').addEventListener('click', () => {
 dom('remove-file').addEventListener('click', () => { delete forms[tool].file; updateForm(); dom('pick-file').focus(); });
 dom('download-template').addEventListener('click', () => {
   const target = tool;
-  if (target === 'conclusion' || target === 'cls') void perform('template', () => api.downloadTemplate({tool: target}), saved => {
+  void perform('template', () => api.downloadTemplate({tool: target}), saved => {
     if (saved && tool === target) alertAt('work', 'Đã lưu tệp mẫu Excel.', false);
   });
 });

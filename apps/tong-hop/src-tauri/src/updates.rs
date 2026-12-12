@@ -215,6 +215,7 @@ impl Updates {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub(crate) fn open_author() -> ApiResult<()> {
     open_in_browser("https://github.com/hoangdinhreborn")
 }
