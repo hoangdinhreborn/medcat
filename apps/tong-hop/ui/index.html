@@ -193,9 +193,11 @@
       <p class="muted" id="update-status" role="status">Chưa kiểm tra bản cập nhật.</p>
       <p class="muted" id="update-installed" hidden></p>
       <pre class="update-notes" id="update-notes" hidden></pre>
-      <p class="muted" id="update-manual" hidden>Ứng dụng không tự tải hay cài đặt. Hãy đóng ứng dụng sau khi lô đang chạy đã lưu tiến độ, rồi mở file mới từ GitHub.</p>
+      <p class="muted" id="update-manual" hidden>Tải và cài bộ cài Tổng hợp một lần để bật cập nhật trong app. Không cần xóa dữ liệu hiện có.</p>
+      <p class="muted" id="update-install-hint" hidden>App sẽ xác minh chữ ký, cài bản mới và mở lại. Hãy đợi các lô đang chạy hoàn tất hoặc dừng và lưu tiến độ trước khi cập nhật.</p>
+      <progress id="update-progress" aria-label="Tiến độ tải bản cập nhật" hidden></progress>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="update-retry">Kiểm tra cập nhật</button><button type="button" class="btn btn--outline" id="update-release" hidden>Mở GitHub Releases</button><button type="button" class="btn btn--filled" id="update-close" autofocus>Đóng</button></div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="update-retry">Kiểm tra cập nhật</button><button type="button" class="btn btn--outline" id="update-release" hidden>Mở trang tải bộ cài</button><button type="button" class="btn btn--ghost" id="update-install" hidden>Cập nhật ngay</button><button type="button" class="btn btn--filled" id="update-close" autofocus>Đóng</button></div>
   </dialog>
   <dialog id="preflight-dialog" class="modal-panel" aria-labelledby="preflight-title">
     <h2 id="preflight-title">Kiểm tra dữ liệu</h2>

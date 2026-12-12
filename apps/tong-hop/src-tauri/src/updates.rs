@@ -1,4 +1,6 @@
-//! Anonymous, read-only update check. This client never touches the Medinet session.
+//! Anonymous update discovery. The production installer path is separate from Medinet auth.
+#[cfg(feature = "desktop")]
+pub(crate) mod install;
 use crate::medinet::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,6 +25,7 @@ const CACHE_FAILURE: Duration = Duration::from_secs(30);
 pub(crate) struct UpdateStatus {
     current_version: &'static str,
     update: Option<Update>,
+    installable: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -157,6 +160,14 @@ pub(crate) struct Updates {
     cache: Mutex<Cached>,
 }
 
+impl UpdateStatus {
+    #[cfg(feature = "desktop")]
+    pub(crate) fn with_installer(mut self, supported: bool) -> Self {
+        self.installable = supported && self.update.is_some();
+        self
+    }
+}
+
 impl Updates {
     pub(crate) fn new() -> Self {
         let client = reqwest::Client::builder()
@@ -193,12 +204,37 @@ impl Updates {
         let result = fetch(client).await.map(|releases| UpdateStatus {
             current_version,
             update: pick(&version, releases),
+            installable: false,
         });
         if let Ok(status) = &result {
             cache.last_candidate = status.update.clone();
         }
         cache.last = Some((Instant::now(), result.clone()));
         result
+    }
+
+    #[cfg(feature = "desktop")]
+    async fn saw_candidate(&self, version: &str) -> bool {
+        Version::parse(version).is_some()
+            && self
+                .cache
+                .lock()
+                .await
+                .last_candidate
+                .as_ref()
+                .is_some_and(|candidate| candidate.version == version)
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) async fn invalidate_candidate(&self, version: &str) {
+        let mut cache = self.cache.lock().await;
+        if cache
+            .last_candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.version == version)
+        {
+            *cache = Cached::default();
+        }
     }
 
     pub(crate) async fn open(&self, version: &str) -> ApiResult<()> {
@@ -324,6 +360,7 @@ mod tests {
                     Instant::now(),
                     Ok(UpdateStatus {
                         current_version: "3.0.0",
+                        installable: false,
                         update: Some(Update {
                             version: "3.1.0".into(),
                             notes: "Mới".into(),
@@ -337,7 +374,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(result).unwrap(),
             json!({
-                "currentVersion": "3.0.0", "update": {"version": "3.1.0", "notes": "Mới"}
+                "currentVersion": "3.0.0", "update": {"version": "3.1.0", "notes": "Mới"}, "installable": false
             })
         );
         updates.cache.lock().await.last = Some((Instant::now(), Err(unavailable())));

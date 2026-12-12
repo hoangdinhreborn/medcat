@@ -454,22 +454,43 @@ const updateOpen = dom<HTMLButtonElement>('update-open');
 const updateStatus = dom('update-status');
 let updateInfo: Awaited<ReturnType<typeof api.checkUpdate>> | undefined;
 let checkingUpdate = false;
+let installingUpdate = false;
+let updatePhase: 'downloading' | 'installing' | null = null;
+let updateFailure = '';
+const updateProgress = dom<HTMLProgressElement>('update-progress');
+const unsubscribeUpdate = api.onUpdateProgress?.(value => {
+  if (!installingUpdate) return;
+  updatePhase = value.phase;
+  if (value.phase === 'downloading' && Number.isFinite(value.total) && Number.isFinite(value.received)
+    && (value.total ?? 0) > 0 && (value.received ?? -1) >= 0 && value.received! <= value.total!) {
+    updateProgress.max = value.total!;
+    updateProgress.value = value.received!;
+  } else updateProgress.removeAttribute('value');
+  drawUpdate();
+});
+if (unsubscribeUpdate) window.addEventListener('pagehide', unsubscribeUpdate, {once: true});
 function drawUpdate() {
   const data = updateInfo?.ok ? updateInfo.value : undefined;
   const newest = data?.update;
   dom('update-badge').hidden = !newest;
-  dom('update-body').setAttribute('aria-busy', String(checkingUpdate));
+  dom('update-body').setAttribute('aria-busy', String(checkingUpdate || installingUpdate));
   dom('update-installed').hidden = !data;
   text(dom('update-installed'), data ? `Phiên bản đang dùng: ${data.currentVersion}` : '');
-  dom('update-notes').hidden = dom('update-manual').hidden = !newest;
-  text(dom('update-notes'), newest?.notes.replace(/^#{1,6}\s+/gm, '').replace(/^[-*]\s+/gm, '• ') || (newest ? 'Xem ghi chú đầy đủ trên trang phát hành.' : ''));
-  withButton('update-retry', false, checkingUpdate);
-  withButton('update-release', !newest, checkingUpdate);
-  text(updateStatus, checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: Medinet Tổng hợp ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.');
+  dom('update-notes').hidden = !newest;
+  dom('update-manual').hidden = !newest || Boolean(data?.installable);
+  dom('update-install-hint').hidden = !newest || !data?.installable;
+  text(dom('update-notes'), newest?.notes.replace(/^#{1,6}\s+/gm, '').replace(/^[-*]\s+/gm, '• ') || (newest ? 'Không có ghi chú cho bản này.' : ''));
+  withButton('update-retry', false, checkingUpdate || installingUpdate);
+  withButton('update-release', !newest || Boolean(data?.installable), checkingUpdate || installingUpdate);
+  withButton('update-install', !newest || !data?.installable, checkingUpdate || installingUpdate);
+  withButton('update-close', false, installingUpdate);
+  updateProgress.hidden = !installingUpdate || updatePhase !== 'downloading';
+  text(updateStatus, installingUpdate ? (updatePhase === 'installing' ? 'Phiên bản đã xác minh. Đang chuyển sang bộ cài…' : 'Đang tải và xác minh bản cập nhật…') : updateFailure || (checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: Medinet Tổng hợp ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.'));
 }
 async function checkForUpdate() {
-  if (checkingUpdate || typeof api?.checkUpdate !== 'function') return;
+  if (checkingUpdate || installingUpdate || typeof api?.checkUpdate !== 'function') return;
   checkingUpdate = true;
+  updateFailure = '';
   drawUpdate();
   try {
     const result = await api.checkUpdate();
@@ -484,7 +505,35 @@ updateOpen.addEventListener('click', () => {
 });
 dom('update-retry').addEventListener('click', () => { void checkForUpdate(); });
 dom('update-close').addEventListener('click', () => updateDialog.close());
+updateDialog.addEventListener('cancel', event => { if (installingUpdate) event.preventDefault(); });
 updateDialog.addEventListener('close', () => updateOpen.focus());
+dom('update-install').addEventListener('click', async () => {
+  const data = updateInfo?.ok ? updateInfo.value : undefined;
+  if (checkingUpdate || installingUpdate || !data?.installable || !data.update) return;
+  installingUpdate = true;
+  updateFailure = '';
+  updatePhase = 'downloading';
+  updateProgress.removeAttribute('value');
+  drawUpdate();
+  try {
+    const result = await api.installUpdate({version: data.update.version});
+    if (result.ok && result.value) {
+      updatePhase = 'installing';
+      drawUpdate();
+      return;
+    }
+    if (!result.ok && result.error.code === 'busy') updateFailure = 'Còn lô đang chạy. Hãy đợi hoàn tất hoặc dừng và lưu tiến độ rồi thử lại.';
+    else if (!result.ok && result.error.code === 'update-changed') {
+      updateInfo = undefined;
+      updateFailure = 'Thông tin bản phát hành đã thay đổi. Hãy bấm Kiểm tra cập nhật rồi thử lại.';
+    } else updateFailure = 'Không thể tải, xác minh hoặc mở bộ cài. Hãy thử lại sau.';
+  } catch {
+    updateFailure = 'Không thể cập nhật. Hãy thử kiểm tra lại sau.';
+  }
+  installingUpdate = false;
+  updatePhase = null;
+  drawUpdate();
+});
 dom('update-release').addEventListener('click', async () => {
   const release = updateInfo?.ok && updateInfo.value.update;
   if (!release) return;

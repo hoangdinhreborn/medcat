@@ -1,6 +1,6 @@
 # Medinet Desktop
 
-Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai bản tải độc lập, mỗi bản phát hành đính kèm một tệp `.exe`.
+Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: Tổng hợp dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
 [**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.5.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
@@ -11,7 +11,7 @@
 
 ## Bắt đầu với Tổng hợp
 
-1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Tệp hiện chưa được ký số; chỉ tải từ Releases của repo này.
+1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Với bản cài, hãy chạy bộ cài trước rồi mở Tổng hợp từ Start Menu. Windows vẫn có thể cảnh báo nếu bộ cài không có chữ ký Authenticode. Chỉ tải từ Releases của repo này.
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
@@ -38,9 +38,9 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 
 ## Cập nhật và tính năng mới
 
-- **Trong Tổng hợp:** ứng dụng kiểm tra GitHub khi mở và định kỳ trong phiên sử dụng. Khi có bản mới, nút **Cập nhật** hiện dấu báo; mở **Có gì mới** để đọc thay đổi, rồi chọn **Mở GitHub Releases** nếu muốn tải. Bạn cũng có thể bấm **Cập nhật** để kiểm tra thủ công. App không tự tải hoặc thay tệp đang chạy.
+- **Trong Tổng hợp (bản cài có ký):** bấm **Cập nhật → Cập nhật ngay**. App tải, xác minh chữ ký và phiên bản, rồi mở bộ cài để cài đè và khởi động lại. Bạn không cần mở trình duyệt. App chỉ tải và cài khi bạn bấm nút; nếu còn lô đang chạy, hãy đợi hoàn tất hoặc dừng và lưu tiến độ trước.
 - **Trên GitHub:** chọn **Watch → Custom → Releases** ở đầu repo để nhận tin khi có bản phát hành. Kênh nhận tin do [cài đặt thông báo GitHub](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications#configuring-your-watch-settings-for-an-individual-repository) của bạn quyết định.
-- **Nếu đang dùng bản cũ chưa có nút Cập nhật:** tải bản mới từ [GitHub Releases](https://github.com/hoangdinhreborn/medinet-desktop/releases) một lần để sử dụng tính năng này.
+- **Chuyển từ bản `.exe` chạy trực tiếp:** đóng Tổng hợp cũ, tải bộ cài Tổng hợp có ký từ [GitHub Releases](https://github.com/hoangdinhreborn/medinet-desktop/releases) và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
 
 ## Bảo mật và sử dụng đúng quyền
 
@@ -55,7 +55,7 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 - **Điền nhanh:** [ứng dụng Electron](<desktop/fill/main.cjs>).
 - **Thiết kế:** [token](<docs/design-token.json>) · [bố cục](<docs/layout-spec.yaml>) · [bảng màu](<docs/design_systems/color_palette.svg>) · [kiểu chữ](<docs/design_systems/typography.svg>).
 
-[Workflow Windows x64](<.github/workflows/windows.yml>) tự kiểm thử và đóng gói hai ứng dụng khi có commit lên `main`. Artifacts trên Actions được giữ 14 ngày; tải `.exe` trực tiếp tại Releases. Tag `tong-hop-v*` hoặc `dien-nhanh-v*` chỉ phát hành ứng dụng tương ứng. Nếu phát hành Tổng hợp, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
+[Workflow Windows x64](<.github/workflows/windows.yml>) tự kiểm thử và đóng gói hai ứng dụng khi có commit lên `main`. Artifacts trên Actions được giữ 14 ngày; tải `.exe` trực tiếp tại Releases. Tag `tong-hop-v*` hoặc `dien-nhanh-v*` chỉ phát hành ứng dụng tương ứng. Tổng hợp dùng bộ cài NSIS theo người dùng Windows. Trước khi phát hành, quản trị viên cần thiết lập [khóa ký và quy trình updater](<docs/tauri-updater-release.md>). Nếu phát hành Tổng hợp, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
 
 <details>
 <summary>Các lệnh chạy từ mã nguồn</summary>

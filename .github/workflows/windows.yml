@@ -45,6 +45,21 @@ jobs:
         with:
           node-version: '26'
           cache: npm
+      - name: Kiểm tra cấu hình bộ phát hành Tổng hợp
+        if: matrix.app == 'tong-hop' && github.event_name == 'push' && github.repository == 'hoangdinhreborn/medinet-desktop' && startsWith(github.ref, 'refs/tags/tong-hop-v')
+        shell: pwsh
+        env:
+          HAS_TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY != '' }}
+          HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_TAURI_SIGNING_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+        run: |
+          foreach ($entry in @($env:HAS_TAURI_UPDATER_PUBLIC_KEY, $env:HAS_TAURI_SIGNING_PRIVATE_KEY, $env:HAS_TAURI_SIGNING_PASSWORD)) {
+            if ($entry -ne 'true') { throw 'Thiếu cấu hình khóa công khai, khóa ký hoặc mật khẩu khóa ký của publisher.' }
+          }
+          $config = Get-Content -Raw apps/tong-hop/src-tauri/tauri.conf.json | ConvertFrom-Json
+          if ($env:GITHUB_REF_NAME -cne "tong-hop-v$($config.version)" -or $config.version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Tag không khớp phiên bản bộ cài.'
+          }
       - name: Dùng Rust Windows MSVC x64
         if: matrix.app == 'tong-hop'
         shell: pwsh
@@ -57,8 +72,12 @@ jobs:
       - name: Kiểm thử Tổng hợp
         if: matrix.app == 'tong-hop'
         run: npm run test:core
-      - name: Đóng gói Tổng hợp
+      - name: Đóng gói bộ cài Tổng hợp (không ký)
         if: matrix.app == 'tong-hop'
+        env:
+          # Public versioned builds get the trust root; ordinary builds have no updater config.
+          MEDINET_PUBLISH_UPDATER: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medinet-desktop' && startsWith(github.ref, 'refs/tags/tong-hop-v') && '1' || '0' }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medinet-desktop' && startsWith(github.ref, 'refs/tags/tong-hop-v') && vars.TAURI_UPDATER_PUBLIC_KEY || '' }}
         run: npm run package:windows
       - name: Kiểm thử Điền nhanh
         if: matrix.app == 'dien-nhanh'
@@ -73,10 +92,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.app == 'tong-hop' && github.event_name == 'push' && github.repository == 'hoangdinhreborn/medinet-desktop' && startsWith(github.ref, 'refs/tags/tong-hop-v')
+        with:
+          name: medinet-tong-hop-updater-key
+          path: dist/tong-hop/tauri-updater.pub
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
-  release:
-    name: Phát hành EXE
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+  release_fill:
+    name: Phát hành EXE Điền nhanh
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dien-nhanh-v')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -92,9 +119,8 @@ jobs:
       - id: app
         shell: bash
         run: |
-          [[ "$RELEASE_TAG" =~ ^(tong-hop|dien-nhanh)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^dien-nhanh-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           case "$RELEASE_TAG" in
-            tong-hop-v*) app=tong-hop; title='Medinet Tổng hợp'; file=Medinet-Tong-Hop-Windows-x64.exe ;;
             dien-nhanh-v*) app=dien-nhanh; title='Medinet Điền nhanh'; file=Medinet-Dien-Nhanh-Windows-x64.exe ;;
             *) exit 1 ;;
           esac
@@ -125,4 +151,174 @@ jobs:
             gh release create --verify-tag --title "$RELEASE_TITLE" --notes-file "$notes" -- "$RELEASE_TAG" "$exe"
           else
             gh release create --verify-tag --title "$RELEASE_TITLE" --notes 'Bản chạy trên Windows x64.' -- "$RELEASE_TAG" "$exe"
+          fi
+
+  sign_tong_hop:
+    name: Ký bộ cài Tổng hợp
+    if: github.event_name == 'push' && github.repository == 'hoangdinhreborn/medinet-desktop' && startsWith(github.ref, 'refs/tags/tong-hop-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Nạp CLI đã khóa, không chạy script build
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medinet-tong-hop-windows-x64
+          path: out
+      - name: Ký bằng khóa mã hóa của publisher
+        shell: bash
+        env:
+          # No CI build scripts or release-token steps see these credentials.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" || -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]]; then
+            echo 'Thiếu khóa ký updater hoặc mật khẩu khóa ký.' >&2
+            exit 1
+          fi
+          [[ "$GITHUB_REF_NAME" =~ ^tong-hop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          version="${GITHUB_REF_NAME#tong-hop-v}"
+          test "$version" = "$(jq -er .version apps/tong-hop/src-tauri/tauri.conf.json)"
+          exe='out/Medinet-Tong-Hop-Windows-x64.exe'
+          test -s "$exe"
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$version" "$exe"
+          test -s "$exe.sig"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: medinet-tong-hop-windows-x64-signature
+          path: out/Medinet-Tong-Hop-Windows-x64.exe.sig
+          if-no-files-found: error
+          retention-days: 14
+
+  release_tong_hop:
+    name: Phát hành bộ cài và feed ký của Tổng hợp
+    if: github.event_name == 'push' && github.repository == 'hoangdinhreborn/medinet-desktop' && startsWith(github.ref, 'refs/tags/tong-hop-v')
+    needs: sign_tong_hop
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: medinet-tong-hop-stable-publisher
+      cancel-in-progress: false
+    env:
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      ROLLING_TAG: tong-hop-updater
+      RELEASE_FILE: Medinet-Tong-Hop-Windows-x64.exe
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medinet-tong-hop-windows-x64
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medinet-tong-hop-windows-x64-signature
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medinet-tong-hop-updater-key
+          path: out
+      - name: Xác minh bộ cài với khóa công khai và ký phiên bản
+        shell: bash
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^tong-hop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          version="${RELEASE_TAG#tong-hop-v}"
+          test "$version" = "$(jq -er .version apps/tong-hop/src-tauri/tauri.conf.json)"
+          exe="out/$RELEASE_FILE"
+          sig="$exe.sig"
+          test -s "$exe"
+          test -s "$sig"
+          test -s out/tauri-updater.pub
+          test -n "$TAURI_UPDATER_PUBLIC_KEY"
+          cmp -s out/tauri-updater.pub <(printf '%s' "$TAURI_UPDATER_PUBLIC_KEY" | tr -d '\r\n')
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          base64 --decode out/tauri-updater.pub > "$RUNNER_TEMP/medinet.pub"
+          base64 --decode "$sig" > "$RUNNER_TEMP/medinet.minisig"
+          # This checks the file and global signature, which covers the version below.
+          minisign -V -q -m "$exe" -p "$RUNNER_TEMP/medinet.pub" -x "$RUNNER_TEMP/medinet.minisig"
+          python3 - "$RUNNER_TEMP/medinet.minisig" "$version" <<'PY'
+          import pathlib, sys
+          lines = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8').splitlines()
+          prefix = 'trusted comment: '
+          assert len(lines) == 4 and lines[2].startswith(prefix), 'Invalid signature comment'
+          fields = [x for x in lines[2][len(prefix):].split('\t') if x.startswith('version:')]
+          assert fields == [f'version:{sys.argv[2]}'], 'Invalid signed app version'
+          PY
+          notes="release-notes/$RELEASE_TAG.md"
+          if [[ ! -s "$notes" ]]; then
+            notes="$RUNNER_TEMP/medinet-release-notes.md"
+            printf '%s\n' 'Bộ cài trên Windows x64.' > "$notes"
+          fi
+          printf 'MEDINET_RELEASE_NOTES=%s\n' "$notes" >> "$GITHUB_ENV"
+          url="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/$RELEASE_FILE"
+          jq -n --arg version "$version" --rawfile notes "$notes" --arg pub_date "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+            --rawfile signature "$sig" --arg url "$url" \
+            '{version:$version,notes:$notes,pub_date:$pub_date,platforms:{"windows-x86_64":{signature:($signature | rtrimstr("\n") | rtrimstr("\r")),url:$url}}}' > out/latest.json
+          test "$(wc -c < out/latest.json)" -le 32768
+      - name: Phát hành bộ cài đã xác minh, không ghi đè tài sản đã phát hành
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view -- "$RELEASE_TAG" >/dev/null; then
+            gh release create --draft --verify-tag --title "Medinet Tổng hợp ${RELEASE_TAG#tong-hop-}" \
+              --notes-file "$MEDINET_RELEASE_NOTES" -- "$RELEASE_TAG" "out/$RELEASE_FILE" "out/$RELEASE_FILE.sig"
+          fi
+          mkdir -p downloaded
+          gh release download --dir downloaded --pattern "$RELEASE_FILE" --pattern "$RELEASE_FILE.sig" -- "$RELEASE_TAG"
+          cmp "out/$RELEASE_FILE" "downloaded/$RELEASE_FILE"
+          cmp "out/$RELEASE_FILE.sig" "downloaded/$RELEASE_FILE.sig"
+          state=$(gh release view --json isDraft,isPrerelease -- "$RELEASE_TAG")
+          jq -e '.isPrerelease == false' <<< "$state" >/dev/null
+          if [[ $(jq -r .isDraft <<< "$state") == true ]]; then
+            gh release edit --draft=false -- "$RELEASE_TAG"
+          fi
+          gh release view --json isDraft,isPrerelease -- "$RELEASE_TAG" | jq -e '.isDraft == false and .isPrerelease == false' >/dev/null
+      - name: Cập nhật latest.json nếu phiên bản mới hơn
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view -- "$ROLLING_TAG" >/dev/null; then
+            # Only one rolling publisher can run at once. Bootstrap without taking over GitHub's Latest release badge.
+            gh release create --target "$GITHUB_SHA" --prerelease --latest=false --title 'Medinet Tổng hợp — kênh cập nhật' \
+              --notes 'Manifest cập nhật ổn định; bộ cài và chữ ký nằm ở từng phiên bản.' -- "$ROLLING_TAG" out/latest.json
+            exit 0
+          fi
+          gh release view --json isDraft,isPrerelease -- "$ROLLING_TAG" | jq -e '.isDraft == false and .isPrerelease == true' >/dev/null
+          mkdir -p previous
+          gh release download --dir previous --pattern latest.json -- "$ROLLING_TAG"
+          advance=$(python3 - <<'PY'
+          import json, pathlib, re
+          def version(path):
+              parsed = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))['version']
+              if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', parsed):
+                  raise ValueError('Invalid manifest version')
+              return tuple(map(int, parsed.split('.')))
+          print('yes' if version('out/latest.json') > version('previous/latest.json') else 'no')
+          PY
+          )
+          if [[ "$advance" == yes ]]; then
+            gh release upload --clobber -- "$ROLLING_TAG" out/latest.json
+          else
+            echo 'Giữ manifest hiện tại; không lùi phiên bản.'
           fi

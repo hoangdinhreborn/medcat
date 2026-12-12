@@ -138,7 +138,9 @@ overlays:
     children:
       - { el: text, role: body-m, bind: update.release_notes }
       - { el: button, shape: ghost, intent: neutral, action: check_update }
-      - { el: button, shape: outline, intent: neutral, action: open_release }
+      - { el: button, shape: outline, intent: neutral, action: open_release, when: update.manual_migration }
+      - { el: progress, bind: update.install_progress }
+      - { el: button, shape: ghost, intent: neutral, action: install_update, when: update.installable }
       - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
   export_report:
     type: dialog

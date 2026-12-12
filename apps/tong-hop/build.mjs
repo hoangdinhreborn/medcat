@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,18 +27,50 @@ if (triple.endsWith('-gnu') && !env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER) {
   const bin = locations.find(location => existsSync(join(location, 'gcc.exe')));
   if (bin) { env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = join(bin, 'gcc.exe'); env.Path = `${bin};${env.Path || env.PATH || ''}`; }
 }
+const target = env.CARGO_TARGET_DIR ? resolve(base, env.CARGO_TARGET_DIR) : join(base, 'target');
+const root = resolve(here, '../..');
+const assetName = 'Medinet-Tong-Hop-Windows-x64.exe';
+const feed = 'https://github.com/hoangdinhreborn/medinet-desktop/releases/download/tong-hop-updater/latest.json';
+// Do not pass private keys to Cargo, Tauri's bundler, or any build script.
+for (const key of Object.keys(env)) {
+  if (/^TAURI_SIGNING_PRIVATE_KEY(?:_PATH|_PASSWORD)?$/i.test(key)) delete env[key];
+}
 if (mode === 'test') run('cargo', ['test', '--locked', '--no-default-features']);
-else {
+else if (mode === 'run') {
   run(process.execPath, [join(here, 'build-ui.mjs')]);
   run('cargo', ['build', '--release', '--locked']);
-  const target = env.CARGO_TARGET_DIR ? resolve(base, env.CARGO_TARGET_DIR) : join(base, 'target');
-  const binary = join(target, 'release', 'medinet-tong-hop.exe');
-  if (mode === 'run') run(binary, []);
-  else {
-    const dir = resolve(here, '../../dist/tong-hop');
-    mkdirSync(dir, { recursive: true });
-    const filename = join(dir, 'Medinet-Tong-Hop-Windows-x64.exe');
-    copyFileSync(binary, filename);
-    console.log(`${basename(filename)} — ${(statSync(filename).size / 1024 / 1024).toFixed(1)} MiB`);
+  run(join(target, 'release', 'medinet-tong-hop.exe'), []);
+} else {
+  const version = JSON.parse(readFileSync(join(base, 'tauri.conf.json'), 'utf8')).version;
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw Error('Phiên bản bộ cài không hợp lệ.');
+  const args = [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--ci', '--no-sign', '--bundles', 'nsis', '--target', triple];
+  let pubkey;
+  if (env.MEDINET_PUBLISH_UPDATER === '1') {
+    // Only a release build with a provisioned public key enables updater settings.
+    pubkey = env.TAURI_UPDATER_PUBLIC_KEY?.trim() ?? '';
+    const decoded = Buffer.from(pubkey, 'base64');
+    const lines = decoded.toString('utf8').trimEnd().split(/\r?\n/);
+    if (!pubkey || decoded.toString('base64') !== pubkey || lines.length !== 2 || !lines[0].startsWith('untrusted comment: ') || !/^[A-Za-z0-9+/=]+$/.test(lines[1])) {
+      throw Error('Thiếu hoặc sai định dạng TAURI_UPDATER_PUBLIC_KEY.');
+    }
+    if (env.GITHUB_REF_NAME !== `tong-hop-v${version}`) throw Error('Tag phát hành không khớp tauri.conf.json.');
+    args.push('--config', JSON.stringify({ plugins: { updater: { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } } }));
   }
+  args.push('--', '--locked');
+  run(process.execPath, [join(here, 'build-ui.mjs')]);
+  const started = Date.now();
+  run(process.execPath, args);
+  const bundles = join(target, triple, 'release', 'bundle', 'nsis');
+  const installers = readdirSync(bundles).filter(name => name.endsWith(`_${version}_x64-setup.exe`));
+  if (installers.length !== 1) throw Error('Không tìm thấy đúng một bộ cài NSIS Windows x64.');
+  const installer = join(bundles, installers[0]);
+  const built = statSync(installer);
+  if (!built.isFile() || !built.size || built.mtimeMs < started - 2_000) throw Error('Bộ cài NSIS bị thiếu hoặc không phải bản vừa tạo.');
+  const dir = join(root, 'dist/tong-hop');
+  mkdirSync(dir, { recursive: true });
+  const filename = join(dir, assetName);
+  copyFileSync(installer, filename);
+  // Stage the exact compiled trust root so verification never uses a different key after rotation.
+  if (pubkey) writeFileSync(join(dir, 'tauri-updater.pub'), pubkey, 'utf8');
+  console.log(`${basename(filename)} — ${(statSync(filename).size / 1024 / 1024).toFixed(1)} MiB`);
 }

@@ -7,7 +7,7 @@ license = "UNLICENSED"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser"]
 
 [dependencies]
 async-trait = "0.1"
@@ -25,6 +25,7 @@ sha2 = "0.10"
 tauri = { version = "2", optional = true, features = [] }
 tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true, default-features = false, features = ["rustls-tls", "zip"] }
 tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros"] }
 ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
@@ -33,7 +34,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "7.4", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Registry"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }

@@ -9,5 +9,11 @@
     "windows": [{ "label": "main", "title": "Medinet Tổng hợp", "width": 1320, "height": 850, "minWidth": 620, "minHeight": 480, "dragDropEnabled": false }],
     "security": { "csp": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
+    "icon": ["icons/icon.ico"],
+    "windows": { "allowDowngrades": false, "nsis": { "installMode": "currentUser" } }
+  }
 }

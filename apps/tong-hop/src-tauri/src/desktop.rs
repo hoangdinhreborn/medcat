@@ -1,12 +1,15 @@
 use crate::{
     domain::Tool,
     export::{self, Format},
-    jobs::{Controller, MAX_FILE},
+    jobs::{CloseDisposition, Controller, MAX_FILE},
     medinet::{ApiError, ApiResult, Session},
     models::{Mark, Phase, PreviewInput},
     store::Store,
     templates::{self, TemplateKind},
-    updates::Updates,
+    updates::{
+        Updates,
+        install::{self, Installer},
+    },
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -241,6 +244,7 @@ async fn medinet(
     window: WebviewWindow,
     state: tauri::State<'_, Arc<Controller>>,
     updates: tauri::State<'_, Updates>,
+    installer: tauri::State<'_, Installer>,
     action: String,
     payload: Value,
 ) -> ApiResult<Value> {
@@ -251,7 +255,24 @@ async fn medinet(
     match action.as_str() {
         "state" => return value(jobs.snapshot()),
         "openAuthor" => crate::updates::open_author()?,
-        "checkUpdate" => return value(updates.check().await?),
+        "checkUpdate" => {
+            return value(
+                updates
+                    .check()
+                    .await?
+                    .with_installer(install::supported(&window)),
+            );
+        }
+        "installUpdate" => {
+            let request: UpdateRequest = decode(payload)?;
+            let result = installer
+                .install(&window, jobs, &updates, &request.version)
+                .await;
+            if result.as_ref().is_err_and(|e| e.code == "update-changed") {
+                updates.invalidate_candidate(&request.version).await;
+            }
+            return value(result?);
+        }
         "openUpdate" => {
             let request: UpdateRequest = decode(payload)?;
             updates.open(&request.version).await?;
@@ -492,8 +513,21 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if install::configured(app.config()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let base = app.path().app_local_data_dir()?;
             fs::create_dir_all(&base)?;
+            if install::handoff_pending(&base) {
+                // This process cannot work, and must not claim the mutex while NSIS restarts the new version.
+                tauri_plugin_single_instance::destroy(app.handle());
+                let handle = app.handle().clone();
+                app.dialog()
+                    .message("Medinet đang bàn giao cho trình cài đặt. Chờ cài đặt xong; nếu chưa mở lại, hãy thử sau hai phút.")
+                    .title("Medinet Tổng hợp · Cập nhật")
+                    .show(move |_| handle.exit(0));
+                return Ok(());
+            }
             let store = Store::open(&base.join("jobs.sqlite3"))?;
             let device = device_id(&base);
             let vault = crate::remember_vault::RememberVault::open(&base)?;
@@ -508,6 +542,7 @@ pub fn run() {
             }));
             app.manage(jobs.clone());
             app.manage(Updates::new());
+            app.manage(Installer::default());
             let weak = Arc::downgrade(&jobs);
             tauri::async_runtime::spawn(async move {
                 let mut ticks = tokio::time::interval(Duration::from_secs(20));
@@ -534,17 +569,20 @@ pub fn run() {
                         controller.focus().await;
                     });
                 }
-                WindowEvent::CloseRequested { api, .. } if controller.is_busy() => {
-                    api.prevent_close();
-                    controller.pause_for_close();
-                    let window = win.clone();
-                    tauri::async_runtime::spawn(async move {
-                        while controller.is_busy() {
-                            tokio::time::sleep(Duration::from_millis(120)).await;
-                        }
-                        let _ = window.close();
-                    });
-                }
+                WindowEvent::CloseRequested { api, .. } => match controller.request_window_close() {
+                    CloseDisposition::Allow => {}
+                    CloseDisposition::InstallerOwnsShutdown => api.prevent_close(),
+                    CloseDisposition::WaitForCheckpoint => {
+                        api.prevent_close();
+                        let window = win.clone();
+                        tauri::async_runtime::spawn(async move {
+                            while controller.is_busy() {
+                                tokio::time::sleep(Duration::from_millis(120)).await;
+                            }
+                            let _ = window.close();
+                        });
+                    }
+                },
                 _ => {}
             }
         });

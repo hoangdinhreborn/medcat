@@ -115,6 +115,25 @@ struct State {
     active: Option<Active>,
     switching: bool,
     closing: bool,
+    updating: bool,
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) struct InstallGuard(Arc<Controller>);
+
+#[cfg(feature = "desktop")]
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        self.0.state().updating = false;
+        self.0.publish();
+    }
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) enum CloseDisposition {
+    Allow,
+    WaitForCheckpoint,
+    InstallerOwnsShutdown,
 }
 struct ChangeGuard<'a>(&'a Controller);
 impl Drop for ChangeGuard<'_> {
@@ -148,7 +167,7 @@ impl Controller {
     }
     fn owner(&self, state: &State) -> ApiResult<String> {
         let session = self.session.status();
-        if state.switching {
+        if state.switching || state.updating {
             return Err(busy());
         }
         if !matches!(session.state.as_str(), "active" | "refreshing") || state.owner != session.key
@@ -158,7 +177,7 @@ impl Controller {
         session.key.ok_or_else(signed_out)
     }
     fn idle(state: &State) -> ApiResult<()> {
-        if state.active.is_some() || state.switching || state.closing {
+        if state.active.is_some() || state.switching || state.closing || state.updating {
             Err(busy())
         } else {
             Ok(())
@@ -171,6 +190,42 @@ impl Controller {
         let s = self.state();
         s.active.is_some() || s.switching
     }
+    #[cfg(feature = "desktop")]
+    pub(crate) fn require_update_idle(&self) -> ApiResult<()> {
+        Self::idle(&self.state())
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn reserve_install(self: &Arc<Self>) -> ApiResult<InstallGuard> {
+        let mut state = self.state();
+        Self::idle(&state)?;
+        // Job workers clear the active slot only after their SQLite transactions finish.
+        // Setting updating under the same lock prevents any subsequent write or account switch.
+        state.updating = true;
+        Ok(InstallGuard(self.clone()))
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(crate) fn request_window_close(&self) -> CloseDisposition {
+        let mut state = self.state();
+        if state.updating {
+            return CloseDisposition::InstallerOwnsShutdown;
+        }
+        // Even an idle browser close must win the race against a later installer handoff.
+        state.closing = true;
+        if let Some(task) = &state.active {
+            task.cancel.store(true, Ordering::Release);
+        }
+        let wait = state.active.is_some() || state.switching;
+        drop(state);
+        if wait {
+            self.publish();
+            CloseDisposition::WaitForCheckpoint
+        } else {
+            CloseDisposition::Allow
+        }
+    }
+
     pub fn pause_for_close(&self) {
         let mut s = self.state();
         s.closing = true;
@@ -181,12 +236,20 @@ impl Controller {
         self.publish();
     }
     pub async fn focus(&self) {
+        if self.shutting_down() {
+            return;
+        }
         let _ = self.session.focus().await;
         self.publish();
     }
 
+    fn shutting_down(&self) -> bool {
+        let state = self.state();
+        state.closing || state.updating
+    }
+
     pub async fn tick(&self) {
-        if self.state().closing {
+        if self.shutting_down() {
             return;
         }
         let before = self.session.status();
@@ -944,5 +1007,38 @@ impl Controller {
 
     pub fn history_details(&self, id: &str) -> ApiResult<JobView> {
         Ok((&self.report(id)?).into())
+    }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+mod installer_tests {
+    use super::*;
+
+    #[test]
+    fn install_waits_for_active_jobs_and_reservation_blocks_work_and_close() {
+        let base = tempfile::tempdir().unwrap();
+        let store = Store::open(&base.path().join("jobs.sqlite3")).unwrap();
+        let session = Session::new(Uuid::new_v4().to_string()).unwrap();
+        let jobs = Arc::new(Controller::new(Arc::new(session), store, || {}));
+        jobs.state().active = Some(Active {
+            id: "test-job".into(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        assert!(jobs.require_update_idle().is_err());
+        assert!(jobs.reserve_install().is_err());
+        jobs.state().active = None;
+        let reservation = jobs.reserve_install().unwrap();
+        assert!(Controller::idle(&jobs.state()).is_err());
+        assert!(matches!(
+            jobs.request_window_close(),
+            CloseDisposition::InstallerOwnsShutdown
+        ));
+        drop(reservation);
+        assert!(jobs.require_update_idle().is_ok());
+        assert!(matches!(
+            jobs.request_window_close(),
+            CloseDisposition::Allow
+        ));
+        assert!(jobs.reserve_install().is_err());
     }
 }

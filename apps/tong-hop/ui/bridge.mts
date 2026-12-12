@@ -1,4 +1,4 @@
-import type { Action, DesktopApi, Result, Snapshot } from './contracts.mjs';
+import type { Action, DesktopApi, Result, Snapshot, UpdateProgress } from './contracts.mjs';
 
 type NativeBridge = {
   core: { invoke<T>(command: string, args: Record<string, unknown>): Promise<T> };
@@ -23,6 +23,15 @@ const bridge: DesktopApi = {
   intakeTemplate: () => call('intakeTemplate'), intakeInspect: input => call('intakeInspect', input),
   intakeExport: input => call('intakeExport', input),
   openAuthor: () => call('openAuthor'), checkUpdate: () => call('checkUpdate'), openUpdate: input => call('openUpdate', input),
+  installUpdate: input => call('installUpdate', input),
+  onUpdateProgress(callback) {
+    let closed = false;
+    let stop: (() => void) | undefined;
+    if (native) void native.event.listen<UpdateProgress>('medinet-update-progress', event => {
+      if (!closed) callback(event.payload);
+    }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; }).catch(() => {});
+    return () => { closed = true; stop?.(); };
+  },
   state: () => call('state'), login: input => call('login', input), restoreSession: () => call('restoreSession'), logout: () => call('logout'), pickFile: () => call('pickFile'),
   checkSource: input => call('checkSource', input), exportRetry: input => call('exportRetry', input),
   preview: input => call('preview', input), choose: input => call('choose', input), start: input => call('start', input), stop: input => call('stop', input),

@@ -21,7 +21,8 @@ export type HistoryInfo = {
 export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[] };
 export type PreviewInput = { tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; all?: boolean; refuseBlanks?: boolean };
 export type PickedFile = { id: string; name: string; size: number };
-export type UpdateInfo = { currentVersion: string; update: {version: string; notes: string} | null };
+export type UpdateInfo = { currentVersion: string; installable: boolean; update: {version: string; notes: string} | null };
+export type UpdateProgress = { phase: 'downloading' | 'installing'; received?: number; total?: number };
 export type IntakePreview = {
   totalRows: number; validRows: number; errorCount: number; truncated: boolean;
   rows: {line: number; identity: string; name: string; examDate: string; province: string; ward: string}[];
@@ -35,6 +36,8 @@ export type DesktopApi = {
   openAuthor(): Promise<Result<void>>;
   checkUpdate(): Promise<Result<UpdateInfo>>;
   openUpdate(input: {version: string}): Promise<Result<void>>;
+  installUpdate(input: {version: string}): Promise<Result<boolean>>;
+  onUpdateProgress(callback: (value: UpdateProgress) => void): () => void;
   state(): Promise<Result<Snapshot>>;
   login(input: { username: string; password: string; policyAccepted: boolean; remember: boolean }): Promise<Result<void>>;
   restoreSession(): Promise<Result<void>>;
@@ -55,4 +58,4 @@ export type DesktopApi = {
   historyDetails(input: { jobId: string }): Promise<Result<JobView>>;
   onChange(callback: (snapshot: Snapshot) => void): () => void;
 };
-export type Action = Exclude<keyof DesktopApi, 'onChange'>;
+export type Action = Exclude<keyof DesktopApi, 'onChange' | 'onUpdateProgress'>;
