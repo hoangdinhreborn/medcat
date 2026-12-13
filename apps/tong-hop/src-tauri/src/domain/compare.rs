@@ -1,10 +1,11 @@
 //! Read-only projection of business fields from the existing, matched report row.
 //! Never retain an entire remote form, and never infer a missing value from a different phiếu.
 use super::{
-    Operation, Sample, Target,
+    Operation, Sample, Target, exam_method_name,
     import::{lab_wire, norm, plain, suggestion_label},
-    workplace_name,
+    payment_name, workplace_name,
 };
+use crate::intake::catalogs::{Catalog, METHOD, PAYMENT, resolve};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -236,6 +237,12 @@ fn change(field: &str, before: Option<String>, after: String) -> FieldChange {
     }
 }
 
+fn billing_current(raw: &Map<String, Value>, keys: &[&str], catalog: Catalog) -> Option<String> {
+    consistent_observation(raw, keys, |value| {
+        resolve(value, catalog).map(|(_, label)| label.into())
+    })
+}
+
 pub(super) fn project(
     raw: &Map<String, Value>,
     target: &Target,
@@ -256,10 +263,52 @@ pub(super) fn project(
             })
             .into_iter()
             .collect(),
-        Operation::Workplace { workplace } => workplace_name(*workplace)
-            .map(|name| change("Nơi công tác", workplace_current(raw), name.into()))
-            .into_iter()
-            .collect(),
+        Operation::Workplace {
+            workplace,
+            exam_method,
+            payment,
+        } => [
+            workplace
+                .and_then(workplace_name)
+                .map(|name| change("Nơi công tác", workplace_current(raw), name.into())),
+            exam_method.and_then(exam_method_name).map(|name| {
+                change(
+                    "Hình thức khám",
+                    billing_current(
+                        raw,
+                        &[
+                            "HinhThucChiTraKhamSK_ChiTiet",
+                            "HinhThucChiTraKhamSK_ChiTiet-Display",
+                            "HinhThucChiTraKhamSK_ChiTiet_Display",
+                            "HinhThucKham",
+                            "HinhThucKham_Display",
+                        ],
+                        METHOD,
+                    ),
+                    name.into(),
+                )
+            }),
+            payment.and_then(payment_name).map(|name| {
+                change(
+                    "Hình thức chi trả",
+                    billing_current(
+                        raw,
+                        &[
+                            "HinhThucChiTraKhamSK",
+                            "HinhThucChiTraKhamSK_Display",
+                            "HinhThucChiTraKhamSK-Display",
+                            "HinhThucChiTra",
+                            "HinhThucChiTra_Display",
+                        ],
+                        PAYMENT,
+                    ),
+                    name.into(),
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         // The adapter sets only the test status. Possible server-side removal of CLS cannot be enumerated from this report.
         Operation::Refuse => vec![change(
             "Tình trạng xét nghiệm",

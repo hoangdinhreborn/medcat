@@ -475,6 +475,8 @@ impl Controller {
             }),
             sample: input.sample,
             workplace: input.workplace,
+            exam_method: input.exam_method,
+            payment: input.payment,
             all: input.all,
             refuse_blanks: input.refuse_blanks,
         }

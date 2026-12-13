@@ -113,10 +113,39 @@ impl Preflight {
 pub(crate) fn inspect(input: &Input) -> ApiResult<Preflight> {
     let mut checked = Preflight::default();
     match input.tool {
-        Tool::Lookup | Tool::Workplace => inspect_ids(input, &mut checked),
+        Tool::Lookup => inspect_ids(input, &mut checked),
+        Tool::Workplace => inspect_admin(input, &mut checked),
         Tool::Conclusion | Tool::Cls => inspect_exams(input, &mut checked),
     }
     Ok(checked)
+}
+
+fn inspect_admin(input: &Input, checked: &mut Preflight) {
+    let report = import::admin_report(
+        input.list.as_deref(),
+        input.file.as_ref(),
+        input.workplace,
+        input.exam_method,
+        input.payment,
+        |source, line, blocking, message| {
+            checked.push(
+                match source {
+                    import::AdminSource::List => Source::List,
+                    import::AdminSource::File => Source::File,
+                },
+                line,
+                if blocking {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                message,
+            )
+        },
+    );
+    checked.total_rows = report.total_rows;
+    checked.valid_rows = report.valid_rows;
+    checked.skipped_rows = report.skipped_rows;
 }
 
 fn inspect_ids(input: &Input, checked: &mut Preflight) {
@@ -428,6 +457,8 @@ mod tests {
             }),
             sample: None,
             workplace: None,
+            exam_method: None,
+            payment: None,
             all: false,
             refuse_blanks: false,
         }
@@ -516,6 +547,116 @@ mod tests {
             broken.issues.iter().any(
                 |issue| issue.message.contains("không được nhận diện") && issue.line == Some(1)
             )
+        );
+    }
+
+    #[test]
+    fn admin_preflight_uses_file_cells_not_pasted_choices_and_rejects_conflicts() {
+        let csv = "CCCD,Hình thức khám,Hình thức chi trả\n000123456789,Khám phi địa giới,\n\n000123456790,,4041\n000123456791,,\n";
+        let mut proposed = input(Tool::Workplace, Some("000123456792"), Some(csv));
+        proposed.exam_method = Some(5083);
+        proposed.payment = Some(4039);
+        let result = inspect(&proposed).unwrap();
+        assert_eq!(
+            (result.valid, result.valid_rows, result.skipped_rows),
+            (true, 3, 1)
+        );
+        let rows = import::admin_rows(
+            proposed.list.as_deref(),
+            proposed.file.as_ref(),
+            None,
+            proposed.exam_method,
+            proposed.payment,
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.exam_method, row.payment))
+                .collect::<Vec<_>>(),
+            [
+                (Some(5083), Some(4039)),
+                (Some(5084), None),
+                (None, Some(4041)),
+                (None, None)
+            ]
+        );
+        proposed.list = Some("000123456789".into());
+        let conflict = inspect(&proposed).unwrap();
+        let issues = serde_json::to_value(&conflict).unwrap();
+        assert!(!conflict.valid);
+        assert_eq!(issues["issues"][0]["source"], "file");
+        assert_eq!(issues["issues"][0]["line"], 2);
+        assert!(
+            issues["issues"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("xung đột")
+        );
+        assert!(
+            import::admin_rows(
+                proposed.list.as_deref(),
+                proposed.file.as_ref(),
+                None,
+                proposed.exam_method,
+                proposed.payment
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn admin_preflight_reports_bad_nonempty_catalogs_and_ambiguous_headers() {
+        let bad = input(
+            Tool::Workplace,
+            None,
+            Some("CCCD,Hình thức khám,Hình thức chi trả\r\n\r\n000123456789,508,=4039\r\n"),
+        );
+        let bad = inspect(&bad).unwrap();
+        assert_eq!((bad.valid, bad.error_count), (false, 2));
+        assert!(bad.issues.iter().all(|issue| issue.line == Some(3)));
+        let duplicate = input(
+            Tool::Workplace,
+            None,
+            Some("CCCD,Hình thức khám,HinhThucKham\n000123456789,5083,5083\n"),
+        );
+        let duplicate = inspect(&duplicate).unwrap();
+        assert_eq!((duplicate.valid, duplicate.error_count), (false, 1));
+        assert_eq!(duplicate.issues[0].line, Some(1));
+    }
+
+    #[test]
+    fn admin_legacy_and_identical_tuples_dedupe_without_global_file_fallback() {
+        let csv = "CCCD\n000123456789\n000123456789\n";
+        let legacy = input(Tool::Workplace, None, Some(csv));
+        let workplace = crate::domain::workplaces()[0].id;
+        let rows = import::admin_rows(
+            None,
+            legacy.file.as_ref(),
+            Some(workplace),
+            Some(5083),
+            Some(4039),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].workplace, rows[0].exam_method, rows[0].payment),
+            (Some(workplace), None, None)
+        );
+        assert!(
+            import::admin_rows(None, legacy.file.as_ref(), None, Some(5083), Some(4039)).is_err()
+        );
+        let csv = "CCCD,Hình thức khám\n000123456789,Khám theo hợp đồng\n000123456789,5083\n";
+        let same = input(Tool::Workplace, None, Some(csv));
+        let report = inspect(&same).unwrap();
+        assert_eq!(
+            (report.valid, report.valid_rows, report.skipped_rows),
+            (true, 1, 1)
+        );
+        assert_eq!(
+            import::admin_rows(None, same.file.as_ref(), None, None, None)
+                .unwrap()
+                .len(),
+            1
         );
     }
 

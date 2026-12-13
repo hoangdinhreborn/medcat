@@ -36,6 +36,8 @@ pub struct Input {
     pub file: Option<Upload>,
     pub sample: Option<String>,
     pub workplace: Option<u32>,
+    pub exam_method: Option<u32>,
+    pub payment: Option<u32>,
     #[serde(default)]
     pub all: bool,
     #[serde(default, alias = "refuse_blanks")]
@@ -171,10 +173,20 @@ impl Sample {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Operation {
-    Conclusion { suggestion: u32 },
-    Cls { fields: Map<String, Value> },
+    Conclusion {
+        suggestion: u32,
+    },
+    Cls {
+        fields: Map<String, Value>,
+    },
     Refuse,
-    Workplace { workplace: u32 },
+    Workplace {
+        workplace: Option<u32>,
+        #[serde(default)]
+        exam_method: Option<u32>,
+        #[serde(default)]
+        payment: Option<u32>,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -263,6 +275,71 @@ fn workplace_name(id: u32) -> Option<&'static str> {
         .find(|(n, _)| *n == id)
         .map(|(_, name)| *name)
 }
+fn catalog_label(catalog: crate::intake::catalogs::Catalog, id: u32) -> Option<&'static str> {
+    catalog
+        .iter()
+        .find_map(|&(value, label)| (value == id).then_some(label))
+}
+fn exam_method_name(id: u32) -> Option<&'static str> {
+    catalog_label(crate::intake::catalogs::METHOD, id)
+}
+fn payment_name(id: u32) -> Option<&'static str> {
+    catalog_label(crate::intake::catalogs::PAYMENT, id)
+}
+
+#[derive(Clone, Copy)]
+struct AdminEdits {
+    workplace: Option<(u32, &'static str)>,
+    exam_method: Option<(u32, &'static str)>,
+    payment: Option<(u32, &'static str)>,
+}
+impl AdminEdits {
+    fn any(self) -> bool {
+        self.workplace.is_some() || self.billing()
+    }
+    fn billing(self) -> bool {
+        self.exam_method.is_some() || self.payment.is_some()
+    }
+}
+
+fn admin_edits(
+    workplace: Option<u32>,
+    exam_method: Option<u32>,
+    payment: Option<u32>,
+) -> ApiResult<AdminEdits> {
+    let resolve = |id: Option<u32>, label: fn(u32) -> Option<&'static str>, error| {
+        id.map(|id| {
+            label(id)
+                .map(|name| (id, name))
+                .ok_or_else(|| bad_input(error))
+        })
+        .transpose()
+    };
+    Ok(AdminEdits {
+        workplace: resolve(workplace, workplace_name, "Nơi công tác không hợp lệ.")?,
+        exam_method: resolve(
+            exam_method,
+            exam_method_name,
+            "Hình thức khám không hợp lệ.",
+        )?,
+        payment: resolve(payment, payment_name, "Hình thức chi trả không hợp lệ.")?,
+    })
+}
+
+#[cfg(any(feature = "desktop", test))]
+impl PreparedRow {
+    pub(crate) fn admin_file_values(&self) -> Option<(Option<u32>, Option<u32>)> {
+        match &self.operation {
+            Some(Operation::Workplace {
+                exam_method,
+                payment,
+                ..
+            }) => Some((*exam_method, *payment)),
+            _ => None,
+        }
+    }
+}
+
 pub fn workplaces() -> Vec<Workplace> {
     WORKPLACES
         .iter()
@@ -510,79 +587,74 @@ pub async fn prepare_with(
         on_row,
     };
     match input.tool {
-        Tool::Lookup | Tool::Workplace => {
-            let workplace = if input.tool == Tool::Workplace {
-                let id = input
-                    .workplace
-                    .ok_or_else(|| bad_input("Nơi công tác không hợp lệ."))?;
-                Some((
-                    id,
-                    workplace_name(id).ok_or_else(|| bad_input("Nơi công tác không hợp lệ."))?,
-                ))
-            } else {
-                None
-            };
+        Tool::Workplace => {
+            let rows = import::admin_rows(
+                input.list.as_deref(),
+                input.file.as_ref(),
+                input.workplace,
+                input.exam_method,
+                input.payment,
+            )?;
+            drop(input.file);
+            for row in rows {
+                check_cancel(is_cancelled)?;
+                prepare_workplace(&search, &mut out, &row, input.all, today).await?;
+            }
+        }
+        Tool::Lookup => {
             let ids = identities(input.list.as_deref(), input.file.as_ref())?;
             drop(input.file);
             for id in ids {
-                if let Some((workplace, name)) = workplace {
-                    prepare_workplace(&search, &mut out, &id, workplace, name, input.all, today)
-                        .await?;
-                } else {
-                    let wanted = match mode {
-                        Mode::Fixed(sample) if !input.all => vec![sample],
-                        _ => Sample::ALL.to_vec(),
-                    };
-                    for sample in wanted {
-                        match search.records(sample, Some(&id), None).await {
-                            Ok(raw) => {
-                                let mut matched = raw
-                                    .iter()
-                                    .filter(|r| adapter::exact_id(r, &id))
-                                    .map(|r| adapter::lookup(r, &id, sample, today))
-                                    .collect::<Vec<_>>();
-                                matched.sort_by_key(|r| {
-                                    std::cmp::Reverse(
-                                        r.record_id.parse::<u64>().unwrap_or_default(),
-                                    )
-                                });
-                                if matched.is_empty() {
-                                    out.push(base(
-                                        &id,
-                                        sample.upper(),
-                                        RowState::Done,
-                                        "Không tìm thấy phiếu khớp định danh.",
-                                    ))?;
-                                }
-                                for lookup in matched {
-                                    let label = [id.as_str(), &lookup.name]
-                                        .into_iter()
-                                        .filter(|s| !s.is_empty())
-                                        .collect::<Vec<_>>()
-                                        .join(" · ");
-                                    let form = (!lookup.form_id.is_empty())
-                                        .then(|| format!("Phiếu #{}", lookup.form_id))
-                                        .unwrap_or_default();
-                                    let detail = [
-                                        sample.upper(),
-                                        lookup.date.as_str(),
-                                        form.as_str(),
-                                        lookup.payment.as_str(),
-                                    ]
+                let wanted = match mode {
+                    Mode::Fixed(sample) if !input.all => vec![sample],
+                    _ => Sample::ALL.to_vec(),
+                };
+                for sample in wanted {
+                    match search.records(sample, Some(&id), None).await {
+                        Ok(raw) => {
+                            let mut matched = raw
+                                .iter()
+                                .filter(|r| adapter::exact_id(r, &id))
+                                .map(|r| adapter::lookup(r, &id, sample, today))
+                                .collect::<Vec<_>>();
+                            matched.sort_by_key(|r| {
+                                std::cmp::Reverse(r.record_id.parse::<u64>().unwrap_or_default())
+                            });
+                            if matched.is_empty() {
+                                out.push(base(
+                                    &id,
+                                    sample.upper(),
+                                    RowState::Done,
+                                    "Không tìm thấy phiếu khớp định danh.",
+                                ))?;
+                            }
+                            for lookup in matched {
+                                let label = [id.as_str(), &lookup.name]
                                     .into_iter()
                                     .filter(|s| !s.is_empty())
                                     .collect::<Vec<_>>()
                                     .join(" · ");
-                                    let row =
-                                        base(label, detail, RowState::Done, &lookup.status_text);
-                                    out.push(PreparedRow {
-                                        lookup: Some(lookup),
-                                        ..row
-                                    })?;
-                                }
+                                let form = (!lookup.form_id.is_empty())
+                                    .then(|| format!("Phiếu #{}", lookup.form_id))
+                                    .unwrap_or_default();
+                                let detail = [
+                                    sample.upper(),
+                                    lookup.date.as_str(),
+                                    form.as_str(),
+                                    lookup.payment.as_str(),
+                                ]
+                                .into_iter()
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                                let row = base(label, detail, RowState::Done, &lookup.status_text);
+                                out.push(PreparedRow {
+                                    lookup: Some(lookup),
+                                    ..row
+                                })?;
                             }
-                            Err(e) => out.read_failure(e, id.clone(), sample.upper().into())?,
                         }
+                        Err(e) => out.read_failure(e, id.clone(), sample.upper().into())?,
                     }
                 }
             }
@@ -613,21 +685,46 @@ pub async fn prepare_with(
 async fn prepare_workplace(
     search: &Search<'_>,
     out: &mut Collector<'_>,
-    id: &str,
-    workplace: u32,
-    name: &str,
+    row: &import::AdminRow,
     all: bool,
     today: NaiveDate,
 ) -> ApiResult<()> {
-    let detail = format!(
-        "{name} · {}",
-        if all {
-            "Tất cả phiếu"
-        } else {
-            "Phiếu mới nhất"
-        }
-    );
-    let op = Operation::Workplace { workplace };
+    let id = &row.identity;
+    let op = Operation::Workplace {
+        workplace: row.workplace,
+        exam_method: row.exam_method,
+        payment: row.payment,
+    };
+    let edits = admin_edits(row.workplace, row.exam_method, row.payment)?;
+    if !edits.any() {
+        return out.push(base(
+            id,
+            "Giữ nguyên",
+            RowState::Skipped,
+            "Không có mục cần thay đổi; chưa tra cứu hoặc lưu phiếu.",
+        ));
+    }
+    let detail = [
+        edits.workplace.map(|(_, v)| format!("Nơi công tác: {v}")),
+        edits
+            .exam_method
+            .map(|(_, v)| format!("Hình thức khám: {v}")),
+        edits
+            .payment
+            .map(|(_, v)| format!("Hình thức chi trả: {v}")),
+        Some(
+            if all {
+                "Tất cả phiếu"
+            } else {
+                "Phiếu mới nhất"
+            }
+            .into(),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     let fetched = async {
         let mut candidates = vec![];
         for sample in Sample::ALL {
@@ -673,6 +770,15 @@ async fn prepare_workplace(
             target.sample.upper(),
             target.form_id
         );
+        if edits.billing() && target.sample == Sample::M4 {
+            out.push(base(
+                label,
+                &detail,
+                RowState::Skipped,
+                "Chưa xác minh danh mục hình thức khám và chi trả cho mẫu M4; không ghi phiếu.",
+            ))?;
+            continue;
+        }
         if !target.valid_for(&op) {
             out.push(base(
                 label,
@@ -928,14 +1034,18 @@ pub async fn execute(
             target.male.ok_or_else(invalid)?,
             fields,
         )?,
-        Operation::Refuse => adapter::tthc(api, target, None).await?,
-        Operation::Workplace { workplace } => {
-            adapter::tthc(
+        Operation::Refuse => adapter::tthc(api, target).await?,
+        Operation::Workplace {
+            workplace,
+            exam_method,
+            payment,
+        } => {
+            return adapter::save_admin(
                 api,
                 target,
-                Some((*workplace, workplace_name(*workplace).ok_or_else(invalid)?)),
+                admin_edits(*workplace, *exam_method, *payment)?,
             )
-            .await?
+            .await;
         }
     };
     adapter::require_saved(&api.request(request).await?)?;

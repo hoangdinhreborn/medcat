@@ -1,5 +1,5 @@
 use super::import::{clean, date, identity, lab_wire, norm, patient_age, plain, suggestion_label};
-use super::{LookupResult, LookupStatus, Sample, Target, api_error, auth_failure};
+use super::{AdminEdits, LookupResult, LookupStatus, Sample, Target, api_error, auth_failure};
 use crate::medinet::{ApiResult, Medinet, RequestKind, RequestSpec};
 use chrono::NaiveDate;
 use regex::Regex;
@@ -787,21 +787,37 @@ fn safe_json(v: &Value, depth: u8) -> bool {
     }
 }
 
-pub(super) async fn tthc(
-    api: &dyn Medinet,
-    t: &Target,
-    workplace: Option<(u32, &str)>,
-) -> ApiResult<RequestSpec> {
+const PAY_FIELD: &str = "HinhThucChiTraKhamSK";
+const METHOD_FIELD: &str = "HinhThucChiTraKhamSK_ChiTiet";
+const PAY_DISPLAYS: &[&str] = &[
+    "HinhThucChiTraKhamSK_Display",
+    "HinhThucChiTraKhamSK-Display",
+];
+const METHOD_DISPLAYS: &[&str] = &[
+    "HinhThucChiTraKhamSK_ChiTiet-Display",
+    "HinhThucChiTraKhamSK_ChiTiet_Display",
+];
+
+struct VerifiedTthc {
+    form: Map<String, Value>,
+    real_cd: String,
+    guid: Value,
+}
+
+fn tthc_rejected() -> crate::medinet::ApiError {
+    api_error(
+        "write-rejected",
+        "Không xác minh được đúng phiếu TTHC; chưa ghi thay đổi.",
+    )
+}
+
+async fn verified_tthc(api: &dyn Medinet, t: &Target) -> ApiResult<VerifiedTthc> {
     let citizen = t.cd_id.clone().unwrap_or_else(|| t.record_id.to_string());
     let id = t.form_id.to_string();
     let mut query = form_query("1000092", t.form_id, TTHC_NAV, &citizen, t.sample);
     query.insert("SessionSiteId".into(), SITE.into());
-    let fail = || {
-        api_error(
-            "write-rejected",
-            "Không xác minh được đúng phiếu TTHC; chưa ghi thay đổi.",
-        )
-    };
+    let fail = tthc_rejected;
+    let fresh_guid = guid();
     let response = api
         .request(RequestSpec {
             path: FORM_READ.into(),
@@ -811,7 +827,7 @@ pub(super) async fn tthc(
                 ("cdId", json!(citizen)),
                 ("phieukhamId", json!(id)),
                 ("MauKham", json!(t.sample.exam())),
-                ("KSKDK_TTHC_guid", guid()),
+                ("KSKDK_TTHC_guid", fresh_guid.clone()),
                 ("DataFlowData", json!("")),
             ]),
         })
@@ -844,6 +860,26 @@ pub(super) async fn tthc(
     {
         return Err(fail());
     }
+    Ok(VerifiedTthc {
+        form: form.clone(),
+        real_cd,
+        guid: fresh_guid,
+    })
+}
+
+pub(super) async fn tthc(api: &dyn Medinet, t: &Target) -> ApiResult<RequestSpec> {
+    build_tthc(t, &verified_tthc(api, t).await?, None)
+}
+
+fn build_tthc(
+    t: &Target,
+    view: &VerifiedTthc,
+    edits: Option<AdminEdits>,
+) -> ApiResult<RequestSpec> {
+    let form = &view.form;
+    let real_cd = &view.real_cd;
+    let id = t.form_id.to_string();
+    let fail = tthc_rejected;
     let attach = form
         .get("AttachmentFile")
         .filter(|v| !v.is_null())
@@ -853,7 +889,7 @@ pub(super) async fn tthc(
         return Err(fail());
     }
     let meta = [
-        ("KSKDK_TTHC_guid", guid()),
+        ("KSKDK_TTHC_guid", view.guid.clone()),
         (
             "navguid",
             json!(Uuid::new_v4().to_string().to_ascii_uppercase()),
@@ -870,11 +906,27 @@ pub(super) async fn tthc(
         ("labelactioncode", json!("SAVE")),
         ("formdata_parent", json!("null")),
     ];
-    let mut override_fields = if let Some((work, name)) = workplace {
-        vec![
-            ("NoiCongTac", json!(work)),
-            ("NoiCongTac_Display", json!(name)),
-        ]
+    let mut override_fields = if let Some(edits) = edits {
+        let mut fields = vec![];
+        if let Some((work, name)) = edits.workplace {
+            fields.extend([
+                ("NoiCongTac", json!(work)),
+                ("NoiCongTac_Display", json!(name)),
+            ]);
+        }
+        if let Some((code, name)) = edits.exam_method {
+            fields.extend([
+                (METHOD_FIELD, json!(code.to_string())),
+                (METHOD_DISPLAYS[0], json!(name)),
+            ]);
+        }
+        if let Some((code, name)) = edits.payment {
+            fields.extend([
+                (PAY_FIELD, json!(code.to_string())),
+                (PAY_DISPLAYS[0], json!(name)),
+            ]);
+        }
+        fields
     } else {
         vec![
             ("TinhTrangThucHienXetNghiem", json!("5352")),
@@ -897,7 +949,17 @@ pub(super) async fn tthc(
             .chain(CD_KEYS)
             .map(|k| k.to_ascii_lowercase()),
     );
-    if workplace.is_none() {
+    if let Some(edits) = edits {
+        if edits.workplace.is_some() {
+            reserved.insert("noicongtac-display".into());
+        }
+        if edits.exam_method.is_some() {
+            reserved.extend(METHOD_DISPLAYS.iter().map(|v| v.to_ascii_lowercase()));
+        }
+        if edits.payment.is_some() {
+            reserved.extend(PAY_DISPLAYS.iter().map(|v| v.to_ascii_lowercase()));
+        }
+    } else {
         reserved.insert("tinhtrangthuchienxetnghiem_display".into());
     }
     let mut preserved = Map::new();
@@ -919,14 +981,20 @@ pub(super) async fn tthc(
         ("GioiTinh-Display", "GioiTinh"),
     ];
     for (display, key) in displays {
-        preserved
-            .entry(display)
-            .or_insert_with(|| old_display(key, form.get(key)));
+        if edits.is_some_and(AdminEdits::billing) && matches!(key, PAY_FIELD | METHOD_FIELD) {
+            // Leave an untouched label as-is, including absence. Requested labels are supplied separately.
+            continue;
+        }
+        if !reserved.contains(&display.to_ascii_lowercase()) {
+            preserved
+                .entry(display)
+                .or_insert_with(|| old_display(key, form.get(key)));
+        }
     }
     for display in ["DiaChiHienTai_Tinh_Display", "DoiTuongKham_Display"] {
         preserved.entry(display).or_insert(json!("[object Object]"));
     }
-    if workplace.is_some() {
+    if edits.is_some() {
         preserved
             .entry("TinhTrangThucHienXetNghiem-Display")
             .or_insert_with(|| {
@@ -954,4 +1022,85 @@ pub(super) async fn tthc(
         kind: RequestKind::Write,
         body,
     })
+}
+
+fn known_current_id(form: &Map<String, Value>, key: &str) -> Option<Option<u32>> {
+    let mut aliases = form.iter().filter(|(k, _)| k.eq_ignore_ascii_case(key));
+    let (spelling, value) = aliases.next()?;
+    if spelling != key || aliases.next().is_some() {
+        return None;
+    }
+    match value {
+        Value::Null => Some(None),
+        Value::String(s) if s.trim().is_empty() => Some(None),
+        value => scalar(value)?
+            .parse::<u32>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Some),
+    }
+}
+
+pub(super) async fn save_admin(
+    api: &dyn Medinet,
+    target: &Target,
+    edits: AdminEdits,
+) -> ApiResult<String> {
+    if !edits.any() {
+        return Err(tthc_rejected());
+    }
+    if edits.billing() && target.sample == Sample::M4 {
+        return Err(api_error(
+            "write-rejected",
+            "Chưa xác minh được danh mục chi trả và hình thức khám cho mẫu M4; chưa ghi phiếu.",
+        ));
+    }
+    let view = verified_tthc(api, target).await?;
+    if !edits.billing() {
+        require_saved(&api.request(build_tthc(target, &view, Some(edits))?).await?)?;
+        return Ok("Đã lưu.".into());
+    }
+    let guard = || {
+        api_error(
+            "write-rejected",
+            "Không đọc được cả Hình thức khám và Hình thức chi trả từ phiếu; chưa ghi để tránh đổi mục cần giữ nguyên.",
+        )
+    };
+    let method = known_current_id(&view.form, METHOD_FIELD).ok_or_else(guard)?;
+    let payment = known_current_id(&view.form, PAY_FIELD).ok_or_else(guard)?;
+    let desired_method = edits.exam_method.map(|(id, _)| id).or(method);
+    let desired_payment = edits.payment.map(|(id, _)| id).or(payment);
+    if desired_method == method && desired_payment == payment && edits.workplace.is_none() {
+        return Ok("Phiếu đã có đúng lựa chọn; không gửi lệnh lưu.".into());
+    }
+    if desired_payment == Some(4042)
+        && desired_payment != payment
+        && !view
+            .form
+            .get("NguonKhac_GhiRo")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !plain(text).is_empty())
+    {
+        return Err(api_error(
+            "write-rejected",
+            "Phiếu chưa ghi rõ nội dung Nguồn khác; chưa đổi hình thức chi trả.",
+        ));
+    }
+    require_saved(&api.request(build_tthc(target, &view, Some(edits))?).await?)?;
+    let unknown = || {
+        api_error(
+            "write-unknown",
+            "Medinet đã nhận lệnh lưu nhưng kết quả đọc lại chưa khớp. Hãy đối chiếu cả Hình thức khám và Chi trả; không tự gửi lại.",
+        )
+    };
+    let after = verified_tthc(api, target).await.map_err(|_| unknown())?;
+    if known_current_id(&after.form, METHOD_FIELD) != Some(desired_method)
+        || known_current_id(&after.form, PAY_FIELD) != Some(desired_payment)
+        || edits
+            .workplace
+            .is_some_and(|(id, _)| known_current_id(&after.form, "NoiCongTac") != Some(Some(id)))
+    {
+        return Err(unknown());
+    }
+    Ok("Đã lưu và đối chiếu lại trên Medinet.".into())
 }

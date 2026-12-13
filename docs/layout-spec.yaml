@@ -32,7 +32,7 @@ regions:
           - { el: button, shape: ghost, intent: neutral, action: navigate(lookup) }
           - { el: button, shape: ghost, intent: neutral, action: navigate(conclusion) }
           - { el: button, shape: ghost, intent: neutral, action: navigate(cls) }
-          - { el: button, shape: ghost, intent: neutral, action: navigate(workplace) }
+          - { el: button, shape: ghost, intent: neutral, action: navigate(workplace), label: Chỉnh hành chính }
           - { el: button, shape: ghost, intent: neutral, action: navigate(intake_draft) }
   main:
     layer: 1
@@ -59,6 +59,10 @@ regions:
           - { el: button, shape: ghost, intent: neutral, action: open(start_calendar), aria: Mở lịch Từ ngày }
           - { el: button, shape: ghost, intent: neutral, action: open(end_calendar), aria: Mở lịch Đến ngày }
           - { el: button, shape: ghost, intent: neutral, action: download_excel_template }
+          - { el: field, shape: outline, intent: neutral, label: Nơi công tác, action: edit(workplace), default: unchanged, when: tool.workplace, step: options }
+          - { el: field, shape: outline, intent: neutral, label: Hình thức khám, action: edit(exam_method), default: unchanged, when: tool.workplace_with_pasted_ids, step: options }
+          - { el: field, shape: outline, intent: neutral, label: Hình thức chi trả, action: edit(payment), default: unchanged, when: tool.workplace_with_pasted_ids, step: options }
+          - { el: text, role: body-m, bind: admin.input_scope_and_blank_rules, when: tool.workplace, step: options }
           - { el: button, shape: outline, intent: neutral, action: check_source }
           - { el: button, shape: filled, intent: primary, action: preview_request }
           - { el: button, shape: outline, intent: neutral, action: resume_checkpoint }

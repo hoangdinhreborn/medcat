@@ -5,7 +5,10 @@ use std::{
     io::{Cursor, Write},
 };
 
-use crate::domain::suggestion_label;
+use crate::{
+    domain::{import::ADMIN_HEADERS, suggestion_label},
+    intake::catalogs,
+};
 use serde::Deserialize;
 use zip::{CompressionMethod, ZipWriter, result::ZipResult, write::SimpleFileOptions};
 
@@ -25,8 +28,11 @@ const LOOKUP_NOTES: &[&str] = &[
     "Chọn tệp trong mục Tra cứu, rồi chọn mẫu phiếu và khoảng ngày nếu cần lọc kết quả.",
 ];
 const WORKPLACE_NOTES: &[&str] = &[
-    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Không điền tên nơi công tác vào Excel.",
-    "Trong mục Nơi công tác, chọn khoảng ngày và Nơi công tác mới. Xem trước đúng phiếu trước khi ghi.",
+    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Tệp chỉ có cột CCCD vẫn được hỗ trợ.",
+    "Hình thức khám và Hình thức chi trả: nhập mã hoặc tên đầy đủ trong danh mục dưới đây. Bỏ trống từng ô để giữ nguyên giá trị trên phiếu.",
+    "Không dùng giá trị khám/chi trả chung để điền ô trống trong tệp; các lựa chọn chung đó chỉ áp dụng cho danh sách CCCD nhập tay.",
+    "Nếu cần đổi Nơi công tác, chọn giá trị chung trong ứng dụng. Lựa chọn này áp dụng cho cả tệp và danh sách nhập tay; không điền nơi công tác vào Excel.",
+    "Mã 4042 – Nguồn khác chỉ áp dụng khi phiếu đã có thông tin nguồn khác. Xem trước đúng phiếu trước khi ghi.",
 ];
 const CONCLUSION_HEADERS: &[&str] = &["CCCD", "Họ tên", "Ngày sinh", "Tuổi", "Đề nghị"];
 const CLS_HEADERS: &[&str] = &[
@@ -82,7 +88,7 @@ impl TemplateKind {
             Self::Lookup => "Medinet-Mau-Tra-Cuu-Ho-So.xlsx",
             Self::Conclusion => "Medinet-Mau-Ket-Luan.xlsx",
             Self::Cls => "Medinet-Mau-Can-Lam-Sang.xlsx",
-            Self::Workplace => "Medinet-Mau-Noi-Cong-Tac.xlsx",
+            Self::Workplace => "Medinet-Mau-Cap-Nhat-Hanh-Chinh.xlsx",
             Self::Create => "Medinet-Mau-Tao-Phieu.xlsx",
         }
     }
@@ -91,7 +97,8 @@ impl TemplateKind {
         match self {
             Self::Conclusion => CONCLUSION_HEADERS,
             Self::Cls => CLS_HEADERS,
-            Self::Lookup | Self::Workplace => ID_HEADERS,
+            Self::Lookup => ID_HEADERS,
+            Self::Workplace => ADMIN_HEADERS,
             Self::Create => &crate::intake::HEADERS,
         }
     }
@@ -202,6 +209,8 @@ fn data_sheet(kind: TemplateKind) -> String {
             )
             .unwrap();
         }
+    } else if matches!(kind, TemplateKind::Workplace) {
+        sheet.push_str(r#"<col min="2" max="3" width="37" customWidth="1"/>"#);
     } else if headers.len() > 1 {
         sheet.push_str(r#"<col min="2" max="2" width="27" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/>"#);
     }
@@ -221,6 +230,19 @@ fn data_sheet(kind: TemplateKind) -> String {
     sheet.push_str("</row></sheetData>");
     if matches!(kind, TemplateKind::Conclusion) {
         sheet.push_str(r#"<dataValidations count="1"><dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Mã đề nghị" prompt="Xem bảng mã trên trang Hướng dẫn." errorTitle="Mã không hợp lệ" error="Chọn mã 1–4 hoặc 5172–5175." sqref="E2:E5001"><formula1>"1,2,3,4,5172,5173,5174,5175"</formula1></dataValidation></dataValidations>"#);
+    } else if matches!(kind, TemplateKind::Workplace) {
+        sheet.push_str(r#"<dataValidations count="2">"#);
+        for (column, catalog) in [("B", catalogs::METHOD), ("C", catalogs::PAYMENT)] {
+            let codes = catalog
+                .iter()
+                .map(|(id, _)| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            // Unlike arbitrary user strings, catalog codes are numeric and XML-safe.
+            // Do not reject full catalog labels typed instead of selecting an ID.
+            write!(sheet, r#"<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="0" promptTitle="Giữ nguyên nếu để trống" prompt="Chọn mã hoặc nhập tên đầy đủ từ trang Hướng dẫn." sqref="{column}2:{column}5001"><formula1>"{codes}"</formula1></dataValidation>"#).unwrap();
+        }
+        sheet.push_str("</dataValidations>");
     }
     sheet.push_str("</worksheet>");
     sheet
@@ -241,9 +263,21 @@ fn instructions_sheet(kind: TemplateKind) -> String {
             format!("{code} (hoặc {wire}): {label}")
         })
         .collect::<Vec<_>>();
-    let reference = crate::intake::template_catalog_notes()
-        .filter(|_| matches!(kind, TemplateKind::Create))
-        .collect::<Vec<_>>();
+    let reference: Vec<_> = match kind {
+        TemplateKind::Create => crate::intake::template_catalog_notes().collect(),
+        TemplateKind::Workplace => [
+            (ADMIN_HEADERS[1], catalogs::METHOD),
+            (ADMIN_HEADERS[2], catalogs::PAYMENT),
+        ]
+        .into_iter()
+        .flat_map(|(column, values)| {
+            values
+                .iter()
+                .map(move |(id, label)| format!("{column} · {id}: {label}"))
+        })
+        .collect(),
+        _ => Vec::new(),
+    };
     let notes = COMMON_NOTES
         .iter()
         .chain(kind.notes())
@@ -322,6 +356,8 @@ mod tests {
                     }),
                     sample: None,
                     workplace: (tool == Tool::Workplace).then(|| domain::workplaces()[0].id),
+                    exam_method: None,
+                    payment: None,
                     all: false,
                     refuse_blanks: true,
                 },
@@ -332,7 +368,8 @@ mod tests {
             };
             assert_eq!(error.code, "invalid-input");
             let expected = match tool {
-                Tool::Lookup | Tool::Workplace => "Cần 1–5.000 CCCD/CMND",
+                Tool::Lookup => "Cần 1–5.000 CCCD/CMND",
+                Tool::Workplace => "Tệp chưa có dòng định danh",
                 _ => "File phải có từ 1 đến 5.000 dòng",
             };
             assert!(error.message.contains(expected), "{}", error.message);
@@ -414,9 +451,40 @@ mod tests {
     }
 
     #[test]
-    fn identity_templates_are_single_text_column_with_tool_specific_help() {
+    fn lookup_template_is_single_text_column_with_tool_specific_help() {
         check(TemplateKind::Lookup, &["CCCD"], "chọn mẫu phiếu", "A");
-        check(TemplateKind::Workplace, &["CCCD"], "Nơi công tác mới", "A");
+    }
+
+    #[test]
+    fn admin_template_has_optional_catalogs_blank_semantics_and_dropdowns() {
+        check(
+            TemplateKind::Workplace,
+            ADMIN_HEADERS,
+            "Bỏ trống từng ô",
+            "C",
+        );
+        let bytes = workbook(TemplateKind::Workplace).unwrap();
+        let mut book = Xlsx::new(Cursor::new(bytes.as_slice())).unwrap();
+        let notes = book.worksheet_range("Hướng dẫn").unwrap();
+        for (_, title, entries) in [
+            ("B", ADMIN_HEADERS[1], catalogs::METHOD),
+            ("C", ADMIN_HEADERS[2], catalogs::PAYMENT),
+        ] {
+            for (id, label) in entries {
+                let expected = Data::String(format!("{title} · {id}: {label}"));
+                assert!(notes.rows().flatten().any(|cell| *cell == expected));
+            }
+        }
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut sheet = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut sheet)
+            .unwrap();
+        assert!(sheet.contains(r#"sqref="B2:B5001""#));
+        assert!(sheet.contains(r#"sqref="C2:C5001""#));
+        assert!(sheet.contains("5083,5084,5133"));
+        assert!(sheet.contains("4039,4040,4041,4042"));
     }
 
     #[test]

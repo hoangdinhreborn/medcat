@@ -237,6 +237,8 @@ pub struct PreviewInput {
     pub file_id: Option<String>,
     pub sample: Option<String>,
     pub workplace: Option<u32>,
+    pub exam_method: Option<u32>,
+    pub payment: Option<u32>,
     #[serde(default)]
     pub all: bool,
     #[serde(default)]

@@ -69,7 +69,7 @@ impl Format {
             Tool::Lookup => "medinet-tra-cuu",
             Tool::Conclusion => "medinet-ket-luan",
             Tool::Cls => "medinet-cls",
-            Tool::Workplace => "medinet-noi-cong-tac",
+            Tool::Workplace => "medcat-cap-nhat-hanh-chinh",
         };
         format!("{prefix}.{}", self.extension())
     }
@@ -80,7 +80,7 @@ fn tool_title(tool: Tool) -> &'static str {
         Tool::Lookup => "Medinet — Tra cứu CCCD",
         Tool::Conclusion => "Medinet — Kết luận KSK",
         Tool::Cls => "Medinet — Cận lâm sàng",
-        Tool::Workplace => "Medinet — Nơi công tác",
+        Tool::Workplace => "MedCat — Cập nhật hành chính",
     }
 }
 

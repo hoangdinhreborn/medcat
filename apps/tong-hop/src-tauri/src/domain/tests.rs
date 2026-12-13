@@ -68,6 +68,8 @@ fn test_input(tool: Tool) -> Input {
         file: None,
         sample: None,
         workplace: None,
+        exam_method: None,
+        payment: None,
         all: false,
         refuse_blanks: false,
     }
@@ -529,6 +531,121 @@ async fn refusal_opt_in_checks_schema_and_preserves_tthc() {
         RowState::Skipped
     );
     assert!(gateway.taken().is_empty());
+}
+
+#[test]
+fn legacy_workplace_checkpoint_has_no_implicit_billing_changes() {
+    let parsed =
+        serde_json::from_value::<Operation>(json!({"type":"workplace","workplace":2648})).unwrap();
+    assert!(matches!(
+        parsed,
+        Operation::Workplace {
+            workplace: Some(2648),
+            exam_method: None,
+            payment: None
+        }
+    ));
+}
+
+#[tokio::test]
+async fn admin_method_only_preserves_payment_and_rechecks_before_completing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for unexpected in [false, true] {
+        let saved = AtomicBool::new(false);
+        let gateway = Fake::new(move |r: &RequestSpec| match r.path.as_str() {
+            adapter::REPORT if r.query["id"] == "1002176" => {
+                let mut row = patient(91, 81, "777", CCCD, 41);
+                row["HinhThucKham"] = json!(5083);
+                row["HinhThucChiTra"] = json!(4039);
+                results(vec![row])
+            }
+            adapter::REPORT => results(vec![]),
+            adapter::FORM_READ => {
+                let was_saved = saved.load(Ordering::SeqCst);
+                Ok(
+                    json!({"result":{"data":{"formData":[{"Id":777,"PhieuKhamId":81,
+                    "HinhThucChiTraKhamSK":if was_saved && unexpected { 4040 } else { 4039 },
+                    "HinhThucChiTraKhamSK_Display":"Ngân sách thành phố hỗ trợ ",
+                    "HinhThucChiTraKhamSK_ChiTiet":if was_saved { 5133 } else { 5083 },
+                    "HinhThucChiTraKhamSK_ChiTiet_Display":"Cũ", "NoiCongTac":123}]}}}),
+                )
+            }
+            adapter::LEGACY => {
+                assert!(
+                    !saved.swap(true, Ordering::SeqCst),
+                    "must never replay the SAVE"
+                );
+                assert_eq!(r.query["Id"], "81");
+                assert_eq!(var(r, "HinhThucChiTraKhamSK"), 4039);
+                assert_eq!(
+                    var(r, "HinhThucChiTraKhamSK_Display"),
+                    "Ngân sách thành phố hỗ trợ "
+                );
+                assert_eq!(var(r, "HinhThucChiTraKhamSK_ChiTiet"), "5133");
+                assert_eq!(
+                    var(r, "HinhThucChiTraKhamSK_ChiTiet-Display"),
+                    "Tự thực hiện"
+                );
+                assert!(!has(r, "HinhThucChiTraKhamSK_ChiTiet_Display"));
+                assert_eq!(var(r, "NoiCongTac"), 123);
+                ok()
+            }
+            _ => panic!("unexpected route"),
+        });
+        let mut input = test_input(Tool::Workplace);
+        input.file = Some(upload(&format!(
+            "CCCD,Hình thức khám,Hình thức chi trả\n{CCCD},5133,\n{OTHER},,\n"
+        )));
+        input.payment = Some(4041); // The global value must NEVER fill a blank workbook cell.
+        let rows = prepare(&gateway, input).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        let row = rows.iter().find(|r| r.state == RowState::Ready).unwrap();
+        assert_eq!(row.comparisons[0].changes.len(), 1);
+        assert_eq!(row.comparisons[0].changes[0].field, "Hình thức khám");
+        assert_eq!(
+            row.comparisons[0].changes[0].before.as_deref(),
+            Some("Khám theo hợp đồng")
+        );
+        assert_eq!(
+            gateway.taken().len(),
+            3,
+            "no requests for a fully blank row"
+        );
+        let result = execute(&gateway, row, None).await;
+        if unexpected {
+            assert_eq!(result.unwrap_err().code, "write-unknown");
+        } else {
+            assert!(result.unwrap().contains("đối chiếu lại"));
+        }
+        assert_eq!(
+            gateway.taken().iter().map(|r| r.kind).collect::<Vec<_>>(),
+            [RequestKind::Read, RequestKind::Write, RequestKind::Read]
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_other_payment_without_existing_reason_never_writes() {
+    let gateway = Fake::new(|r: &RequestSpec| match r.path.as_str() {
+        adapter::REPORT if r.query["id"] == "1002176" => {
+            results(vec![patient(91, 81, "777", CCCD, 41)])
+        }
+        adapter::REPORT => results(vec![]),
+        adapter::FORM_READ => Ok(
+            json!({"result":{"data":{"formData":[{"Id":777,"PhieuKhamId":81,
+            "HinhThucChiTraKhamSK":4039,"HinhThucChiTraKhamSK_ChiTiet":5083,"NguonKhac_GhiRo":null}]}}}),
+        ),
+        _ => panic!("must not write"),
+    });
+    let mut input = test_input(Tool::Workplace);
+    input.list = Some(CCCD.into());
+    input.payment = Some(4042);
+    let rows = prepare(&gateway, input).await.unwrap();
+    assert_eq!(
+        execute(&gateway, &rows[0], None).await.unwrap_err().code,
+        "write-rejected"
+    );
+    assert!(gateway.taken().iter().all(|r| r.kind == RequestKind::Read));
 }
 
 #[tokio::test]

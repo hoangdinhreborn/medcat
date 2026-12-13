@@ -21,7 +21,7 @@ export type HistoryInfo = {
   remaining: number; unknown: number; resumable: boolean;
 };
 export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[] };
-export type PreviewInput = { tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; all?: boolean; refuseBlanks?: boolean };
+export type PreviewInput = { tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; examMethod?: number; payment?: number; all?: boolean; refuseBlanks?: boolean };
 export type PickedFile = { id: string; name: string; size: number };
 export type UpdateInfo = { currentVersion: string; installable: boolean; update: {version: string; notes: string} | null };
 export type UpdateProgress = { phase: 'downloading' | 'installing'; received?: number; total?: number };

@@ -1,9 +1,9 @@
 //! Reference codes observed for `mauphieudk`. Resolve exact labels or explicit IDs only.
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-pub(super) type Catalog = &'static [(u32, &'static str)];
-pub(super) const GENDER: Catalog = &[(262, "Nữ"), (263, "Nam")];
-pub(super) const SUBJECT: Catalog = &[
+pub(crate) type Catalog = &'static [(u32, &'static str)];
+pub(crate) const GENDER: Catalog = &[(262, "Nữ"), (263, "Nam")];
+pub(crate) const SUBJECT: Catalog = &[
     (1, "Sinh viên, học viên"),
     (
         2,
@@ -26,30 +26,30 @@ pub(super) const SUBJECT: Catalog = &[
     (13, "Người sống tại đặc khu"),
     (19, "Nhân khẩu đặc biệt"),
 ];
-pub(super) const LOCATION: Catalog = &[
+pub(crate) const LOCATION: Catalog = &[
     (4052, "Cơ sở khám chữa bệnh"),
     (4053, "Khám lưu động"),
     (5057, "Trạm y tế"),
     (5060, "KSK tại nhà"),
     (5131, "Trường học"),
 ];
-pub(super) const PAYMENT: Catalog = &[
+pub(crate) const PAYMENT: Catalog = &[
     (4039, "Ngân sách thành phố hỗ trợ"),
     (4040, "Người sử dụng lao động chi trả"),
     (4041, "Người dân tự chi trả"),
     (4042, "Nguồn khác"),
 ];
-pub(super) const METHOD: Catalog = &[
+pub(crate) const METHOD: Catalog = &[
     (5083, "Khám theo hợp đồng"),
     (5084, "Khám phi địa giới"),
     (5133, "Tự thực hiện"),
 ];
-pub(super) const LAB: Catalog = &[
+pub(crate) const LAB: Catalog = &[
     (5350, "Đồng ý xét nghiệm"),
     (5351, "Sử dụng kết quả xét nghiệm sẵn có"),
     (5352, "Từ chối xét nghiệm"),
 ];
-pub(super) const PROVINCES: Catalog = &[
+pub(crate) const PROVINCES: Catalog = &[
     (1, "Thành phố Hà Nội"),
     (3, "Tỉnh Cao Bằng"),
     (5, "Tỉnh Tuyên Quang"),
@@ -86,7 +86,7 @@ pub(super) const PROVINCES: Catalog = &[
     (63, "Tỉnh Cà Mau"),
 ];
 
-pub(super) fn key(value: &str) -> String {
+pub(crate) fn key(value: &str) -> String {
     value
         .nfd()
         .filter(|c| !is_combining_mark(*c))
@@ -97,7 +97,7 @@ pub(super) fn key(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-pub(super) fn resolve(value: &str, catalog: Catalog) -> Option<(u32, &'static str)> {
+pub(crate) fn resolve(value: &str, catalog: Catalog) -> Option<(u32, &'static str)> {
     let numeric = value.trim().parse::<u32>().ok();
     let text = key(value);
     let mut hits = catalog

@@ -1,6 +1,6 @@
 //! Preparation only: no Medinet write operation is exposed from this module.
 #![cfg_attr(not(any(feature = "desktop", test)), allow(dead_code))]
-mod catalogs;
+pub(crate) mod catalogs;
 mod import;
 pub mod wire;
 

@@ -9,7 +9,7 @@ use std::{
 use crate::{
     domain::{
         Tool, Upload,
-        import::{RetryTable, identity, plain, retry_table},
+        import::{RetryTable, admin_file_values, identity, plain, retry_table},
     },
     medinet::{ApiError, ApiResult},
     models::{Mark, Phase, RunRow, StoredRun},
@@ -148,6 +148,25 @@ fn identity_lines(tool: Tool, rows: &[RunRow], table: &RetryTable) -> ApiResult<
     }
     if mapped.len() != failed.len() {
         return Err(unmapped());
+    }
+    if tool == Tool::Workplace {
+        let header = table.rows.get(table.header_index).ok_or_else(unmapped)?;
+        for row in rows.iter().filter(|row| row.state == Mark::Failed) {
+            let id = exact_record_identity(&row.record.label)?;
+            let index = mapped.get(&id).ok_or_else(unmapped)?;
+            let file_values =
+                admin_file_values(header, &table.rows[*index]).map_err(|_| unmapped())?;
+            let planned = row.record.admin_file_values();
+            if (file_values != (None, None) || planned.is_some_and(|values| values != (None, None)))
+                && planned != Some(file_values)
+            {
+                // An old run might not have consumed the new columns. A pasted row may also
+                // have used values that are not present in the file. Never infer the request.
+                return Err(unavailable(
+                    "Không xác minh được hình thức khám/chi trả từ dòng nguồn gốc. Hãy đối chiếu và tạo tệp xử lý lại thủ công.",
+                ));
+            }
+        }
     }
     Ok(mapped.into_values().collect())
 }
@@ -442,6 +461,42 @@ mod tests {
                 .unwrap_err()
                 .message
                 .contains("trùng")
+        );
+    }
+
+    #[test]
+    fn workplace_retry_preserves_exact_file_fields_but_rejects_unproven_override() {
+        let src = upload(&format!(
+            "CCCD,Hình thức khám,Hình thức chi trả\n{AAA},Khám theo hợp đồng,\n"
+        ));
+        let old_row = row(AAA, "Đã đọc phiếu", Mark::Failed);
+        assert!(
+            from_table(
+                Tool::Workplace,
+                &[old_row],
+                retry_table(&src, Tool::Workplace).unwrap()
+            )
+            .unwrap_err()
+            .message
+            .contains("Không xác minh")
+        );
+        let mut expanded = row(AAA, "Đã đọc phiếu", Mark::Failed);
+        let mut record = serde_json::to_value(&expanded.record).unwrap();
+        record["operation"] =
+            json!({"type":"workplace", "workplace":null,"exam_method":5083,"payment":null});
+        expanded.record = serde_json::from_value(record).unwrap();
+        assert_eq!(
+            from_table(
+                Tool::Workplace,
+                &[expanded],
+                retry_table(&src, Tool::Workplace).unwrap()
+            )
+            .map(|bytes| csv(&bytes))
+            .unwrap(),
+            [
+                vec!["CCCD", "Hình thức khám", "Hình thức chi trả"],
+                vec![AAA, "Khám theo hợp đồng", ""]
+            ]
         );
     }
 

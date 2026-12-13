@@ -1,13 +1,13 @@
 #[cfg(any(feature = "desktop", test))]
 use super::Tool;
 use super::{Upload, bad_input};
-use crate::medinet::ApiResult;
+use crate::{intake::catalogs, medinet::ApiResult};
 use calamine::{Data, Reader, Sheets, Xls, Xlsx};
 use chrono::{Datelike, FixedOffset, NaiveDate, Utc};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Cursor, Read},
     sync::LazyLock,
 };
@@ -768,6 +768,429 @@ pub(crate) fn retry_table(upload: &Upload, tool: Tool) -> ApiResult<RetryTable> 
         name_col,
         rows,
     })
+}
+
+pub(crate) const ADMIN_HEADERS: &[&str] = &["CCCD", "Hình thức khám", "Hình thức chi trả"];
+const ADMIN_METHOD_HEADERS: &[&str] = &[
+    "hinh thuc kham",
+    "hinh thuc kham suc khoe",
+    "hinhthuckham",
+    "hinhthucchitrakhamsk_chitiet",
+];
+const ADMIN_PAYMENT_HEADERS: &[&str] = &[
+    "hinh thuc chi tra",
+    "hinh thuc chi tra kham suc khoe",
+    "hinh thuc chi tra kham sk",
+    "hinhthucchitra",
+    "hinhthucchitrakhamsk",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AdminRow {
+    pub(super) identity: String,
+    pub(super) workplace: Option<u32>,
+    pub(super) exam_method: Option<u32>,
+    pub(super) payment: Option<u32>,
+}
+
+impl AdminRow {
+    fn has_changes(&self) -> bool {
+        self.workplace.is_some() || self.exam_method.is_some() || self.payment.is_some()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum AdminSource {
+    List,
+    File,
+}
+
+impl AdminSource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::List => "danh sách",
+            Self::File => "tệp",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct AdminReport {
+    pub(super) total_rows: usize,
+    pub(super) valid_rows: usize,
+    pub(super) skipped_rows: usize,
+    errors: usize,
+    rows: Vec<AdminRow>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct AdminColumns {
+    method: Option<usize>,
+    payment: Option<usize>,
+}
+
+fn admin_columns(header: &[String]) -> Result<AdminColumns, &'static str> {
+    let unique = |aliases: &[&str], error| {
+        let mut hits = header
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| aliases.contains(&value.as_str()))
+            .map(|(i, _)| i);
+        let column = hits.next();
+        if hits.next().is_some() {
+            Err(error)
+        } else {
+            Ok(column)
+        }
+    };
+    Ok(AdminColumns {
+        method: unique(
+            ADMIN_METHOD_HEADERS,
+            "Có nhiều cột Hình thức khám. Chỉ giữ một cột.",
+        )?,
+        payment: unique(
+            ADMIN_PAYMENT_HEADERS,
+            "Có nhiều cột Hình thức chi trả. Chỉ giữ một cột.",
+        )?,
+    })
+}
+
+fn admin_cell(raw: &str, catalog: catalogs::Catalog) -> Result<Option<u32>, ()> {
+    let value = clean(raw);
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) {
+        return Err(());
+    }
+    catalogs::resolve(&value, catalog)
+        .map(|(id, _)| Some(id))
+        .ok_or(())
+}
+
+#[cfg(any(feature = "desktop", test))]
+pub(crate) fn admin_file_values(
+    header: &[String],
+    row: &[String],
+) -> ApiResult<(Option<u32>, Option<u32>)> {
+    let normalized: Vec<_> = header.iter().map(|cell| norm(cell)).collect();
+    let columns = admin_columns(&normalized).map_err(bad_input)?;
+    let method = admin_cell(at(row, columns.method), catalogs::METHOD)
+        .map_err(|()| bad_input("Hình thức khám không có trong danh mục."))?;
+    let payment = admin_cell(at(row, columns.payment), catalogs::PAYMENT)
+        .map_err(|()| bad_input("Hình thức chi trả không có trong danh mục."))?;
+    Ok((method, payment))
+}
+
+pub(super) fn admin_report(
+    list: Option<&str>,
+    file: Option<&Upload>,
+    workplace: Option<u32>,
+    exam_method: Option<u32>,
+    payment: Option<u32>,
+    mut issue: impl FnMut(AdminSource, Option<usize>, bool, String),
+) -> AdminReport {
+    let mut result = AdminReport::default();
+    let mut errors = 0;
+    let mut notify = |source: AdminSource, line, blocking, message: String| {
+        errors += usize::from(blocking);
+        issue(source, line, blocking, message);
+    };
+    let invalid = |id: Option<u32>, catalog: catalogs::Catalog| {
+        id.is_some_and(|v| !catalog.iter().any(|&(id, _)| id == v))
+    };
+    if workplace.is_some_and(|id| super::workplace_name(id).is_none()) {
+        notify(
+            AdminSource::List,
+            None,
+            true,
+            "Nơi công tác không hợp lệ.".into(),
+        );
+    }
+    if invalid(exam_method, catalogs::METHOD) {
+        notify(
+            AdminSource::List,
+            None,
+            true,
+            "Hình thức khám chung không có trong danh mục.".into(),
+        );
+    }
+    if invalid(payment, catalogs::PAYMENT) {
+        notify(
+            AdminSource::List,
+            None,
+            true,
+            "Hình thức chi trả chung không có trong danh mục.".into(),
+        );
+    }
+    let mut seen = BTreeMap::<String, (AdminSource, usize, usize)>::new();
+    let mut add_row = |result: &mut AdminReport,
+                       notify: &mut _,
+                       source: AdminSource,
+                       line,
+                       id: &str,
+                       choices: (Result<Option<u32>, ()>, Result<Option<u32>, ()>),
+                       structured| {
+        add_admin_source_row(
+            result, &mut seen, notify, source, line, id, workplace, choices, structured,
+        );
+    };
+    let list = list.unwrap_or_default();
+    if list.len() > 250_000 {
+        notify(
+            AdminSource::List,
+            None,
+            true,
+            "Danh sách định danh quá dài.".into(),
+        );
+    } else {
+        for (i, text) in list.lines().enumerate() {
+            for id in text
+                .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | ';'))
+                .filter(|id| !id.is_empty())
+            {
+                add_row(
+                    &mut result,
+                    &mut notify,
+                    AdminSource::List,
+                    i + 1,
+                    id,
+                    (Ok(exam_method), Ok(payment)),
+                    false,
+                );
+            }
+        }
+    }
+    if let Some(file) = file {
+        match get_table(file) {
+            Err(e) => notify(AdminSource::File, None, true, e.message),
+            Ok(table) => {
+                let layout = match identity_header(&table.rows) {
+                    Some((index, col, false)) => {
+                        let normalized: Vec<_> =
+                            table.rows[index].iter().map(|h| norm(h)).collect();
+                        match admin_columns(&normalized) {
+                            Ok(columns) => Some((index + 1, col, columns)),
+                            Err(message) => {
+                                notify(
+                                    AdminSource::File,
+                                    Some(table.lines[index]),
+                                    true,
+                                    message.into(),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    Some((index, _, true)) => {
+                        notify(
+                            AdminSource::File,
+                            Some(table.lines[index]),
+                            true,
+                            "Có nhiều cột CCCD/CMND. Chỉ giữ một cột định danh.".into(),
+                        );
+                        None
+                    }
+                    None => {
+                        match table
+                            .rows
+                            .iter()
+                            .position(|row| row.iter().any(|cell| !cell.is_empty()))
+                        {
+                            Some(index) if identity(at(&table.rows[index], Some(0))).is_some() => {
+                                notify(AdminSource::File, Some(table.lines[index]), false, "Không có hàng tiêu đề CCCD/CMND; ứng dụng chỉ đọc cột đầu tiên.".into());
+                                Some((0, 0, AdminColumns::default()))
+                            }
+                            Some(index) => {
+                                notify(AdminSource::File, Some(table.lines[index]), true, "Cột định danh không được nhận diện. Dùng tiêu đề CCCD hoặc CMND, hoặc tải lại tệp mẫu.".into());
+                                None
+                            }
+                            None => Some((0, 0, AdminColumns::default())),
+                        }
+                    }
+                };
+                if let Some((start, id, columns)) = layout {
+                    let initial_count = result.total_rows;
+                    let structured = columns.method.is_some() || columns.payment.is_some();
+                    for (index, row) in table.rows.iter().enumerate().skip(start) {
+                        if row.iter().all(String::is_empty) {
+                            continue;
+                        }
+                        let method = admin_cell(at(row, columns.method), catalogs::METHOD);
+                        let payer = admin_cell(at(row, columns.payment), catalogs::PAYMENT);
+                        add_row(
+                            &mut result,
+                            &mut notify,
+                            AdminSource::File,
+                            table.lines[index],
+                            at(row, Some(id)),
+                            (method, payer),
+                            structured,
+                        );
+                    }
+                    if result.total_rows == initial_count {
+                        notify(
+                            AdminSource::File,
+                            None,
+                            true,
+                            "Tệp chưa có dòng định danh.".into(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if result.total_rows == 0 && file.is_none() && list.len() <= 250_000 {
+        notify(
+            AdminSource::List,
+            None,
+            true,
+            "Cần ít nhất một CCCD/CMND trong danh sách hoặc tệp.".into(),
+        );
+    }
+    if result.rows.len() > MAX_ROWS {
+        notify(
+            if file.is_some() {
+                AdminSource::File
+            } else {
+                AdminSource::List
+            },
+            None,
+            true,
+            "Mỗi lô chỉ được có tối đa 5.000 định danh khác nhau.".into(),
+        );
+    }
+    result.errors = errors;
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_admin_source_row(
+    result: &mut AdminReport,
+    seen: &mut BTreeMap<String, (AdminSource, usize, usize)>,
+    notify: &mut impl FnMut(AdminSource, Option<usize>, bool, String),
+    source: AdminSource,
+    line: usize,
+    raw_id: &str,
+    workplace: Option<u32>,
+    choices: (Result<Option<u32>, ()>, Result<Option<u32>, ()>),
+    structured: bool,
+) {
+    result.total_rows += 1;
+    let id = identity(raw_id);
+    if id.is_none() {
+        notify(
+            source,
+            Some(line),
+            true,
+            if raw_id.is_empty() {
+                "Thiếu CCCD/CMND."
+            } else {
+                "CCCD/CMND không hợp lệ; nhập 9–12 chữ số."
+            }
+            .into(),
+        );
+    }
+    if choices.0.is_err() {
+        notify(
+            source,
+            Some(line),
+            true,
+            "Hình thức khám không có trong danh mục; dùng tên đầy đủ hoặc mã 5083, 5084, 5133."
+                .into(),
+        );
+    }
+    if choices.1.is_err() {
+        notify(
+            source,
+            Some(line),
+            true,
+            "Hình thức chi trả không có trong danh mục; dùng tên đầy đủ hoặc mã 4039–4042.".into(),
+        );
+    }
+    let (Some(identity), Ok(exam_method), Ok(payment)) = (id, choices.0, choices.1) else {
+        return;
+    };
+    let row = AdminRow {
+        identity,
+        workplace,
+        exam_method,
+        payment,
+    };
+    if let Some(&(old_source, old_line, index)) = seen.get(&row.identity) {
+        let same = row == result.rows[index];
+        if same {
+            result.skipped_rows += 1;
+        }
+        let text = if same {
+            "cùng giá trị thay đổi; chỉ dùng lần đầu."
+        } else {
+            "có giá trị thay đổi xung đột; không ghép các dòng."
+        };
+        notify(
+            source,
+            Some(line),
+            !same,
+            format!(
+                "CCCD/CMND trùng dòng {old_line} trong {old_source}: {text}",
+                old_source = old_source.label()
+            ),
+        );
+        return;
+    }
+    if !row.has_changes() && structured {
+        result.skipped_rows += 1;
+        notify(
+            source,
+            Some(line),
+            false,
+            "Dòng không có mục cần đổi nếu không chọn Nơi công tác chung.".into(),
+        );
+    } else {
+        // Source preflight can run before the user selects global options on the next step.
+        result.valid_rows += 1;
+    }
+    seen.insert(row.identity.clone(), (source, line, result.rows.len()));
+    result.rows.push(row);
+}
+
+pub(super) fn admin_rows(
+    list: Option<&str>,
+    file: Option<&Upload>,
+    workplace: Option<u32>,
+    exam_method: Option<u32>,
+    payment: Option<u32>,
+) -> ApiResult<Vec<AdminRow>> {
+    let mut first_error = None;
+    let report = admin_report(
+        list,
+        file,
+        workplace,
+        exam_method,
+        payment,
+        |source, line, blocking, message| {
+            if blocking && first_error.is_none() {
+                first_error = Some(if let Some(line) = line {
+                    format!("Dòng {line} trong {}: {message}", source.label())
+                } else {
+                    message
+                });
+            }
+        },
+    );
+    if report.errors != 0 {
+        return Err(bad_input(
+            first_error
+                .as_deref()
+                .unwrap_or("Danh sách hành chính không hợp lệ."),
+        ));
+    }
+    if !report.rows.iter().any(AdminRow::has_changes) {
+        return Err(bad_input(
+            "Không có mục cần đổi. Chọn Nơi công tác chung hoặc nhập Hình thức khám/chi trả theo nguồn.",
+        ));
+    }
+    Ok(report.rows)
 }
 
 pub(super) fn identities(list: Option<&str>, file: Option<&Upload>) -> ApiResult<Vec<String>> {

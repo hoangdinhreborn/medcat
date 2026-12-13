@@ -17,7 +17,7 @@ const tools = {
   lookup: { title: 'Tra cứu hồ sơ', description: 'Tìm phiếu khám và xem trạng thái hồ sơ theo số định danh.', mode: 'Chỉ đọc', source: 'Nhập CCCD/CMND, chọn tệp hoặc kết hợp cả hai. Có thể để trống cả hai ngày.', options: 'Chọn mẫu phiếu cần tra cứu. Công cụ này không ghi dữ liệu.', samples: ['m3', 'all', 'm2', 'm4'] },
   conclusion: { title: 'Cập nhật kết luận', description: 'Đối chiếu đề nghị từ tệp với đúng phiếu khám trước khi ghi.', mode: 'Có ghi dữ liệu', source: 'Tệp cần có cột CCCD, Đề nghị (1–4) và Tuổi hoặc Ngày sinh.', options: 'Chọn mẫu phiếu hoặc để ứng dụng xác định mẫu theo độ tuổi.', samples: ['auto', 'm2', 'm3', 'm4'] },
   cls: { title: 'Cập nhật cận lâm sàng', description: 'Đối chiếu dữ liệu xét nghiệm từ tệp với phiếu khám M3 hoặc M4.', mode: 'Có ghi dữ liệu', source: 'Tệp cần có họ tên, tuổi hoặc ngày sinh và các cột kết quả. Thêm CCCD để đối chiếu chính xác hơn.', options: 'Chọn mẫu phiếu và cách xử lý các dòng không có kết quả xét nghiệm.', samples: ['auto', 'm3', 'm4'] },
-  workplace: { title: 'Cập nhật nơi công tác', description: 'Đối chiếu các phiếu khám theo định danh trước khi đổi nơi công tác.', mode: 'Có ghi dữ liệu', source: 'Nhập CCCD/CMND hoặc dùng tệp danh sách có cột định danh.', options: 'Mặc định chỉ áp dụng cho phiếu mới nhất của mỗi người.', samples: [] },
+  workplace: { title: 'Cập nhật hành chính', description: 'Đối chiếu phiếu theo CCCD/CMND trước khi đổi nơi công tác, hình thức khám hoặc hình thức chi trả.', mode: 'Có ghi dữ liệu', source: 'Dán CCCD/CMND hoặc chọn tệp Excel/CSV có cột định danh. Trong tệp, để trống Hình thức khám hoặc Hình thức chi trả nếu muốn giữ nguyên trường đó.', options: 'Mặc định chỉ áp dụng cho phiếu mới nhất của mỗi người.', samples: [] },
 } as const satisfies Record<Tool, { title: string; description: string; mode: string; source: string; options: string; samples: readonly string[] }>;
 const sampleLabels: Readonly<Record<string, string>> = { auto: 'Tự xác định theo độ tuổi', all: 'Tất cả mẫu (M2, M3, M4)', m2: 'Mẫu M2', m3: 'Mẫu M3', m4: 'Mẫu M4' };
 const phaseLabels: Record<JobView['phase'], string> = { preparing: 'Đang đối chiếu', review: 'Chờ xác nhận', running: 'Đang ghi', paused: 'Đã tạm dừng', finished: 'Đã xử lý xong', failed: 'Chưa hoàn tất' };
@@ -49,6 +49,8 @@ const dateKeys = ['from', 'to'] as const;
 const identityList = dom<HTMLTextAreaElement>('identity-list');
 const sample = dom<HTMLSelectElement>('sample');
 const workplace = dom<HTMLSelectElement>('workplace');
+const examMethod = dom<HTMLSelectElement>('exam-method');
+const payment = dom<HTMLSelectElement>('payment');
 const all = dom<HTMLInputElement>('all');
 const refusal = dom<HTMLInputElement>('refuse-blanks');
 const filter = dom<HTMLInputElement>('filter');
@@ -66,9 +68,9 @@ const passwordField = dom<HTMLInputElement>('password');
 const alerts = { login: dom('login-alert'), work: dom('work-alert') };
 const api = window.medinet;
 
-type FormState = { step: 1 | 2; from: string; to: string; list: string; sample: string; workplace: string; all: boolean; refuseBlanks: boolean; file?: PickedFile; filter: string; page: number };
+type FormState = { step: 1 | 2; from: string; to: string; list: string; sample: string; workplace: string; examMethod: string; payment: string; all: boolean; refuseBlanks: boolean; file?: PickedFile; filter: string; page: number };
 function createForms() {
-  return Object.fromEntries(toolIds.map(key => [key, {step: 1, from: '', to: '', list: '', sample: tools[key].samples[0] ?? '', workplace: '', all: false, refuseBlanks: false, filter: '', page: 0}])) as Record<Tool, FormState>;
+  return Object.fromEntries(toolIds.map(key => [key, {step: 1, from: '', to: '', list: '', sample: tools[key].samples[0] ?? '', workplace: '', examMethod: '', payment: '', all: false, refuseBlanks: false, filter: '', page: 0}])) as Record<Tool, FormState>;
 }
 let forms = createForms();
 let tool: Tool = 'lookup';
@@ -212,6 +214,8 @@ function bindForm() {
   setOptions(sample, meta.samples.map(key => [key, sampleLabels[key]]));
   sample.value = f.sample;
   workplace.value = f.workplace;
+  examMethod.value = f.examMethod;
+  payment.value = f.payment;
   all.checked = f.all;
   refusal.checked = f.refuseBlanks;
   filter.value = f.filter;
@@ -249,6 +253,21 @@ function updateForm() {
   const draftExists = Boolean(snapshot?.drafts[tool]);
   finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists));
   text(dom('options-hint'), draftExists ? 'Khôi phục hoặc bỏ bản lưu trước khi tạo yêu cầu mới.' : tools[tool].options);
+  const administrative = tool === 'workplace';
+  const hasPastedIdentities = administrative && Boolean(f.list.trim());
+  dom('admin-rules').hidden = !administrative;
+  dom('admin-paste-options').hidden = !hasPastedIdentities;
+  workplace.disabled = !administrative || setupBusy;
+  examMethod.disabled = payment.disabled = !hasPastedIdentities || setupBusy;
+  if (administrative) {
+    const sourceRule = f.file
+      ? hasPastedIdentities
+        ? 'Hình thức khám và chi trả chọn ở đây chỉ áp dụng cho CCCD/CMND đã dán. Với tệp, dùng giá trị từng dòng; ô trống không ghi đè dữ liệu.'
+        : 'Hình thức khám và chi trả lấy từ từng dòng trong tệp. Ô trống không ghi đè dữ liệu.'
+      : 'Các lựa chọn áp dụng cho danh sách CCCD/CMND đã dán. Chọn “Giữ nguyên” để không sửa trường đó.';
+    text(dom('admin-input-hint'), f.file ? `${sourceRule} Nơi công tác chọn ở đây áp dụng chung.` : sourceRule);
+    dom('admin-payment-hint').hidden = !f.file && f.payment !== '4042';
+  }
   text(finish, stepOne ? 'Tiếp theo' : busy === 'preview' ? 'Đang gửi yêu cầu…' : 'Xem trước');
 }
 function updateWorkplaces() {
@@ -256,7 +275,7 @@ function updateWorkplaces() {
   const list = JSON.stringify(values);
   if (list === renderedWorkplaces) return;
   renderedWorkplaces = list;
-  setOptions(workplace, [['', 'Chọn nơi công tác'], ...values.map(point => [String(point.id), point.name] as const)]);
+  setOptions(workplace, [['', 'Giữ nguyên'], ...values.map(point => [String(point.id), point.name] as const)]);
   workplace.value = forms[tool].workplace;
 }
 function changeTool(next: Tool, focus = false) {
@@ -324,7 +343,12 @@ function previewInput(): PreviewInput {
   if (f.file) input.fileId = f.file.id;
   if ((tool === 'lookup' || tool === 'workplace') && f.list.trim()) input.list = f.list;
   if (tool !== 'workplace') input.sample = f.sample;
-  else { if (f.workplace) input.workplace = Number(f.workplace); input.all = f.all; }
+  else {
+    if (f.workplace) input.workplace = Number(f.workplace);
+    if (input.list && f.examMethod) input.examMethod = Number(f.examMethod);
+    if (input.list && f.payment) input.payment = Number(f.payment);
+    input.all = f.all;
+  }
   if (tool === 'cls') input.refuseBlanks = f.refuseBlanks;
   return input;
 }
@@ -339,7 +363,7 @@ function showPreflight(report: Preflight, next?: () => void) {
   issues.hidden = !report.issues.length;
   dom('preflight-more').hidden = !report.issuesTruncated;
   const counts = `${number.format(report.validRows)}/${number.format(report.totalRows)} dòng hợp lệ · ${number.format(report.errorCount)} lỗi · ${number.format(report.warningCount)} lưu ý`;
-  text(dom('preflight-summary'), report.skippedRows ? `${counts} · ${number.format(report.skippedRows)} dòng trùng được bỏ qua` : counts);
+  text(dom('preflight-summary'), report.skippedRows ? `${counts} · ${number.format(report.skippedRows)} dòng ${tool === 'workplace' ? 'được bỏ qua' : 'trùng được bỏ qua'}` : counts);
   continueAfterCheck = report.valid ? next : undefined;
   withButton('preflight-continue', !continueAfterCheck);
   if (!preflightDialog.open) preflightDialog.showModal();
@@ -375,7 +399,11 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
   if (problem) { alertAt('work', problem); if (f.step !== 1) stepTo(1); return; }
   alertAt('work');
   if (f.step === 1) { stepTo(2); return; }
-  if (tool === 'workplace' && !f.workplace) { alertAt('work', 'Hãy chọn nơi công tác mới.'); workplace.focus(); return; }
+  if (tool === 'workplace' && !f.file && !f.workplace && !f.examMethod && !f.payment) {
+    alertAt('work', 'Hãy chọn ít nhất một trường cần cập nhật cho danh sách CCCD/CMND đã dán.');
+    workplace.focus();
+    return;
+  }
   const input = previewInput();
   const next = () => {
     if (tool !== input.tool || visibleView !== 'work' || historyOpen) return;
@@ -413,6 +441,8 @@ for (const key of dateKeys) {
 identityList.addEventListener('input', () => { forms[tool].list = identityList.value; updateForm(); });
 sample.addEventListener('change', () => { forms[tool].sample = sample.value; });
 workplace.addEventListener('change', () => { forms[tool].workplace = workplace.value; });
+examMethod.addEventListener('change', () => { forms[tool].examMethod = examMethod.value; });
+payment.addEventListener('change', () => { forms[tool].payment = payment.value; updateForm(); });
 all.addEventListener('change', () => { forms[tool].all = all.checked; });
 refusal.addEventListener('change', () => { forms[tool].refuseBlanks = refusal.checked; });
 dom('pick-file').addEventListener('click', () => {
