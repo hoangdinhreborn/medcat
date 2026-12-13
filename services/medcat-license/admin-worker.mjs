@@ -32,8 +32,10 @@ const keyCache = new Map();
 async function loadKeys(issuer) {
   const cached = keyCache.get(issuer);
   if (cached && Date.now() < cached.until) return cached.keys;
-  const r = await fetch(`${issuer}/cdn-cgi/access/certs`, {redirect:'error', signal:AbortSignal.timeout(4000)});
-  if (!r.ok) throw new Error('keys unavailable');
+  // Cloudflare Workers can reject redirect:'error' without a compatibility flag.
+  // Manual mode never follows a redirect; accept only the exact endpoint's 200.
+  const r = await fetch(`${issuer}/cdn-cgi/access/certs`, {redirect:'manual', signal:AbortSignal.timeout(4000)});
+  if (r.status !== 200) throw new Error('keys unavailable');
   const text = await r.text();
   if (text.length > 32768) throw new Error('invalid keys');
   const {keys} = JSON.parse(text);

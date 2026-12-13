@@ -78,8 +78,9 @@ test('valid owner reaches static assets and API, with security headers on both',
       return {bind() {return this;}, async all() {return {success:true,results:[]};}};
     }};
   }};
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url, options) => {
     assert.equal(url,`${cfg.issuer}/cdn-cgi/access/certs`);
+    assert.equal(options.redirect,'manual');
     return Response.json({keys:[jwk]});
   };
   try {
