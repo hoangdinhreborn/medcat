@@ -32,7 +32,8 @@ const WORKPLACE_NOTES: &[&str] = &[
     "Hình thức khám và Hình thức chi trả: nhập mã hoặc tên đầy đủ trong danh mục dưới đây. Bỏ trống từng ô để giữ nguyên giá trị trên phiếu.",
     "Không dùng giá trị khám/chi trả chung để điền ô trống trong tệp; các lựa chọn chung đó chỉ áp dụng cho danh sách CCCD nhập tay.",
     "Nếu cần đổi Nơi công tác, chọn giá trị chung trong ứng dụng. Lựa chọn này áp dụng cho cả tệp và danh sách nhập tay; không điền nơi công tác vào Excel.",
-    "Mã 4042 – Nguồn khác chỉ áp dụng khi phiếu đã có thông tin nguồn khác. Xem trước đúng phiếu trước khi ghi.",
+    "Mã chi trả trong tệp là mã lựa chọn tương đương. Ứng dụng dùng mã theo mẫu của phiếu đã chọn; không ghi mã của mẫu khác lên phiếu.",
+    "Người sử dụng lao động chi trả (4040) chỉ áp dụng M2/M3. Nguồn khác (4042 hoặc 5054) chỉ áp dụng khi phiếu đã ghi rõ nguồn chi trả. Xem trước đúng phiếu trước khi ghi.",
 ];
 const CONCLUSION_HEADERS: &[&str] = &["CCCD", "Họ tên", "Ngày sinh", "Tuổi", "Đề nghị"];
 const CLS_HEADERS: &[&str] = &[
@@ -232,9 +233,13 @@ fn data_sheet(kind: TemplateKind) -> String {
         sheet.push_str(r#"<dataValidations count="1"><dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Mã đề nghị" prompt="Xem bảng mã trên trang Hướng dẫn." errorTitle="Mã không hợp lệ" error="Chọn mã 1–4 hoặc 5172–5175." sqref="E2:E5001"><formula1>"1,2,3,4,5172,5173,5174,5175"</formula1></dataValidation></dataValidations>"#);
     } else if matches!(kind, TemplateKind::Workplace) {
         sheet.push_str(r#"<dataValidations count="2">"#);
-        for (column, catalog) in [("B", catalogs::METHOD), ("C", catalogs::PAYMENT)] {
-            let codes = catalog
-                .iter()
+        for (column, groups) in [
+            ("B", [catalogs::METHOD, &[]]),
+            ("C", [catalogs::PAYMENT, catalogs::PAYMENT_M4]),
+        ] {
+            let codes = groups
+                .into_iter()
+                .flatten()
                 .map(|(id, _)| id.to_string())
                 .collect::<Vec<_>>()
                 .join(",");
@@ -267,7 +272,8 @@ fn instructions_sheet(kind: TemplateKind) -> String {
         TemplateKind::Create => crate::intake::template_catalog_notes().collect(),
         TemplateKind::Workplace => [
             (ADMIN_HEADERS[1], catalogs::METHOD),
-            (ADMIN_HEADERS[2], catalogs::PAYMENT),
+            ("Hình thức chi trả (M2/M3)", catalogs::PAYMENT),
+            ("Hình thức chi trả (M4)", catalogs::PAYMENT_M4),
         ]
         .into_iter()
         .flat_map(|(column, values)| {
@@ -466,9 +472,10 @@ mod tests {
         let bytes = workbook(TemplateKind::Workplace).unwrap();
         let mut book = Xlsx::new(Cursor::new(bytes.as_slice())).unwrap();
         let notes = book.worksheet_range("Hướng dẫn").unwrap();
-        for (_, title, entries) in [
-            ("B", ADMIN_HEADERS[1], catalogs::METHOD),
-            ("C", ADMIN_HEADERS[2], catalogs::PAYMENT),
+        for (title, entries) in [
+            (ADMIN_HEADERS[1], catalogs::METHOD),
+            ("Hình thức chi trả (M2/M3)", catalogs::PAYMENT),
+            ("Hình thức chi trả (M4)", catalogs::PAYMENT_M4),
         ] {
             for (id, label) in entries {
                 let expected = Data::String(format!("{title} · {id}: {label}"));
@@ -484,7 +491,7 @@ mod tests {
         assert!(sheet.contains(r#"sqref="B2:B5001""#));
         assert!(sheet.contains(r#"sqref="C2:C5001""#));
         assert!(sheet.contains("5083,5084,5133"));
-        assert!(sheet.contains("4039,4040,4041,4042"));
+        assert!(sheet.contains("4039,4040,4041,4042,5052,5053,5054"));
     }
 
     #[test]

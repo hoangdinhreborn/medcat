@@ -39,6 +39,23 @@ pub(crate) const PAYMENT: Catalog = &[
     (4041, "Người dân tự chi trả"),
     (4042, "Nguồn khác"),
 ];
+pub(crate) const PAYMENT_M4: Catalog = &[
+    (5052, "Ngân sách thành phố hỗ trợ"),
+    (5053, "Người dân tự chi trả"),
+    (5054, "Nguồn khác"),
+];
+
+/// Internal operation IDs remain the legacy M2/M3 IDs. Names and both sets of input IDs
+/// describe choices, not the wire ID to send to a particular form.
+pub(crate) fn admin_payment_input(raw: &str) -> Option<u32> {
+    resolve(raw, PAYMENT)
+        .or_else(|| {
+            let (_, label) = resolve(raw, PAYMENT_M4)?;
+            resolve(label, PAYMENT)
+        })
+        .map(|(id, _)| id)
+}
+
 pub(crate) const METHOD: Catalog = &[
     (5083, "Khám theo hợp đồng"),
     (5084, "Khám phi địa giới"),

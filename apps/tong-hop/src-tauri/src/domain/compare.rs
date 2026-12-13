@@ -5,7 +5,7 @@ use super::{
     import::{lab_wire, norm, plain, suggestion_label},
     payment_name, workplace_name,
 };
-use crate::intake::catalogs::{Catalog, METHOD, PAYMENT, resolve};
+use crate::intake::catalogs::{Catalog, METHOD, PAYMENT, PAYMENT_M4, resolve};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -300,7 +300,11 @@ pub(super) fn project(
                             "HinhThucChiTra",
                             "HinhThucChiTra_Display",
                         ],
-                        PAYMENT,
+                        if target.sample == Sample::M4 {
+                            PAYMENT_M4
+                        } else {
+                            PAYMENT
+                        },
                     ),
                     name.into(),
                 )

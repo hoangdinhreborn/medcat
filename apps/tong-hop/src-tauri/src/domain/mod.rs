@@ -254,7 +254,16 @@ impl Target {
                     && (cd || self.cccd.as_deref().and_then(import::identity).is_some())
             }
             Operation::Workplace { .. } => {
-                cd || self.cccd.as_deref().and_then(import::identity).is_some()
+                let identity = self.cccd.as_deref().and_then(import::identity).is_some();
+                if self.sample == Sample::M4 {
+                    cd && self
+                        .cd_id
+                        .as_deref()
+                        .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                        && identity
+                } else {
+                    cd || identity
+                }
             }
         }
     }
@@ -303,6 +312,7 @@ impl AdminEdits {
 }
 
 fn admin_edits(
+    sample: Sample,
     workplace: Option<u32>,
     exam_method: Option<u32>,
     payment: Option<u32>,
@@ -322,7 +332,20 @@ fn admin_edits(
             exam_method_name,
             "Hình thức khám không hợp lệ.",
         )?,
-        payment: resolve(payment, payment_name, "Hình thức chi trả không hợp lệ.")?,
+        payment: resolve(payment, payment_name, "Hình thức chi trả không hợp lệ.")?
+            .map(|(id, name)| match sample {
+                Sample::M4 => crate::intake::catalogs::resolve(
+                    name,
+                    crate::intake::catalogs::PAYMENT_M4,
+                )
+                .ok_or_else(|| {
+                    bad_input(
+                        "Mẫu 4 không có lựa chọn Người sử dụng lao động chi trả; chưa ghi phiếu.",
+                    )
+                }),
+                _ => Ok((id, name)),
+            })
+            .transpose()?,
     })
 }
 
@@ -695,7 +718,7 @@ async fn prepare_workplace(
         exam_method: row.exam_method,
         payment: row.payment,
     };
-    let edits = admin_edits(row.workplace, row.exam_method, row.payment)?;
+    let edits = admin_edits(Sample::M3, row.workplace, row.exam_method, row.payment)?;
     if !edits.any() {
         return out.push(base(
             id,
@@ -770,13 +793,9 @@ async fn prepare_workplace(
             target.sample.upper(),
             target.form_id
         );
-        if edits.billing() && target.sample == Sample::M4 {
-            out.push(base(
-                label,
-                &detail,
-                RowState::Skipped,
-                "Chưa xác minh danh mục hình thức khám và chi trả cho mẫu M4; không ghi phiếu.",
-            ))?;
+        if let Err(error) = admin_edits(target.sample, row.workplace, row.exam_method, row.payment)
+        {
+            out.push(base(label, &detail, RowState::Skipped, error.message))?;
             continue;
         }
         if !target.valid_for(&op) {
@@ -1043,7 +1062,7 @@ pub async fn execute(
             return adapter::save_admin(
                 api,
                 target,
-                admin_edits(*workplace, *exam_method, *payment)?,
+                admin_edits(target.sample, *workplace, *exam_method, *payment)?,
             )
             .await;
         }

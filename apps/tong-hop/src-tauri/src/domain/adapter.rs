@@ -1041,6 +1041,329 @@ fn known_current_id(form: &Map<String, Value>, key: &str) -> Option<Option<u32>>
     }
 }
 
+const M4_TTHC_FORM: &str = "1000156";
+const M4_TTHC_STORE: &str = "KNCT_TTHC_Set";
+const M4_TTHC_GUID: &str = "KNCT_TTHC_guid";
+const M4_ADMIN_FIELDS: &[&str] = &[
+    "TinhTrangThucHienXetNghiem-Display",
+    "TinhTrangThucHienXetNghiem_Display",
+    "HinhThucChiTraKhamSK_Display",
+    "HinhThucChiTraKhamSK-Display",
+    "HinhThucChiTraKhamSK_ChiTiet-Display",
+    "HinhThucChiTraKhamSK_ChiTiet_Display",
+    "DiaChiHienTai_Tinh_Display",
+    "DanTocId_Display",
+    "GioiTinh-Display",
+    "GioiTinh_Display",
+    "DoiTuongKham_Display",
+    "CoCCCD",
+    "DiaChiHienTai_Tinh",
+    "DoiTuongKham",
+    "TheBHYT",
+    "TinhTrangThucHienXetNghiem",
+    "NguonKhac_GhiRo",
+    METHOD_FIELD,
+    PAY_FIELD,
+    "DoiTuong_M13",
+    "LyDoKham",
+    "YeuToNhomMauId",
+    "NhomMauId",
+    "NoiCongTac_XaPhuong",
+    "DanTocId",
+    "NgayKham",
+    "LyDoKhamSK",
+    "NgayBatDauLam",
+    "NoiCongTac",
+    "NoiCongTac_Display",
+    "NoiCongTac-Display",
+    "DiaChiHienTai_XaPhuong",
+    "DiaChiHienTai",
+    "SDT",
+    "NgheNghiep",
+    "NgheNghiepId",
+    "NoiCap",
+    "NgayCap",
+    "DinhDanhCaNhan",
+    "GioiTinh",
+    "NgaySinh",
+    "HoTenKhongDau",
+    "HoTen",
+];
+
+struct VerifiedM4Tthc {
+    form: Map<String, Value>,
+    citizen: u64,
+    guid: Value,
+    nav_guid: Value,
+}
+
+fn m4_success(resp: &Value) -> bool {
+    resp.get("success").and_then(Value::as_bool) == Some(true)
+        && resp.get("unAuthorizedRequest").and_then(Value::as_bool) == Some(false)
+        && resp.pointer("/result/isSucceeded").and_then(Value::as_bool) == Some(true)
+        && !rejected(resp)
+        && !unauthorized(resp)
+}
+
+async fn verified_m4_tthc(api: &dyn Medinet, target: &Target) -> ApiResult<VerifiedM4Tthc> {
+    let fail = tthc_rejected;
+    let citizen = target.cd_id.as_deref().ok_or_else(fail)?;
+    let cd = safe_number(citizen).ok_or_else(fail)?;
+    let cccd = target
+        .cccd
+        .as_deref()
+        .filter(|&id| identity(id).as_deref() == Some(id))
+        .ok_or_else(fail)?;
+    let form_id = target.form_id.to_string();
+    if target.sample != Sample::M4 || safe_number(&form_id).is_none() || target.form_id == cd {
+        return Err(fail());
+    }
+    let form_guid = guid();
+    let nav_guid = json!(Uuid::new_v4().to_string().to_ascii_uppercase());
+    let mut query = form_query(
+        M4_TTHC_FORM,
+        target.form_id,
+        &format!("{NAV}/KNCT_TTHC"),
+        citizen,
+        target.sample,
+    );
+    query.insert("SessionSiteId".into(), SITE.into());
+    let response = api
+        .request(RequestSpec {
+            path: FORM_READ.into(),
+            query,
+            kind: RequestKind::Read,
+            body: pairs([
+                ("cdId", json!(citizen)),
+                ("phieukhamId", json!(form_id)),
+                ("recordid", json!(target.form_id)),
+                ("MauKham", json!(target.sample.exam())),
+                ("navguid", nav_guid.clone()),
+                (M4_TTHC_GUID, form_guid.clone()),
+            ]),
+        })
+        .await
+        .map_err(|e| if auth_failure(&e) { e } else { fail() })?;
+    read_check(&response).map_err(|e| if auth_failure(&e) { e } else { fail() })?;
+    if !m4_success(&response) {
+        return Err(fail());
+    }
+    let data = response
+        .pointer("/result/data")
+        .and_then(Value::as_object)
+        .ok_or_else(fail)?;
+    if data.get("id").and_then(Value::as_u64) != Some(1000156)
+        || data.get("code").and_then(Value::as_str) != Some("KNCT_TTHC")
+        || data.get("datasourceId").and_then(Value::as_u64) != Some(97)
+        || data.get("readDatasourceId").and_then(Value::as_u64) != Some(97)
+        || data.get("storeSetData").and_then(Value::as_str) != Some(M4_TTHC_STORE)
+    {
+        return Err(fail());
+    }
+    let forms = data
+        .get("formData")
+        .and_then(Value::as_array)
+        .filter(|rows| rows.len() == 1)
+        .ok_or_else(fail)?;
+    let form = forms[0].as_object().ok_or_else(fail)?;
+    let explicit_cd = equal_aliases(form, CD_KEYS, safe_number).ok_or_else(fail)?;
+    let explicit_form = equal_aliases(form, FORM_KEYS, safe_number).ok_or_else(fail)?;
+    let explicit_record = equal_aliases(form, RECORD_KEYS, safe_number).ok_or_else(fail)?;
+    if form.get("DinhDanhCaNhan").and_then(Value::as_str) != Some(cccd)
+        || !exact_id(form, cccd)
+        || explicit_cd.is_some_and(|id| id != cd)
+        || explicit_form.is_some_and(|id| id != target.form_id)
+        || explicit_record.is_some_and(|id| id != target.form_id)
+    {
+        return Err(fail());
+    }
+    Ok(VerifiedM4Tthc {
+        form: form.clone(),
+        citizen: cd,
+        guid: form_guid,
+        nav_guid,
+    })
+}
+
+fn m4_wire_value(value: &Value) -> Option<Value> {
+    match value {
+        Value::Number(n) => Some(json!(n.to_string())),
+        Value::Bool(b) => Some(json!(b.to_string())),
+        Value::Null | Value::String(_) => Some(value.clone()),
+        Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+fn m4_payment_display(id: u32) -> Option<&'static str> {
+    Some(match id {
+        5052 => "Ngân sách thành phố hỗ trợ ",
+        5053 => "Người dân tự chi trả",
+        5054 => "Nguồn khác",
+        _ => return None,
+    })
+}
+
+fn build_m4_admin(
+    target: &Target,
+    view: &VerifiedM4Tthc,
+    edits: AdminEdits,
+) -> ApiResult<RequestSpec> {
+    let fail = tthc_rejected;
+    let mut fields = BTreeMap::new();
+    for &key in M4_ADMIN_FIELDS {
+        if let Some(value) = view.form.get(key) {
+            fields.insert(key, m4_wire_value(value).ok_or_else(fail)?);
+        }
+    }
+    let fill_displays = [
+        (
+            "TinhTrangThucHienXetNghiem-Display",
+            "TinhTrangThucHienXetNghiem",
+        ),
+        ("HinhThucChiTraKhamSK_Display", PAY_FIELD),
+        ("GioiTinh-Display", "GioiTinh"),
+        ("DiaChiHienTai_Tinh_Display", "DiaChiHienTai_Tinh"),
+        ("DanTocId_Display", "DanTocId"),
+        ("DoiTuongKham_Display", "DoiTuongKham"),
+    ];
+    for (display, key) in fill_displays {
+        let Some(Some(id)) = known_current_id(&view.form, key) else {
+            continue;
+        };
+        let label = match key {
+            PAY_FIELD => m4_payment_display(id),
+            "GioiTinh" => match id {
+                262 => Some("Nữ"),
+                263 => Some("Nam"),
+                _ => None,
+            },
+            "TinhTrangThucHienXetNghiem" => match id {
+                5350 => Some("Đồng ý xét nghiệm"),
+                5351 => Some("Sử dụng kết quả xét nghiệm sẵn có"),
+                5352 => Some("Từ chối xét nghiệm"),
+                _ => None,
+            },
+            _ => Some("[object Object]"),
+        };
+        if let Some(label) = label {
+            fields.entry(display).or_insert_with(|| json!(label));
+        }
+    }
+    if let Some((id, name)) = edits.workplace {
+        fields.insert("NoiCongTac", json!(id.to_string()));
+        // M4 did not always include a display slot for workplace.
+        for key in ["NoiCongTac_Display", "NoiCongTac-Display"] {
+            if let Some(value) = fields.get_mut(key) {
+                *value = json!(name);
+            }
+        }
+    }
+    if let Some((id, name)) = edits.exam_method {
+        if !matches!(id, 5083 | 5084 | 5133) {
+            return Err(fail());
+        }
+        fields.insert(METHOD_FIELD, json!(id.to_string()));
+        for key in METHOD_DISPLAYS {
+            if let Some(value) = fields.get_mut(key) {
+                *value = json!(name);
+            }
+        }
+    }
+    if let Some((id, _)) = edits.payment {
+        let name = m4_payment_display(id).ok_or_else(fail)?;
+        fields.insert(PAY_FIELD, json!(id.to_string()));
+        fields.remove(PAY_DISPLAYS[1]);
+        fields.insert(PAY_DISPLAYS[0], json!(name));
+    }
+    let attachment = match view.form.get("AttachmentFile") {
+        None => json!(ATTACHMENT),
+        Some(value @ (Value::Null | Value::String(_))) => value.clone(),
+        Some(_) => return Err(fail()),
+    };
+    let body = pairs(
+        [
+            (M4_TTHC_GUID, view.guid.clone()),
+            ("navguid", view.nav_guid.clone()),
+            ("MauKham", json!("mauphieunct")),
+            ("phieukhamId", json!(target.form_id.to_string())),
+            ("cdId", json!(view.citizen.to_string())),
+            ("AttachmentFile", attachment),
+        ]
+        .into_iter()
+        .chain(fields)
+        .chain([
+            ("nav_selected_items", json!("{}")),
+            ("labelactioncode", json!("SAVE")),
+            ("formdata_parent", json!("null")),
+        ]),
+    );
+    Ok(RequestSpec {
+        path: LEGACY.into(),
+        query: legacy_query(target.form_id, M4_TTHC_STORE, "1001425", "97"),
+        kind: RequestKind::Write,
+        body,
+    })
+}
+
+async fn save_m4_admin(api: &dyn Medinet, target: &Target, edits: AdminEdits) -> ApiResult<String> {
+    let view = verified_m4_tthc(api, target).await?;
+    let guard = || {
+        api_error(
+            "write-rejected",
+            "Không đọc được cả Hình thức khám và Hình thức chi trả từ phiếu M4; chưa ghi để tránh đổi mục cần giữ nguyên.",
+        )
+    };
+    let method = known_current_id(&view.form, METHOD_FIELD).ok_or_else(guard)?;
+    let payment = known_current_id(&view.form, PAY_FIELD).ok_or_else(guard)?;
+    let desired_method = edits.exam_method.map(|(id, _)| id).or(method);
+    let desired_payment = edits.payment.map(|(id, _)| id).or(payment);
+    if desired_method == method && desired_payment == payment && edits.workplace.is_none() {
+        return Ok("Phiếu đã có đúng lựa chọn; không gửi lệnh lưu.".into());
+    }
+    if desired_payment == Some(5054)
+        && desired_payment != payment
+        && !view
+            .form
+            .get("NguonKhac_GhiRo")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !plain(text).is_empty())
+    {
+        return Err(api_error(
+            "write-rejected",
+            "Phiếu chưa ghi rõ nội dung Nguồn khác; chưa đổi hình thức chi trả.",
+        ));
+    }
+    let unknown = || {
+        api_error(
+            "write-unknown",
+            "Medinet đã nhận lệnh lưu nhưng kết quả Mẫu 4 chưa xác minh được. Hãy đối chiếu phiếu; không tự gửi lại.",
+        )
+    };
+    let response = api.request(build_m4_admin(target, &view, edits)?).await?;
+    require_saved(&response)?;
+    let rows = response
+        .pointer("/result/data")
+        .and_then(Value::as_array)
+        .filter(|rows| rows.len() == 1)
+        .ok_or_else(unknown)?;
+    if !m4_success(&response)
+        || rows[0].get("Id").and_then(Value::as_u64) != Some(target.form_id)
+        || rows[0].get("cdId").and_then(Value::as_u64) != Some(view.citizen)
+    {
+        return Err(unknown());
+    }
+    let after = verified_m4_tthc(api, target).await.map_err(|_| unknown())?;
+    if known_current_id(&after.form, METHOD_FIELD) != Some(desired_method)
+        || known_current_id(&after.form, PAY_FIELD) != Some(desired_payment)
+        || edits
+            .workplace
+            .is_some_and(|(id, _)| known_current_id(&after.form, "NoiCongTac") != Some(Some(id)))
+    {
+        return Err(unknown());
+    }
+    Ok("Đã lưu và đối chiếu lại trên Medinet.".into())
+}
+
 pub(super) async fn save_admin(
     api: &dyn Medinet,
     target: &Target,
@@ -1049,11 +1372,8 @@ pub(super) async fn save_admin(
     if !edits.any() {
         return Err(tthc_rejected());
     }
-    if edits.billing() && target.sample == Sample::M4 {
-        return Err(api_error(
-            "write-rejected",
-            "Chưa xác minh được danh mục chi trả và hình thức khám cho mẫu M4; chưa ghi phiếu.",
-        ));
+    if target.sample == Sample::M4 {
+        return save_m4_admin(api, target, edits).await;
     }
     let view = verified_tthc(api, target).await?;
     if !edits.billing() {

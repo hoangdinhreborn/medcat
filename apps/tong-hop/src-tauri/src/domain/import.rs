@@ -855,7 +855,7 @@ fn admin_columns(header: &[String]) -> Result<AdminColumns, &'static str> {
     })
 }
 
-fn admin_cell(raw: &str, catalog: catalogs::Catalog) -> Result<Option<u32>, ()> {
+fn admin_cell(raw: &str, resolve: impl FnOnce(&str) -> Option<u32>) -> Result<Option<u32>, ()> {
     let value = clean(raw);
     if value.is_empty() {
         return Ok(None);
@@ -863,9 +863,17 @@ fn admin_cell(raw: &str, catalog: catalogs::Catalog) -> Result<Option<u32>, ()> 
     if value.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) {
         return Err(());
     }
-    catalogs::resolve(&value, catalog)
-        .map(|(id, _)| Some(id))
-        .ok_or(())
+    resolve(&value).map(Some).ok_or(())
+}
+
+fn admin_method_cell(raw: &str) -> Result<Option<u32>, ()> {
+    admin_cell(raw, |value| {
+        catalogs::resolve(value, catalogs::METHOD).map(|(id, _)| id)
+    })
+}
+
+fn admin_payment_cell(raw: &str) -> Result<Option<u32>, ()> {
+    admin_cell(raw, catalogs::admin_payment_input)
 }
 
 #[cfg(any(feature = "desktop", test))]
@@ -875,9 +883,9 @@ pub(crate) fn admin_file_values(
 ) -> ApiResult<(Option<u32>, Option<u32>)> {
     let normalized: Vec<_> = header.iter().map(|cell| norm(cell)).collect();
     let columns = admin_columns(&normalized).map_err(bad_input)?;
-    let method = admin_cell(at(row, columns.method), catalogs::METHOD)
+    let method = admin_method_cell(at(row, columns.method))
         .map_err(|()| bad_input("Hình thức khám không có trong danh mục."))?;
-    let payment = admin_cell(at(row, columns.payment), catalogs::PAYMENT)
+    let payment = admin_payment_cell(at(row, columns.payment))
         .map_err(|()| bad_input("Hình thức chi trả không có trong danh mục."))?;
     Ok((method, payment))
 }
@@ -915,14 +923,18 @@ pub(super) fn admin_report(
             "Hình thức khám chung không có trong danh mục.".into(),
         );
     }
-    if invalid(payment, catalogs::PAYMENT) {
-        notify(
-            AdminSource::List,
-            None,
-            true,
-            "Hình thức chi trả chung không có trong danh mục.".into(),
-        );
-    }
+    let payment = payment.and_then(|id| match admin_payment_cell(&id.to_string()) {
+        Ok(canonical) => canonical,
+        Err(()) => {
+            notify(
+                AdminSource::List,
+                None,
+                true,
+                "Hình thức chi trả chung không có trong danh mục.".into(),
+            );
+            None
+        }
+    });
     let mut seen = BTreeMap::<String, (AdminSource, usize, usize)>::new();
     let mut add_row = |result: &mut AdminReport,
                        notify: &mut _,
@@ -1016,8 +1028,8 @@ pub(super) fn admin_report(
                         if row.iter().all(String::is_empty) {
                             continue;
                         }
-                        let method = admin_cell(at(row, columns.method), catalogs::METHOD);
-                        let payer = admin_cell(at(row, columns.payment), catalogs::PAYMENT);
+                        let method = admin_method_cell(at(row, columns.method));
+                        let payer = admin_payment_cell(at(row, columns.payment));
                         add_row(
                             &mut result,
                             &mut notify,
@@ -1105,7 +1117,7 @@ fn add_admin_source_row(
             source,
             Some(line),
             true,
-            "Hình thức chi trả không có trong danh mục; dùng tên đầy đủ hoặc mã 4039–4042.".into(),
+            "Hình thức chi trả không có trong danh mục; dùng tên đầy đủ hoặc mã 4039–4042, 5052–5054.".into(),
         );
     }
     let (Some(identity), Ok(exam_method), Ok(payment)) = (id, choices.0, choices.1) else {
@@ -1191,6 +1203,45 @@ pub(super) fn admin_rows(
         ));
     }
     Ok(report.rows)
+}
+
+#[cfg(test)]
+mod admin_input_tests {
+    use super::*;
+
+    #[test]
+    fn admin_batch_canonicalizes_m4_aliases_and_keeps_blanks() {
+        let file = Upload {
+            name: "fixture.csv".into(),
+            bytes: "CCCD,Hình thức khám,Hình thức chi trả\n000000000001,,5052\n000000000002,,5053\n000000000003,,5054\n000000000004,,4040\n000000000005,5084,\n".as_bytes().into(),
+        };
+        let rows = admin_rows(Some("000000000001"), Some(&file), None, None, Some(4039)).unwrap();
+        assert_eq!(rows.len(), 5, "duplicate aliases describe the same change");
+        assert_eq!(
+            rows.iter().map(|r| r.payment).collect::<Vec<_>>(),
+            [Some(4039), Some(4041), Some(4042), Some(4040), None]
+        );
+        assert_eq!(rows[4].exam_method, Some(5084));
+    }
+
+    #[test]
+    fn retry_projection_canonicalizes_the_same_m4_aliases() {
+        let headers = ADMIN_HEADERS
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>();
+        let row = |payer: &str| vec!["000000000001".into(), "".into(), payer.into()];
+        assert_eq!(
+            admin_file_values(&headers, &row("5054")).unwrap(),
+            (None, Some(4042))
+        );
+        assert_eq!(
+            admin_file_values(&headers, &row("Nguồn khác")).unwrap(),
+            (None, Some(4042))
+        );
+        assert_eq!(admin_file_values(&headers, &row("")).unwrap(), (None, None));
+        assert!(admin_file_values(&headers, &row("=5054")).is_err());
+    }
 }
 
 pub(super) fn identities(list: Option<&str>, file: Option<&Upload>) -> ApiResult<Vec<String>> {

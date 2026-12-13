@@ -24,7 +24,7 @@ Bấm **Chi tiết** ở dòng khớp CCCD/CMND để xem các trường nghiệ
 
 Dán danh sách CCCD/CMND và chọn **Nơi công tác**, **Hình thức khám** hoặc **Hình thức chi trả** cần thay đổi; lựa chọn **Giữ nguyên** không ghi đè. Với Excel/CSV, dùng cột `CCCD`, `Hình thức khám`, `Hình thức chi trả`; ghi tên đầy đủ hoặc mã Medinet. Hai cột để trống không lấy giá trị từ danh sách dán. Nếu chọn **Nơi công tác** chung, app áp dụng lựa chọn đó cho cả tệp và danh sách dán; để **Giữ nguyên** nếu không muốn đổi.
 
-Mặc định xử lý phiếu mới nhất. Hai tùy chọn khám/chi trả chỉ áp dụng cho mẫu M2/M3 (`mauphieudk`); app báo bỏ qua M4 vì chưa xác minh danh mục. Chỉ đổi sang **Nguồn khác** khi phiếu đã có diễn giải. Kiểm tra trước khi xác nhận ghi; nếu lần đọc lại không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại.
+Mặc định xử lý phiếu mới nhất. App dùng danh mục chi trả theo mẫu của phiếu: các lựa chọn chung được quy đổi sang mã riêng của M4 (`5052`, `5053`, `5054`). **Người sử dụng lao động chi trả** chỉ có ở M2/M3; phiếu M4 yêu cầu mục này sẽ bị bỏ qua. Chỉ đổi sang **Nguồn khác** khi phiếu đã có diễn giải. Kiểm tra trước khi xác nhận ghi; nếu lần đọc lại không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại.
 
 ### Tạo phiếu khám · Bản nháp
 

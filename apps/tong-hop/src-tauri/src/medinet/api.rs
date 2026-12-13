@@ -91,6 +91,15 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
             ],
         ),
         "/api/services/app/DRViewerUtility/ActionWithParamIdAndReturnOutput" => {
+            if spec.query.get("StoreName").is_some_and(|store| store.eq_ignore_ascii_case("KNCT_TTHC_Set")) {
+                let valid_id = spec.query.get("Id").is_some_and(|id| !id.starts_with('0')
+                    && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|n| (1..=9_007_199_254_740_991).contains(&n)));
+                if !valid_id || !spec.query.get("StoreName").is_some_and(|v| v == "KNCT_TTHC_Set")
+                    || !spec.query.get("dataSrcId").is_some_and(|v| v == "97")
+                    || !spec.query.get("labelactionId").is_some_and(|v| v == "1001425") {
+                    return Err(ApiError::new("invalid-input"));
+                }
+            }
             if spec
                 .query
                 .get("StoreName")

@@ -724,13 +724,138 @@ async fn workplace_one_row_per_target_fresh_form_proof_and_status() {
     });
     let unsafely_missing = prepare(&bad, input).await.unwrap();
     assert_eq!(
-        execute(&bad, &unsafely_missing[0], None)
-            .await
-            .unwrap_err()
-            .code,
+        execute(
+            &bad,
+            unsafely_missing
+                .iter()
+                .find(|row| row.state == RowState::Ready)
+                .unwrap(),
+            None
+        )
+        .await
+        .unwrap_err()
+        .code,
         "write-rejected"
     );
     assert!(bad.taken().iter().all(|r| r.kind == RequestKind::Read));
+}
+
+#[tokio::test]
+async fn m4_admin_uses_own_form_and_catalog_and_preserves_blank_method() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for scenario in ["ok", "wrong-person", "bad-ack", "changed-method"] {
+        let sent = AtomicBool::new(false);
+        let context = Mutex::new(None);
+        let gateway = Fake::new(move |r: &RequestSpec| match r.path.as_str() {
+            adapter::REPORT if r.query["id"] == "1002181" => {
+                let mut row = patient(202, 303, "707", CCCD, 70);
+                row["HinhThucChiTra"] = json!(5052);
+                results(vec![row])
+            }
+            adapter::REPORT => results(vec![]),
+            adapter::FORM_READ => {
+                assert_eq!(r.query["form_id"], "1000156");
+                assert_eq!(r.query["record_id"], "303");
+                assert_eq!(r.query["SessionSiteId"], "130");
+                assert!(
+                    r.query["UrlPage"]
+                        .ends_with("/KNCT_TTHC/303?cdId=707&phieukhamId=303&MauKham=mauphieunct")
+                );
+                assert_eq!(var(r, "recordid"), 303);
+                assert_eq!(var(r, "phieukhamId"), "303");
+                assert_eq!(var(r, "cdId"), "707");
+                *context.lock().unwrap() =
+                    Some((var(r, "navguid").clone(), var(r, "KNCT_TTHC_guid").clone()));
+                let saved = sent.load(Ordering::SeqCst);
+                Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":{
+                        "id":1000156,"code":"KNCT_TTHC","datasourceId":97,"readDatasourceId":97,"storeSetData":"KNCT_TTHC_Set","formData":[{
+                            "DinhDanhCaNhan": if scenario == "wrong-person" { OTHER } else { CCCD },
+                            "HinhThucChiTraKhamSK": if saved { 5053 } else { 5052 },
+                            "HinhThucChiTraKhamSK_ChiTiet": if saved && scenario == "changed-method" { 5084 } else { 5083 },
+                            "NguonKhac_GhiRo": null, "TheBHYT": null, "TinhTrangThucHienXetNghiem": 5350, "NoiCongTac":null
+                        }]
+                    }}}),
+                )
+            }
+            adapter::LEGACY => {
+                assert!(!sent.swap(true, Ordering::SeqCst));
+                assert_eq!(r.query["Id"], "303");
+                assert_eq!(r.query["StoreName"], "KNCT_TTHC_Set");
+                assert_eq!(r.query["labelactionId"], "1001425");
+                assert_eq!(r.query["dataSrcId"], "97");
+                let state = context.lock().unwrap();
+                let (nav_guid, form_guid) = state.as_ref().unwrap();
+                assert_eq!(var(r, "navguid"), nav_guid);
+                assert_eq!(var(r, "KNCT_TTHC_guid"), form_guid);
+                for key in [
+                    "Id",
+                    "__label_action_code",
+                    "KSKDK_TTHC_guid",
+                    "HinhThucChiTraKhamSK_ChiTiet-Display",
+                ] {
+                    assert!(!has(r, key));
+                }
+                assert_eq!(var(r, "HinhThucChiTraKhamSK"), "5053");
+                assert_eq!(var(r, "HinhThucChiTraKhamSK_ChiTiet"), "5083");
+                assert_eq!(var(r, "TinhTrangThucHienXetNghiem"), "5350");
+                assert!(var(r, "TheBHYT").is_null() && var(r, "NoiCongTac").is_null());
+                let cd = if scenario == "bad-ack" { 708 } else { 707 };
+                Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"code":"SUCCESS","data":[{"Id":303,"cdId":cd}]}}),
+                )
+            }
+            _ => panic!("unexpected route"),
+        });
+        let mut input = test_input(Tool::Workplace);
+        input.file = Some(upload(&format!(
+            "CCCD,Hình thức khám,Hình thức chi trả\n{CCCD},,5053\n"
+        )));
+        let rows = prepare(&gateway, input).await.unwrap();
+        assert_eq!(rows[0].state, RowState::Ready);
+        assert_eq!(rows[0].comparisons[0].changes.len(), 1);
+        assert_eq!(
+            rows[0].comparisons[0].changes[0].before.as_deref(),
+            Some("Ngân sách thành phố hỗ trợ")
+        );
+        assert_eq!(
+            rows[0].comparisons[0].changes[0].after.as_deref(),
+            Some("Người dân tự chi trả")
+        );
+        gateway.taken();
+        let result = execute(&gateway, &rows[0], None).await;
+        let requests = gateway.taken();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.kind == RequestKind::Write)
+                .count(),
+            usize::from(scenario != "wrong-person")
+        );
+        match scenario {
+            "ok" => assert!(result.unwrap().contains("đối chiếu lại")),
+            "wrong-person" => assert_eq!(result.unwrap_err().code, "write-rejected"),
+            _ => assert_eq!(result.unwrap_err().code, "write-unknown"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn m4_admin_skips_employer_payer_without_reading_a_form() {
+    let gateway = Fake::new(|r: &RequestSpec| {
+        assert_eq!(r.path, adapter::REPORT);
+        results(if r.query["id"] == "1002181" {
+            vec![patient(202, 303, "707", CCCD, 70)]
+        } else {
+            vec![]
+        })
+    });
+    let mut input = test_input(Tool::Workplace);
+    input.list = Some(CCCD.into());
+    input.payment = Some(4040);
+    let rows = prepare(&gateway, input).await.unwrap();
+    assert_eq!(rows[0].state, RowState::Skipped);
+    assert!(rows[0].message.contains("Mẫu 4 không có"));
 }
 
 #[tokio::test]
