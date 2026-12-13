@@ -1,0 +1,149 @@
+// Call only after the separate admin Worker's Cloudflare Access JWT authorization.
+// The origin and custom header below are browser CSRF defenses, not authentication.
+const MAX_BODY = 1024;
+const MAX_DAYS = 3650;
+const DAY_MS = 86_400_000;
+const DEFAULT_DAYS = 14;
+const FULL_ID = /^mcl_[A-Za-z0-9_-]{22}$/u;
+const ALLOWED_KEYS = new Set(['action', 'licenseId', 'days']);
+const STATUS_SQL = `CASE
+  WHEN revoked_at IS NOT NULL THEN 'revoked'
+  WHEN expires_at IS NULL THEN 'unactivated'
+  WHEN expires_at <= ?1 THEN 'expired'
+  WHEN device_hash IS NULL THEN 'unbound'
+  ELSE 'active' END`;
+
+function json(status, data) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (status === 405) headers.Allow = 'GET, POST';
+  return new Response(JSON.stringify(data), {status, headers});
+}
+
+async function readInput(request) {
+  const length = request.headers.get('content-length');
+  if (length !== null && (!/^\d{1,8}$/u.test(length) || Number(length) > MAX_BODY)) {
+    return {error: 413};
+  }
+  const type = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  const encoding = request.headers.get('content-encoding');
+  if (type !== 'application/json' || (encoding !== null && encoding !== 'identity') || !request.body) {
+    return {error: 400};
+  }
+  const reader = request.body.getReader();
+  try {
+    const bytes = new Uint8Array(MAX_BODY);
+    let size = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (size + chunk.value.byteLength > MAX_BODY) {
+        void reader.cancel().catch(() => {});
+        return {error: 413};
+      }
+      bytes.set(chunk.value, size);
+      size += chunk.value.byteLength;
+    }
+    if (length !== null && Number(length) !== size) return {error: 400};
+    return {value: JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(0, size)))};
+  } catch {
+    return {error: 400};
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function validInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.hasOwn(input, 'action')
+      || Object.keys(input).some(key => !ALLOWED_KEYS.has(key))) return false;
+  const hasId = Object.hasOwn(input, 'licenseId');
+  const hasDays = Object.hasOwn(input, 'days');
+  const validDays = Number.isSafeInteger(input.days) && input.days >= 1 && input.days <= MAX_DAYS;
+  if (input.action === 'create') return !hasId && (!hasDays || validDays);
+  if (!hasId || typeof input.licenseId !== 'string' || input.licenseId.length !== 26 || !FULL_ID.test(input.licenseId)) return false;
+  if (input.action === 'extend') return hasDays && validDays;
+  return (input.action === 'unbind' || input.action === 'revoke') && !hasDays;
+}
+
+function issue(prefix, size) {
+  const random = crypto.getRandomValues(new Uint8Array(size));
+  return prefix + btoa(String.fromCharCode(...random)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '');
+}
+
+async function inviteHash(code) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function listLicenses(db, now) {
+  const {results} = await db.prepare(`SELECT id AS licenseId, ${STATUS_SQL} AS status,
+    trial_days AS days, created_at AS createdAt, activated_at AS activatedAt, expires_at AS expiresAt,
+    device_hash IS NOT NULL AS bound FROM licenses ORDER BY created_at DESC, id LIMIT 1000`).bind(now).all();
+  return {licenses: results.map(row => ({...row, bound: row.bound === 1}))};
+}
+
+async function mutate(db, input, now) {
+  const {action, licenseId, days} = input;
+  switch (action) {
+    case 'create': {
+      const code = issue('mci_', 32);
+      const id = issue('mcl_', 16);
+      const row = await db.prepare(`INSERT INTO licenses(id, invite_hash, trial_days, created_at)
+        VALUES(?1, ?2, ?3, ?4) RETURNING id AS licenseId, 'unactivated' AS status`)
+        .bind(id, await inviteHash(code), days ?? DEFAULT_DAYS, now).first();
+      if (!row) throw new Error('create');
+      return {...row, code};
+    }
+    case 'extend':
+      return db.prepare(`UPDATE licenses SET expires_at = max(?1, expires_at) + ?2
+        WHERE id = ?3 AND activated_at IS NOT NULL AND revoked_at IS NULL
+        AND max(?1, expires_at) + ?2 <= ?4
+        RETURNING id AS licenseId, expires_at AS expiresAt, ${STATUS_SQL} AS status`)
+        .bind(now, days * DAY_MS, licenseId, now + MAX_DAYS * DAY_MS).first();
+    case 'unbind': {
+      const code = issue('mci_', 32);
+      const row = await db.prepare(`UPDATE licenses SET invite_hash = ?2, device_hash = NULL,
+        token_hash = NULL, generation = generation + 1 WHERE id = ?3 AND revoked_at IS NULL
+        RETURNING id AS licenseId, expires_at AS expiresAt, ${STATUS_SQL} AS status`)
+        .bind(now, await inviteHash(code), licenseId).first();
+      return row ? {...row, code} : null;
+    }
+    case 'revoke':
+      return db.prepare(`UPDATE licenses SET revoked_at = COALESCE(revoked_at, ?1),
+        token_hash = NULL, device_hash = NULL WHERE id = ?2
+        RETURNING id AS licenseId, 'revoked' AS status`).bind(now, licenseId).first();
+  }
+  throw new Error('action');
+}
+
+export async function handleAdminApi(request, env, {origin, time = Date.now} = {}) {
+  const url = new URL(request.url);
+  if (url.protocol !== 'https:' || url.origin !== origin) return json(403, {error: 'forbidden'});
+  if (url.pathname !== '/api/licenses' || url.search) return json(404, {error: 'not_found'});
+  if (request.method !== 'GET' && request.method !== 'POST') return json(405, {error: 'invalid_request'});
+
+  let input;
+  if (request.method === 'POST') {
+    if (request.headers.get('origin') !== origin || request.headers.get('x-medcat-admin') !== '1') {
+      return json(403, {error: 'forbidden'});
+    }
+    const parsed = await readInput(request);
+    if (parsed.error || !validInput(parsed.value)) return json(parsed.error || 400, {error: 'invalid_request'});
+    input = parsed.value;
+  }
+  try {
+    const now = time();
+    if (!Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - MAX_DAYS * DAY_MS) throw new Error('time');
+    const db = env.DB.withSession('first-primary');
+    if (!input) return json(200, await listLicenses(db, now));
+    const result = await mutate(db, input, now);
+    if (!result) return json(409, {error: 'not_eligible'});
+    return json(input.action === 'create' ? 201 : 200, result);
+  } catch {
+    // Never disclose SQL, binding errors, codes, credentials, or IDs through error responses or logs.
+    return json(503, {error: 'unavailable'});
+  }
+}

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quản lý giấy phép · MedCat</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand"><span class="mark" aria-hidden="true">M</span><strong>MedCat</strong><span class="product">Quản trị</span></div>
+      <button class="btn ghost" id="signout" type="button">Đăng xuất</button>
+    </div>
+  </header>
+  <main class="wrap main">
+    <div class="intro">
+      <div>
+        <h1 id="main-title" tabindex="-1">Quản lý giấy phép</h1>
+        <p>Mỗi mã dùng thử dành cho một máy. Thời hạn mặc định là 14 ngày từ lần kích hoạt đầu tiên.</p>
+      </div>
+      <button class="btn primary" id="create" type="button" disabled>Cấp mã dùng thử</button>
+    </div>
+    <noscript><p class="feedback">Cần bật JavaScript để quản lý giấy phép.</p></noscript>
+    <section class="surface" aria-labelledby="list-title">
+      <div class="list-heading"><h2 id="list-title">Danh sách giấy phép</h2><p id="count"></p></div>
+      <div class="toolbar">
+        <label class="field">Tìm mã giấy phép<input class="input" id="search" type="search" placeholder="Nhập mã người dùng gửi" autocomplete="off" maxlength="128" spellcheck="false"></label>
+        <label class="field">Trạng thái<select class="input" id="filter">
+          <option value="">Tất cả</option><option value="unactivated">Chưa kích hoạt</option><option value="active">Đang hoạt động</option><option value="expired">Hết hạn</option><option value="unbound">Chờ đổi máy</option><option value="revoked">Đã thu hồi</option>
+        </select></label>
+        <button class="btn outline" id="reload" type="button" disabled>Tải lại</button>
+      </div>
+      <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+      <div class="results" id="results" aria-busy="true">
+        <table role="table" aria-labelledby="list-title">
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Mã giấy phép</th><th scope="col" role="columnheader">Trạng thái</th><th scope="col" role="columnheader">Dùng thử</th><th scope="col" role="columnheader">Hết hạn</th><th scope="col" role="columnheader">Thao tác</th></tr></thead>
+          <tbody id="rows" role="rowgroup"></tbody>
+        </table>
+        <p id="empty" class="empty" hidden></p>
+        <div class="paging" id="paging" hidden>
+          <button class="btn ghost" id="prev" type="button">Trang trước</button><span id="page"></span><button class="btn ghost" id="next" type="button">Trang sau</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-copy">
+    <div class="dialog-inner">
+      <h2 id="dialog-title"></h2>
+      <div class="dialog-body">
+        <p id="dialog-copy"></p>
+        <p id="dialog-license" class="code" hidden></p>
+        <p id="dialog-details" class="detail" hidden></p>
+        <form id="editor" hidden>
+          <label class="field" id="day-label"><span id="days-text">Số ngày dùng thử</span>
+            <input class="input" id="days" type="number" min="1" max="3650" required step="1" inputmode="numeric">
+          </label>
+        </form>
+        <div id="manage" class="manage" hidden>
+          <button class="btn outline" id="extend" type="button">Gia hạn</button>
+          <button class="btn outline" id="unbind" type="button">Đổi máy</button>
+          <button class="btn ghost danger" id="revoke" type="button">Thu hồi</button>
+        </div>
+        <label class="field" id="invite-field" hidden>Mã mời
+          <textarea class="input code" id="invite-code" rows="2" readonly spellcheck="false" autocomplete="off"></textarea>
+        </label>
+        <p id="dialog-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="commit" type="button" hidden></button>
+        <button class="btn primary" id="dismiss" type="button">Đóng</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

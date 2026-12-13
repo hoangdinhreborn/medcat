@@ -40,6 +40,17 @@ npx --no-install wrangler deploy --config wrangler.jsonc
 
 Để phát triển tách khỏi cloud, dùng cùng mẫu cấu hình với môi trường dev, thay `--remote` bằng `--local` để nạp schema, đặt secret giả trong `.dev.vars` và chạy Wrangler dev. Luồng MedCat production yêu cầu HTTPS; kiểm thử dưới đây giả lập request HTTPS, không biến HTTP dev thành ngoại lệ production.
 
+## Trang quản trị web
+
+[MedCat Admin](https://medcat-admin.maintaindev.id.vn) chạy trên Worker `medcat-license-admin`, dùng chung D1 nhưng tách khỏi API của ứng dụng. Quản lý mã mời, xem trạng thái, gia hạn, đổi máy và thu hồi trực tiếp. Mã mời chỉ hiện một lần. CLI vẫn dùng được nếu chưa bật đăng nhập web.
+
+1. Trong [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), tạo ứng dụng **Access → Applications → Self-hosted** cho toàn bộ hostname `medcat-admin.maintaindev.id.vn`, không tạo đường dẫn công khai. Chọn One-time PIN và đặt một rule **Allow → Emails** cho đúng email chủ quản trị; không dùng Bypass hoặc Everyone.
+2. Lấy **Team name** (phần đứng trước `.cloudflareaccess.com`) và **Application Audience (AUD) Tag** từ ứng dụng Access. Worker độc lập kiểm tra chữ ký, email, issuer và audience. Không cần chia sẻ OTP, cookie, API token hoặc mật khẩu.
+3. Trong thư mục dịch vụ, cấu hình secret `MEDCAT_ADMIN_ACCESS` của Worker bằng `npx --no-install wrangler secret put MEDCAT_ADMIN_ACCESS --config wrangler.admin.jsonc`; nhập JSON dạng `{"team":"YOUR_TEAM","aud":"YOUR_APPLICATION_AUD","email":"YOUR_ADMIN_EMAIL"}`. Không bật cấu hình này cho Worker cấp phép public. Cập nhật code bằng `npx --no-install wrangler deploy --config wrangler.admin.jsonc`.
+4. Kiểm tra cửa sổ ẩn danh chuyển tới Access, tài khoản được cấp mới xem được danh sách và thực hiện được thao tác. Không có cấu hình hoặc không có assertion hợp lệ, cả API quản trị lẫn tệp giao diện bị chặn.
+
+Kiểm thử: `node --test services/medcat-license/test-admin-api.mjs services/medcat-license/test-admin-worker.mjs`.
+
 ## Cấp mã và gia hạn (CLI cục bộ)
 
 Dịch vụ hiện dùng `https://license.maintaindev.id.vn` và [cấu hình production](<wrangler.production.jsonc>). Chạy từ thư mục `services/medcat-license`, sau khi đăng nhập Wrangler đúng tài khoản. Thêm `--config wrangler.production.jsonc` sau `--remote` nếu không tạo `wrangler.jsonc` riêng.

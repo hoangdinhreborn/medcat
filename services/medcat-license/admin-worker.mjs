@@ -1,0 +1,77 @@
+import {handleAdminApi} from './admin-api.mjs';
+
+export const ORIGIN = 'https://medcat-admin.maintaindev.id.vn';
+const encoder = new TextEncoder();
+const assetTypes = new Map([['/','text/html; charset=utf-8'], ['/index.html','text/html; charset=utf-8'], ['/app.js','text/javascript; charset=utf-8'], ['/style.css','text/css; charset=utf-8']]);
+const security = {
+  'Cache-Control': 'no-store',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+const base64 = x => Uint8Array.from(atob(x.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+const object = part => JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(base64(part)));
+const reject = (status, text) => new Response(text, {status, headers:{...security, 'Content-Type':'text/plain; charset=utf-8'}});
+
+export function accessConfig(env) {
+  try {
+    const cfg = JSON.parse(env.MEDCAT_ADMIN_ACCESS);
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(cfg.team) || !/^[a-f0-9]{64}$/.test(cfg.aud) || typeof cfg.email !== 'string' || cfg.email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(cfg.email)) return null;
+    return {issuer:`https://${cfg.team}.cloudflareaccess.com`, aud:cfg.aud, email:cfg.email.toLowerCase()};
+  } catch { return null; }
+}
+
+const keyCache = new Map();
+async function loadKeys(issuer) {
+  const cached = keyCache.get(issuer);
+  if (cached && Date.now() < cached.until) return cached.keys;
+  const r = await fetch(`${issuer}/cdn-cgi/access/certs`, {redirect:'error', signal:AbortSignal.timeout(4000)});
+  if (!r.ok) throw new Error('keys unavailable');
+  const text = await r.text();
+  if (text.length > 32768) throw new Error('invalid keys');
+  const {keys} = JSON.parse(text);
+  if (!Array.isArray(keys) || keys.length > 16) throw new Error('invalid keys');
+  keyCache.set(issuer, {keys, until:Date.now()+60_000});
+  return keys;
+}
+
+export async function authorized(jwt, cfg, keys = loadKeys, now = Math.floor(Date.now()/1000)) {
+  if (!cfg || !jwt || jwt.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jwt)) return false;
+  try {
+    const [h,p,s] = jwt.split('.');
+    const header = object(h), claims = object(p);
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(header.kid) || header.crit !== undefined) return false;
+    if (claims.iss !== cfg.issuer || !Array.isArray(claims.aud) || !claims.aud.includes(cfg.aud) || claims.type !== 'app'
+      || typeof claims.sub !== 'string' || !claims.sub || typeof claims.email !== 'string' || claims.email.toLowerCase() !== cfg.email
+      || !Number.isSafeInteger(claims.exp) || claims.exp <= now || !Number.isSafeInteger(claims.iat) || claims.iat > now + 30
+      || (claims.nbf !== undefined && (!Number.isSafeInteger(claims.nbf) || claims.nbf > now))) return false;
+    const jwk = (await keys(cfg.issuer)).find(k => k.kid === header.kid && k.kty === 'RSA' && (k.alg === undefined || k.alg === 'RS256'));
+    if (!jwk) return false;
+    const key = await crypto.subtle.importKey('jwk', jwk, {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,base64(s),encoder.encode(`${h}.${p}`));
+  } catch { return false; }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.origin !== ORIGIN || url.search) return reject(404,'Không tìm thấy.');
+    const cfg = accessConfig(env);
+    if (!cfg) return reject(503,'Trang quản trị chưa cấu hình đăng nhập.');
+    if (!await authorized(request.headers.get('Cf-Access-Jwt-Assertion'),cfg)) return reject(403,'Không có quyền truy cập trang quản trị.');
+    if (url.pathname === '/api/licenses') {
+      const response = await handleAdminApi(request, env, {origin:ORIGIN});
+      const headers = new Headers(response.headers);
+      for (const [k,v] of Object.entries(security)) headers.set(k,v);
+      return new Response(response.body,{status:response.status,headers});
+    }
+    const type = assetTypes.get(url.pathname);
+    if (!type || request.method !== 'GET') return reject(404,'Không tìm thấy.');
+    const path = url.pathname === '/' ? '/index.html' : url.pathname;
+    const response = await env.ASSETS.fetch(new Request(ORIGIN+path));
+    if (!response.ok) return reject(404,'Không tìm thấy.');
+    return new Response(response.body,{headers:{...security,'Content-Type':type}});
+  },
+};

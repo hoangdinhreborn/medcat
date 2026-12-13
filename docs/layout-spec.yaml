@@ -227,3 +227,43 @@ overlays:
     children:
       - { el: button, shape: ghost, intent: neutral, action: confirm }
       - { el: button, shape: filled, intent: primary, action: cancel, autofocus: true }
+
+admin_console:
+  meta: { product: MedCat, screen: license-management, source: hybrid, viewport_min: 320 }
+  shell: { type: topbar-main, scroll_owner: document, canvas_token: palette.neutral.white.300 }
+  regions:
+    header:
+      layer: 1
+      zones:
+        identity:
+          children:
+            - { el: text, role: caption, value: MedCat }
+            - { el: button, shape: ghost, intent: neutral, action: open(signout), label: Đăng xuất }
+    main:
+      layer: 1
+      zones:
+        licenses:
+          data_source: licenses
+          responsive: { stack_rows_at: 700 }
+          states:
+            loading: { type: skeleton, mirror: true, delay_ms: 200, animation: pulse }
+            empty: { type: inline, distinguish_filtered: true }
+            error: { type: inline, recovery: reload_licenses }
+          children:
+            - { el: button, shape: filled, intent: primary, action: open(create), label: Cấp mã dùng thử }
+            - { el: field, shape: outline, intent: neutral, action: search(license_id) }
+            - { el: field, shape: outline, intent: neutral, action: filter(status) }
+            - { el: button, shape: outline, intent: neutral, action: reload_licenses }
+            - { el: table, columns: [license_id, status, trial_days, expires_at, action], action: open(manage) }
+  overlays:
+    create: { type: dialog, placement: center, layer: 3, initial_days: 14 }
+    manage: { type: dialog, placement: center, layer: 3, actions: [extend, unbind, revoke] }
+    invite: { type: dialog, placement: center, layer: 3, persistence: none, actions: [copy, close] }
+    safety:
+      type: dialog
+      placement: center
+      layer: 3
+      triggers: [extend, unbind, revoke, signout]
+      children:
+        - { el: button, shape: ghost, intent: neutral, action: confirm }
+        - { el: button, shape: filled, intent: primary, action: cancel, autofocus: true }
