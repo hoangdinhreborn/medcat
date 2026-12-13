@@ -46,7 +46,7 @@ npx --no-install wrangler deploy --config wrangler.jsonc
 
 1. Trong [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), tạo ứng dụng **Access → Applications → Self-hosted** cho toàn bộ hostname `medcat-admin.maintaindev.id.vn`, không tạo đường dẫn công khai. Chọn One-time PIN và đặt một rule **Allow → Emails** cho đúng email chủ quản trị; không dùng Bypass hoặc Everyone.
 2. Lấy **Team name** (phần đứng trước `.cloudflareaccess.com`) và **Application Audience (AUD) Tag** từ ứng dụng Access. Worker độc lập kiểm tra chữ ký, email, issuer và audience. Không cần chia sẻ OTP, cookie, API token hoặc mật khẩu.
-3. Trong thư mục dịch vụ, cấu hình secret `MEDCAT_ADMIN_ACCESS` của Worker bằng `npx --no-install wrangler secret put MEDCAT_ADMIN_ACCESS --config wrangler.admin.jsonc`; nhập JSON dạng `{"team":"YOUR_TEAM","aud":"YOUR_APPLICATION_AUD","email":"YOUR_ADMIN_EMAIL"}`. Không bật cấu hình này cho Worker cấp phép public. Cập nhật code bằng `npx --no-install wrangler deploy --config wrangler.admin.jsonc`.
+3. Trong thư mục dịch vụ, chạy `node configure-admin-access.mjs` bằng Wrangler đã đăng nhập. Nhập Team name, AUD và email; lệnh chỉ cấu hình Worker quản trị sau khi xác nhận hostname chuyển hướng tới đúng Cloudflare Access team. Không bật cấu hình này cho Worker cấp phép public. Cập nhật code bằng `npx --no-install wrangler deploy --config wrangler.admin.jsonc`.
 4. Kiểm tra cửa sổ ẩn danh chuyển tới Access, tài khoản được cấp mới xem được danh sách và thực hiện được thao tác. Không có cấu hình hoặc không có assertion hợp lệ, cả API quản trị lẫn tệp giao diện bị chặn.
 
 Kiểm thử: `node --test services/medcat-license/test-admin-api.mjs services/medcat-license/test-admin-worker.mjs`.

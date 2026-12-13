@@ -1,6 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import worker, {accessConfig, authorized, ORIGIN} from './admin-worker.mjs';
+import {confirmEdge} from './configure-admin-access.mjs';
 
 const aud = 'a'.repeat(64);
 const env = {MEDCAT_ADMIN_ACCESS: JSON.stringify({team:'example', aud, email:'owner@example.test'})};
@@ -16,6 +17,18 @@ async function sign(data = claims, head = {alg:'RS256',kid:'key'}) {
   return `${input}.${Buffer.from(sign).toString('base64url')}`;
 }
 const lookup = async () => [jwk];
+
+test('setup requires an anonymous login redirect to the exact configured team', async () => {
+  const redirect = location => async (url, options) => {
+    assert.equal(url,`${ORIGIN}/`);
+    assert.equal(options.redirect,'manual');
+    return Response.redirect(location);
+  };
+  assert.equal(await confirmEdge(cfg,redirect(`${cfg.issuer}/cdn-cgi/access/login/admin`)),true);
+  assert.equal(await confirmEdge(cfg,redirect('https://other.cloudflareaccess.com/cdn-cgi/access/login/admin')),false);
+  assert.equal(await confirmEdge(cfg,redirect(`${cfg.issuer}/other`)),false);
+  assert.equal(await confirmEdge(cfg,async () => new Response('',{status:503})),false);
+});
 
 test('only a signed application assertion for the configured owner and audience passes', async () => {
   assert.equal(await authorized(await sign(),cfg,lookup,now),true);
