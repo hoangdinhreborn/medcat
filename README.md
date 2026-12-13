@@ -2,11 +2,11 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: MedCat dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
-[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.9.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.10.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.9 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.9) |
+| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.10 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.10) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài MedCat. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với MedCat

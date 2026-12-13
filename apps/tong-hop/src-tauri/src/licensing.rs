@@ -413,6 +413,12 @@ pub struct License {
     serial: tokio::sync::Mutex<()>,
 }
 
+fn same_license_service(stored: &str, configured: &str) -> bool {
+    stored == configured
+        || (stored == "https://license.maintaindev.id.vn/"
+            && configured == "https://medcat.maintaindev.id.vn/")
+}
+
 impl License {
     pub fn new(base: &Path, device_id: String) -> Self {
         Self::with_origin(base, device_id, option_env!("MEDCAT_LICENSE_URL"))
@@ -429,7 +435,7 @@ impl License {
                 Ok(Some(stored))
                     if stored.version == 1
                         && stored.device_id == device_id
-                        && stored.origin == endpoint.origin.as_str()
+                        && same_license_service(&stored.origin, endpoint.origin.as_str())
                         && license_id(&stored.license_id)
                         && token(&stored.license_token) =>
                 {
@@ -689,7 +695,7 @@ mod tests {
     fn token_is_dpapi_protected_and_never_yields_permission_on_restart() {
         let base = tempfile::tempdir().unwrap();
         let device = "A1234567890_fake_id";
-        let endpoint = "https://license.example/";
+        let endpoint = "https://license.maintaindev.id.vn/";
         let stored_token = format!("mct_{}", "B".repeat(43));
         let service = License::with_origin(base.path(), device.into(), Some(endpoint));
         assert_eq!(service.status().state, LicenseState::NeedsActivation);
@@ -715,6 +721,13 @@ mod tests {
         );
         let reopened = License::with_origin(base.path(), device.into(), Some(endpoint));
         assert!(!reopened.allowed());
+        let migrated = License::with_origin(
+            base.path(),
+            device.into(),
+            Some("https://medcat.maintaindev.id.vn"),
+        );
+        assert!(!migrated.allowed());
+        assert_eq!(migrated.status().license_id.as_deref(), Some(ID));
         let view = serde_json::to_string(&reopened.status()).unwrap();
         assert!(view.contains(ID) && !view.contains(&stored_token) && !view.contains(device));
         assert!(
