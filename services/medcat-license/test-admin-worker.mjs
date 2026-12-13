@@ -40,3 +40,40 @@ test('unconfigured and anonymous routes cannot access D1 or static assets', asyn
   }
   assert.equal((await worker.fetch(new Request('https://other.example.test/'),env)).status,404);
 });
+
+test('valid owner reaches static assets and API, with security headers on both', async () => {
+  const now = Math.floor(Date.now()/1000);
+  const token = await sign({...claims,iat:now,nbf:now,exp:now+60});
+  const previousFetch = globalThis.fetch;
+  const openedAssets = [];
+  const db = {withSession(mode) {
+    assert.equal(mode,'first-primary');
+    return {prepare(sql) {
+      assert.match(sql,/SELECT/);
+      return {bind() {return this;}, async all() {return {success:true,results:[]};}};
+    }};
+  }};
+  globalThis.fetch = async url => {
+    assert.equal(url,`${cfg.issuer}/cdn-cgi/access/certs`);
+    return Response.json({keys:[jwk]});
+  };
+  try {
+    const bindings = {...env, DB:db, ASSETS:{async fetch(request) {
+      openedAssets.push(new URL(request.url).pathname);
+      return new Response('protected asset');
+    }}};
+    const get = path => worker.fetch(new Request(ORIGIN+path,{headers:{'Cf-Access-Jwt-Assertion':token}}),bindings);
+    for (const path of ['/', '/app.js', '/style.css']) {
+      const response = await get(path);
+      assert.equal(await response.text(),'protected asset');
+      assert.match(response.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
+      assert.equal(response.headers.get('Cache-Control'),'no-store');
+    }
+    assert.deepEqual(openedAssets,['/index.html','/app.js','/style.css']);
+    const response = await get('/api/licenses');
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{licenses:[]});
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
