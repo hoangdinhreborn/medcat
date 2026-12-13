@@ -1,18 +1,18 @@
-# Medinet Desktop
+# MedCat
 
-Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: Tổng hợp dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
+Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: MedCat dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
-[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.7.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.8.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** (trước đây là Medinet Tổng hợp) | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.7 · bản thử](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.7) |
-| **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
+| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.8 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.8) |
+| **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài MedCat. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
 
-## Bắt đầu với Tổng hợp
+## Bắt đầu với MedCat
 
-1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Với bản thử, nhận bộ cài trực tiếp từ người quản lý, chạy bộ cài rồi mở **MedCat** từ Start Menu. Windows vẫn có thể cảnh báo nếu bộ cài không có chữ ký Authenticode.
-2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
+1. Tải và mở `MedCat-Windows-x64.exe` từ mục **Assets** của bản MedCat. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Với bản thử, nhận bộ cài trực tiếp từ người quản lý, chạy bộ cài rồi mở **MedCat** từ Start Menu. Windows vẫn có thể cảnh báo nếu bộ cài không có chữ ký Authenticode.
+2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy MedCat.
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
 
@@ -50,7 +50,7 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 
 - **MedCat beta riêng tư:** người quản lý lấy bộ cài đã ký từ Releases riêng tư và gửi tệp `.exe` qua kênh nội bộ. Người thử không cần tài khoản GitHub hay quyền vào kho mã nguồn. Bản beta không tự kiểm tra hay tải cập nhật; hãy nhận bộ cài mới từ người quản lý và đóng app sau khi lưu tiến độ trước khi cài đè.
 - **Trên GitHub:** chọn **Watch → Custom → Releases** ở đầu repo để nhận tin khi có bản phát hành. Kênh nhận tin do [cài đặt thông báo GitHub](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications#configuring-your-watch-settings-for-an-individual-repository) của bạn quyết định.
-- **Chuyển từ bản `.exe` chạy trực tiếp:** đóng Tổng hợp cũ, nhận bộ cài beta từ người quản lý và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
+- **Chuyển từ bản `.exe` chạy trực tiếp:** đóng MedCat cũ, nhận bộ cài beta từ người quản lý và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
 
 ## Bảo mật và sử dụng đúng quyền
 
@@ -61,11 +61,11 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 
 ## Phát triển và phát hành
 
-- **Tổng hợp:** [giao diện](<apps/tong-hop/ui/index.html>) · [IPC Tauri](<apps/tong-hop/src-tauri/src/desktop.rs>) · [nghiệp vụ Rust](<apps/tong-hop/src-tauri/src/domain/mod.rs>) · [lưu lô và DPAPI](<apps/tong-hop/src-tauri/src/store.rs>).
+- **MedCat:** [giao diện](<apps/tong-hop/ui/index.html>) · [IPC Tauri](<apps/tong-hop/src-tauri/src/desktop.rs>) · [nghiệp vụ Rust](<apps/tong-hop/src-tauri/src/domain/mod.rs>) · [lưu lô và DPAPI](<apps/tong-hop/src-tauri/src/store.rs>).
 - **Điền nhanh:** [ứng dụng Electron](<desktop/fill/main.cjs>).
 - **Thiết kế:** [token](<docs/design-token.json>) · [bố cục](<docs/layout-spec.yaml>) · [bảng màu](<docs/design_systems/color_palette.svg>) · [kiểu chữ](<docs/design_systems/typography.svg>).
 
-[Workflow Windows x64](<.github/workflows/windows.yml>) tự kiểm thử và đóng gói hai ứng dụng khi có commit lên `main`. Artifacts trên Actions được giữ 14 ngày; tải `.exe` trực tiếp tại Releases. Tag `tong-hop-v*` hoặc `dien-nhanh-v*` chỉ phát hành ứng dụng tương ứng. Tổng hợp dùng bộ cài NSIS theo người dùng Windows. Trước khi phát hành, quản trị viên cần thiết lập [khóa ký và quy trình updater](<docs/tauri-updater-release.md>). Nếu phát hành Tổng hợp, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
+[Workflow Windows x64](<.github/workflows/windows.yml>) tự kiểm thử và đóng gói hai ứng dụng khi có commit lên `main`. Artifacts trên Actions được giữ 14 ngày; tải `.exe` trực tiếp tại Releases. Tag `medcat-v*` hoặc `dien-nhanh-v*` chỉ phát hành ứng dụng tương ứng. MedCat dùng bộ cài NSIS theo người dùng Windows. Trước khi phát hành, quản trị viên cần thiết lập [khóa ký và quy trình updater](<docs/tauri-updater-release.md>). Nếu phát hành MedCat, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
 
 <details>
 <summary>Các lệnh chạy từ mã nguồn</summary>
@@ -75,9 +75,9 @@ Cần Node.js, Rust Windows x64 (MSVC với Windows SDK hoặc GNU với GCC Win
 ```powershell
 npm ci
 npm run test:desktop       # Kiểm thử ngoại tuyến
-npm start                  # Chạy Tổng hợp
+npm start                  # Chạy MedCat
 npm run start:fill         # Chạy Điền nhanh
-npm run package:windows    # Đóng gói Tổng hợp trên máy nếu cần
+npm run package:windows    # Đóng gói MedCat trên máy nếu cần
 npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 ```
 
@@ -85,7 +85,7 @@ npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 
 ## Hỗ trợ và đóng góp
 
-- Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medinet-desktop/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
+- Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medcat/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
 - Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
 - Kho mã nguồn riêng tư. Không cấp quyền repo chỉ để phát bộ cài thử nghiệm; chia sẻ bộ cài qua kênh được đơn vị phê duyệt. Bản beta chưa có khóa kích hoạt và không tự ngăn người nhận chuyển tiếp bộ cài.
 

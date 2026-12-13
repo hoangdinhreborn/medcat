@@ -1,6 +1,6 @@
 # Phát hành MedCat với cập nhật trong app
 
-MedCat là tên mới của Medinet Tổng hợp. Không đổi `productName` nội bộ của NSIS, `identifier`, tên executable, URL tài sản hay tag kênh updater: các bản đã cài dùng những giá trị này để cập nhật tại chỗ và đọc lại dữ liệu. Tên hiển thị cửa sổ, mục ứng dụng đã cài và lối tắt Start Menu dùng MedCat; một số tiêu đề kỹ thuật của bộ cài cũ vẫn có thể ghi Medinet Tổng hợp.
+Ở bản mới, repo là `hoangdinhreborn/medcat` và tệp tải là `MedCat-Windows-x64.exe`. Giữ `productName` nội bộ của NSIS, `identifier` và tên executable để cài đè vào đúng vị trí và giữ dữ liệu. Bản beta dùng cập nhật thủ công; bản từng nhúng URL updater cũ cần cài thủ công để chuyển sang kênh mới. Không đổi hay xóa tag lịch sử.
 
 ## Phát beta khi repo là Private
 
@@ -24,6 +24,6 @@ Giữ cùng cặp khóa cho các bản sau: app đã cài chỉ tin khóa công 
 
 ## Phát hành và kiểm chứng
 
-1. Tăng phiên bản Tổng hợp đồng nhất ở manifest Node, Cargo, cấu hình Tauri và thêm ghi chú phát hành. Tạo `tong-hop-vX.Y.Z` từ commit đã review; `dien-nhanh-v*` không tham gia luồng này.
-2. Kiểm tra workflow công bố bộ cài Windows x64 và manifest cập nhật ở kênh `tong-hop-updater`. Bản địa phương/CI không được ký không bật cài cập nhật trong app.
+1. Tăng phiên bản Tổng hợp đồng nhất ở manifest Node, Cargo, cấu hình Tauri và thêm ghi chú phát hành. Tạo `medcat-vX.Y.Z` từ commit đã review; `dien-nhanh-v*` không tham gia luồng này.
+2. Kiểm tra workflow công bố bộ cài Windows x64 và manifest cập nhật ở kênh `medcat-updater`. Bản địa phương/CI không được ký không bật cài cập nhật trong app.
 3. Trên máy Windows thử nghiệm, đóng bản `.exe` chạy trực tiếp, cài bản ký và xác nhận lịch sử/phiên làm việc vẫn dùng được với cùng tài khoản Windows. Sau một bản ký **cao hơn**, mở **Cập nhật → Cập nhật ngay**, xác nhận phiên bản mới, lần mở lại và dữ liệu. Dùng tài khoản/hồ sơ thử; không thực hiện ghi production để thử updater.

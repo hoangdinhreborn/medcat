@@ -1,6 +1,6 @@
 {
-  "name": "medinet-desktop",
-  "version": "3.0.7",
+  "name": "medcat",
+  "version": "3.0.8",
   "private": true,
   "description": "Hai ứng dụng Medinet desktop độc lập cho Windows",
   "scripts": {

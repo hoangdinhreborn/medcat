@@ -1,5 +1,7 @@
 ; Keep Tauri's legacy PRODUCTNAME for locating and replacing existing installations.
 ; Only change presentation, not the uninstall key, app ID, or program path.
+Caption "MedCat Setup"
+UninstallCaption "MedCat Uninstall"
 !define MUI_WELCOMEPAGE_TITLE "Cài đặt MedCat"
 
 !macro MedCatMigrateStartLink LEGACY_LINK

@@ -347,8 +347,8 @@ async fn medinet(
             let x: IntakeExport = decode(payload)?;
             let owner = jobs.account_key()?;
             let name = match x.format {
-                Format::Csv => "Medinet-Kiem-Tra-Tao-Phieu.csv",
-                Format::Xlsx => "Medinet-Kiem-Tra-Tao-Phieu.xlsx",
+                Format::Csv => "MedCat-Kiem-Tra-Tao-Phieu.csv",
+                Format::Xlsx => "MedCat-Kiem-Tra-Tao-Phieu.xlsx",
                 _ => return Err(ApiError::new("invalid-input")),
             };
             let file = jobs.intake_file(exact_id(&x.file_id)?, &owner)?;
@@ -387,7 +387,7 @@ async fn medinet(
                 tokio::task::spawn_blocking(move || worker.retry_csv(&source_owner, &initial_id))
                     .await
                     .map_err(|_| ApiError::new("invalid-response"))??;
-            let name = format!("Medinet-dong-loi-{}.csv", &id[..8]);
+            let name = format!("MedCat-dong-loi-{}.csv", &id[..8]);
             let Some(path) =
                 choose_path(&window, Some(SaveDialog::Export(&name, Format::Csv))).await?
             else {
@@ -545,7 +545,7 @@ pub fn run() {
                 tauri_plugin_single_instance::destroy(app.handle());
                 let handle = app.handle().clone();
                 app.dialog()
-                    .message("Medinet đang bàn giao cho trình cài đặt. Chờ cài đặt xong; nếu chưa mở lại, hãy thử sau hai phút.")
+                    .message("MedCat đang bàn giao cho trình cài đặt. Chờ cài đặt xong; nếu chưa mở lại, hãy thử sau hai phút.")
                     .title("MedCat · Cập nhật")
                     .show(move |_| handle.exit(0));
                 return Ok(());

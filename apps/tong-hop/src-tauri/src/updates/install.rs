@@ -14,8 +14,8 @@ use tauri::{Emitter, Manager, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 
-const FEED: &str = "https://github.com/hoangdinhreborn/medinet-desktop/releases/download/tong-hop-updater/latest.json";
-const DOWNLOAD_ROOT: &str = "https://github.com/hoangdinhreborn/medinet-desktop/releases/download/";
+const FEED: &str = "https://github.com/hoangdinhreborn/medcat/releases/download/medcat-updater/latest.json";
+const DOWNLOAD_ROOT: &str = "https://github.com/hoangdinhreborn/medcat/releases/download/";
 const TARGET: &str = "windows-x86_64";
 const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_INSTALLER: usize = 128 * 1024 * 1024;
@@ -467,7 +467,7 @@ mod tests {
     fn artifact_and_cdn_allowlists_are_strict() {
         assert_eq!(
             installer_url("3.4.5").unwrap(),
-            format!("{DOWNLOAD_ROOT}tong-hop-v3.4.5/{ASSET}")
+            format!("{DOWNLOAD_ROOT}medcat-v3.4.5/{ASSET}")
         );
         for version in ["v3.4.5", "3.4.5-rc1", "03.4.5", "3.4.5/.."] {
             assert!(installer_url(version).is_none());

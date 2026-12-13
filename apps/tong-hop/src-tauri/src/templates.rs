@@ -86,11 +86,11 @@ const CLS_NOTES: &[&str] = &[
 impl TemplateKind {
     pub fn filename(self) -> &'static str {
         match self {
-            Self::Lookup => "Medinet-Mau-Tra-Cuu-Ho-So.xlsx",
-            Self::Conclusion => "Medinet-Mau-Ket-Luan.xlsx",
-            Self::Cls => "Medinet-Mau-Can-Lam-Sang.xlsx",
-            Self::Workplace => "Medinet-Mau-Cap-Nhat-Hanh-Chinh.xlsx",
-            Self::Create => "Medinet-Mau-Tao-Phieu.xlsx",
+            Self::Lookup => "MedCat-Mau-Tra-Cuu-Ho-So.xlsx",
+            Self::Conclusion => "MedCat-Mau-Ket-Luan.xlsx",
+            Self::Cls => "MedCat-Mau-Can-Lam-Sang.xlsx",
+            Self::Workplace => "MedCat-Mau-Cap-Nhat-Hanh-Chinh.xlsx",
+            Self::Create => "MedCat-Mau-Tao-Phieu.xlsx",
         }
     }
 

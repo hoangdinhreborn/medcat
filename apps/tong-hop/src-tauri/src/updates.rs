@@ -11,10 +11,10 @@ use std::{
 use tokio::sync::Mutex;
 
 const RELEASES_API: &str =
-    "https://api.github.com/repos/hoangdinhreborn/medinet-desktop/releases?per_page=30";
-const RELEASES_PAGE: &str = "https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/";
-const TAG_PREFIX: &str = "tong-hop-v";
-const ASSET: &str = "Medinet-Tong-Hop-Windows-x64.exe";
+    "https://api.github.com/repos/hoangdinhreborn/medcat/releases?per_page=30";
+const RELEASES_PAGE: &str = "https://github.com/hoangdinhreborn/medcat/releases/tag/";
+const TAG_PREFIX: &str = "medcat-v";
+const ASSET: &str = "MedCat-Windows-x64.exe";
 const HTTP_LIMIT: usize = 512 * 1024;
 const NOTES_LIMIT: usize = 4000;
 const CACHE_OK: Duration = Duration::from_secs(300);
@@ -318,23 +318,23 @@ mod tests {
     #[test]
     fn selects_highest_complete_newer_stable_manager_release() {
         let fixtures = json!([
-            release("tong-hop-v3.3.0", false, false, ASSET, "uploaded", 10),
-            release("tong-hop-v3.10.2", false, false, ASSET, "uploaded", 10),
-            release("tong-hop-v3.10.1", false, false, ASSET, "uploaded", 10),
-            release("tong-hop-v99.0.0", true, false, ASSET, "uploaded", 10),
-            release("tong-hop-v98.0.0", false, true, ASSET, "uploaded", 10),
+            release("medcat-v3.3.0", false, false, ASSET, "uploaded", 10),
+            release("medcat-v3.10.2", false, false, ASSET, "uploaded", 10),
+            release("medcat-v3.10.1", false, false, ASSET, "uploaded", 10),
+            release("medcat-v99.0.0", true, false, ASSET, "uploaded", 10),
+            release("medcat-v98.0.0", false, true, ASSET, "uploaded", 10),
             release(
-                "tong-hop-v97.0.0-alpha",
+                "medcat-v97.0.0-alpha",
                 false,
                 false,
                 ASSET,
                 "uploaded",
                 10
             ),
-            release("tong-hop-v96.0.0", false, false, ASSET, "new", 10),
-            release("tong-hop-v95.0.0", false, false, ASSET, "uploaded", 0),
+            release("medcat-v96.0.0", false, false, ASSET, "new", 10),
+            release("medcat-v95.0.0", false, false, ASSET, "uploaded", 0),
             release(
-                "tong-hop-v94.0.0",
+                "medcat-v94.0.0",
                 false,
                 false,
                 "medinet.exe",
@@ -355,7 +355,7 @@ mod tests {
     fn validates_plain_notes_and_fixed_destination() {
         assert_eq!(
             link("3.11.0").unwrap(),
-            format!("{RELEASES_PAGE}tong-hop-v3.11.0")
+            format!("{RELEASES_PAGE}medcat-v3.11.0")
         );
         for invalid in [
             "3.01.0",

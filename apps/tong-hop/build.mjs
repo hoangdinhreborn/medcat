@@ -29,8 +29,8 @@ if (triple.endsWith('-gnu') && !env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER) {
 }
 const target = env.CARGO_TARGET_DIR ? resolve(base, env.CARGO_TARGET_DIR) : join(base, 'target');
 const root = resolve(here, '../..');
-const assetName = 'Medinet-Tong-Hop-Windows-x64.exe';
-const feed = 'https://github.com/hoangdinhreborn/medinet-desktop/releases/download/tong-hop-updater/latest.json';
+const assetName = 'MedCat-Windows-x64.exe';
+const feed = 'https://github.com/hoangdinhreborn/medcat/releases/download/medcat-updater/latest.json';
 // Do not pass private keys to Cargo, Tauri's bundler, or any build script.
 for (const key of Object.keys(env)) {
   if (/^TAURI_SIGNING_PRIVATE_KEY(?:_PATH|_PASSWORD)?$/i.test(key)) delete env[key];
@@ -54,7 +54,7 @@ else if (mode === 'run') {
     if (!pubkey || decoded.toString('base64') !== pubkey || lines.length !== 2 || !lines[0].startsWith('untrusted comment: ') || !/^[A-Za-z0-9+/=]+$/.test(lines[1])) {
       throw Error('Thiếu hoặc sai định dạng TAURI_UPDATER_PUBLIC_KEY.');
     }
-    if (env.GITHUB_REF_NAME !== `tong-hop-v${version}`) throw Error('Tag phát hành không khớp tauri.conf.json.');
+    if (env.GITHUB_REF_NAME !== `medcat-v${version}`) throw Error('Tag phát hành không khớp tauri.conf.json.');
     if (!privateBeta) args.push('--config', JSON.stringify({ plugins: { updater: { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } } }));
   }
   // JSON merge patch removes any updater config inherited from Tauri's base/platform config.

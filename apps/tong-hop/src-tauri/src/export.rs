@@ -66,9 +66,9 @@ impl Format {
     }
     pub(crate) fn filename(self, tool: Tool) -> String {
         let prefix = match tool {
-            Tool::Lookup => "medinet-tra-cuu",
-            Tool::Conclusion => "medinet-ket-luan",
-            Tool::Cls => "medinet-cls",
+            Tool::Lookup => "medcat-tra-cuu",
+            Tool::Conclusion => "medcat-ket-luan",
+            Tool::Cls => "medcat-cls",
             Tool::Workplace => "medcat-cap-nhat-hanh-chinh",
         };
         format!("{prefix}.{}", self.extension())
@@ -77,9 +77,9 @@ impl Format {
 
 fn tool_title(tool: Tool) -> &'static str {
     match tool {
-        Tool::Lookup => "Medinet — Tra cứu CCCD",
-        Tool::Conclusion => "Medinet — Kết luận KSK",
-        Tool::Cls => "Medinet — Cận lâm sàng",
+        Tool::Lookup => "MedCat — Tra cứu CCCD",
+        Tool::Conclusion => "MedCat — Kết luận KSK",
+        Tool::Cls => "MedCat — Cận lâm sàng",
         Tool::Workplace => "MedCat — Cập nhật hành chính",
     }
 }
