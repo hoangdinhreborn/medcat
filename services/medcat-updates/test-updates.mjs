@@ -104,6 +104,7 @@ test('staging retains prior immutable release and refuses stale, corrupted or un
     assert.deepEqual(await readFile(one),initial);
     assert.equal((await stageRelease({check:true},opts)).existing,2);
     await assert.rejects(()=>stageRelease({check:true,published:true},opts));
+    await assert.rejects(()=>stageRelease({version:'3.0.14'},opts));
     live = JSON.parse(await readFile(manifestPath,'utf8'));
     assert.equal((await stageRelease({check:true,published:true},opts)).active,'3.0.13');
     await assert.rejects(()=>stageRelease({version:'3.0.13'},opts));
