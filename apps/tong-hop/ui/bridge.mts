@@ -1,4 +1,4 @@
-import type { Action, DesktopApi, Result, Snapshot, UpdateProgress } from './contracts.mjs';
+import type { Action, DesktopApi, LicenseStatus, Result, Snapshot, UpdateProgress } from './contracts.mjs';
 
 type NativeBridge = {
   core: { invoke<T>(command: string, args: Record<string, unknown>): Promise<T> };
@@ -24,6 +24,15 @@ const bridge: DesktopApi = {
   intakeExport: input => call('intakeExport', input),
   openAuthor: () => call('openAuthor'), checkUpdate: () => call('checkUpdate'), openUpdate: input => call('openUpdate', input),
   installUpdate: input => call('installUpdate', input),
+  licenseStatus: () => call('licenseStatus'), licenseActivate: input => call('licenseActivate', input), licenseRefresh: () => call('licenseRefresh'),
+  onLicenseChange(callback) {
+    let closed = false;
+    let stop: (() => void) | undefined;
+    if (native) void native.event.listen<LicenseStatus>('medcat-license-state', event => {
+      if (!closed) callback(event.payload);
+    }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; }).catch(() => {});
+    return () => { closed = true; stop?.(); };
+  },
   onUpdateProgress(callback) {
     let closed = false;
     let stop: (() => void) | undefined;

@@ -14,7 +14,8 @@ use tauri::{Emitter, Manager, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 
-const FEED: &str = "https://github.com/hoangdinhreborn/medcat/releases/download/medcat-updater/latest.json";
+const FEED: &str =
+    "https://github.com/hoangdinhreborn/medcat/releases/download/medcat-updater/latest.json";
 const DOWNLOAD_ROOT: &str = "https://github.com/hoangdinhreborn/medcat/releases/download/";
 const TARGET: &str = "windows-x86_64";
 const MAX_MANIFEST: usize = 64 * 1024;

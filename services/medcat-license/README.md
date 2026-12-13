@@ -1,0 +1,66 @@
+# Dịch vụ dùng thử MedCat · Cloudflare Workers + D1
+
+MVP cấp phép mời dùng thử. Không thuê máy chủ, không có trang quản trị hay đăng ký công khai. Worker chỉ cung cấp hai endpoint kích hoạt/kiểm tra. Quản trị qua CLI cục bộ dùng danh tính Cloudflare có quyền D1. Không nhận tên, email, CCCD, hồ sơ khám, mật khẩu, token Medinet hay dấu vân tay phần cứng; không log người dùng, IP, body, token hoặc mã mời trong code. Cloudflare vẫn có thể xử lý dữ liệu mạng ở tầng nền tảng; không bật ghi request chi tiết/analytics lưu IP cho dịch vụ này.
+
+## API MedCat
+
+Chỉ nhận **HTTPS POST** với `Content-Type: application/json`, tối đa **1024 byte**, không có query. Client tạo `deviceId` ngẫu nhiên 16–128 ký tự ASCII `[A-Za-z0-9_-]`; không lấy từ hồ sơ, phần cứng hay tài khoản Medinet. Mã mời `mci_…` và token `mct_…` là bí mật. Mã giấy phép `mcl_…` chỉ để liên hệ quản trị, không cấp quyền API. Không công bố bất kỳ mã nào kèm hồ sơ.
+
+| Đường dẫn | JSON gửi | JSON thành công (`200`) |
+| --- | --- | --- |
+| `/v1/activate` | `{"code":…, "deviceId":…}` | `{"licenseToken":…, "licenseId":…, "serverTime":…, "expiresAt":…, "validUntil":…}` |
+| `/v1/check` | `{"licenseToken":…, "deviceId":…}` | `{"licenseId":…, "serverTime":…, "expiresAt":…, "validUntil":…}` |
+
+Mọi timestamp là số nguyên UNIX **mili giây UTC**; `validUntil=min(serverTime+300000, expiresAt)`. Client giữ lease trong RAM, dựa vào đồng hồ đơn điệu tính từ lúc bắt đầu request, không dựa vào giờ Windows. Không lưu lease cho lần mở app sau; mất mạng không cấp thêm lease. Khi lease hết hạn, không gửi lệnh ghi mới; hoàn tất checkpoint của việc đã gửi. Thu hồi ngay ở lần kiểm tra tới, song lease đã cấp vẫn có thể dùng đến hết hạn (tối đa 5 phút).
+
+- `403 {"error":"denied"}`: hết hạn, thu hồi, không đúng máy, mã/token không tồn tại hoặc đã được thay. API không công bố chi tiết lý do.
+- `400`/`413 {"error":"invalid_request"}`: sai dữ liệu, sai định dạng/giới hạn. `404`/`405`: đường dẫn/phương thức không hỗ trợ. `503 {"error":"unavailable"}`: dịch vụ, khóa hay D1 không dùng được. Cloudflare có thể trả `429`, trang lỗi hoặc lỗi mạng; client không cần đọc nội dung tùy ý.
+- Phản hồi có `Cache-Control: no-store`. Cùng mã mời + cùng thiết bị trả lại cùng token và ngày hết hạn trong thời hạn. Thay thiết bị không đặt lại thời hạn.
+
+### Lưu trữ và đồng thời
+
+D1 lưu SHA-256 của mã mời/token có entropy cao và HMAC của mã thiết bị; không lưu plaintext. Token được dẫn xuất bằng HMAC từ ID, thế hệ liên kết và dấu băm thiết bị để khôi phục an toàn khi client mất phản hồi. Câu lệnh `UPDATE … WHERE … RETURNING` tự kiểm tra trạng thái và thiết bị, chỉ một máy thắng khi kích hoạt đồng thời. Đọc trạng thái từ D1 primary (`first-primary`), không dùng bản sao đọc cũ để cấp lease. Đổi hoặc lộ secret sản xuất cần quy trình cấp lại/rebind giấy phép; không xoay khóa tùy tiện. Chống dùng chung ở mức bản phát hành MedCat chính thức, không phải DRM chống sửa binary/sao chép toàn bộ thông tin cấp quyền.
+
+## Triển khai
+
+Yêu cầu Node.js **22.13+**, tài khoản Cloudflare có Workers + D1, quyền trên tên miền phụ nếu dùng custom domain, và terminal tin cậy. Repo có khóa phiên bản Wrangler: chạy `npm ci` trong thư mục dịch vụ. Dùng OAuth `npx --no-install wrangler login` hoặc thông tin xác thực Cloudflare quyền tối thiểu; không dán token vào chat, source, config hay log. Không có tài khoản nào được tạo tự động bởi code.
+
+1. Tạo D1 `medcat-license` (`npx --no-install wrangler d1 create medcat-license`), lưu UUID DB. Sao chép [mẫu cấu hình Wrangler](<wrangler.example.jsonc>) thành `wrangler.jsonc`, đặt UUID thật cho binding **`DB`** hoặc dùng cấu hình production riêng do người quản lý giao. UUID không phải secret, nhưng không commit biến môi trường hay khóa bí mật. `wrangler.jsonc` và `.dev.vars*` mặc định bị ignore.
+2. Nếu dùng **custom domain**: trong config đặt `workers_dev: false`, `preview_urls: false` và thêm `"routes": [{"pattern":"license.example.com", "custom_domain":true}]`. Dùng tên miền phụ riêng có DNS/zone trên Cloudflare, không thay routing của app/site khác. Nếu dùng `workers.dev`, bật `workers_dev` và chỉ nhúng đúng origin HTTPS vào bản MedCat. Giữ `observability.enabled: false`; không cho CDN cache hai route.
+3. Khởi tạo D1 đúng mục tiêu, rồi đặt secret Worker **`MEDCAT_LICENSE_SECRET`** = 64 ký tự hex ngẫu nhiên (32 byte, ví dụ dùng `crypto.randomBytes(32).toString('hex')` ở terminal riêng). Lưu secret trong kho bí mật có backup; không gửi cho người dùng, không dùng chung sau triển khai test và production. Chạy `npx --no-install wrangler secret put MEDCAT_LICENSE_SECRET --config wrangler.jsonc` và nhập khóa qua prompt; không đưa secret lên dòng lệnh.
+4. Deploy bằng `npx --no-install wrangler deploy --config wrangler.jsonc`. Khi dùng WAF/Rate Limiting khả dụng, giới hạn riêng `/v1/activate` và `/v1/check` (ví dụ giới hạn mềm theo IP và tổng, lưu ý các máy bệnh viện có thể dùng chung IP). Không bật JS challenge/CAPTCHA cho API client native; xem hạn mức Workers/D1 và báo động tổng thể khi lỗi tăng. Khóa entropy cao chống đoán; giới hạn tốc độ nhằm chống lạm dụng tài nguyên. Ngay khi deploy, kiểm thử bằng mã/thiết bị giả do chính bạn tạo, thu hồi mã đó sau thử nghiệm và không gọi Medinet.
+
+```text
+cd services/medcat-license
+npm ci
+npx --no-install wrangler d1 execute DB --remote --config wrangler.jsonc --file schema.sql
+npx --no-install wrangler secret put MEDCAT_LICENSE_SECRET --config wrangler.jsonc
+npx --no-install wrangler deploy --config wrangler.jsonc
+```
+
+Để phát triển tách khỏi cloud, dùng cùng mẫu cấu hình với môi trường dev, thay `--remote` bằng `--local` để nạp schema, đặt secret giả trong `.dev.vars` và chạy Wrangler dev. Luồng MedCat production yêu cầu HTTPS; kiểm thử dưới đây giả lập request HTTPS, không biến HTTP dev thành ngoại lệ production.
+
+## Cấp mã và gia hạn (CLI cục bộ)
+
+Dịch vụ hiện dùng `https://license.maintaindev.id.vn` và [cấu hình production](<wrangler.production.jsonc>). Chạy từ thư mục `services/medcat-license`, sau khi đăng nhập Wrangler đúng tài khoản. Thêm `--config wrangler.production.jsonc` sau `--remote` nếu không tạo `wrangler.jsonc` riêng.
+
+CLI mặc định **`--local`** để tránh sửa dữ liệu thật. Dùng `--remote` chỉ khi có quyền Cloudflare/D1 và cần thao tác thật. Các tùy chọn `--remote` / `--config` đặt trước lệnh. Không cần xem/đưa Worker secret cho CLI.
+
+```text
+node admin.mjs --remote create
+node admin.mjs --remote create --days 14
+node admin.mjs --remote list
+node admin.mjs --remote extend <mã-giấy-phép-hoặc-prefix> --days 30
+node admin.mjs --remote unbind <mã-giấy-phép-hoặc-prefix>
+node admin.mjs --remote revoke <mã-giấy-phép-hoặc-prefix>
+```
+
+- **`create`** cấp 1 máy; mặc định 14 ngày kể từ kích hoạt đầu tiên. Chỉ in mã bí mật **một lần**. Mã chưa dùng chưa bắt đầu đếm, thu hồi nếu không phát nữa. Gửi mã qua kênh riêng, không công bố mã hoặc ghi lại stdout trong log.
+- **`list`** hiện tối đa 1.000 mục mới nhất với mã rút gọn, thời điểm và trạng thái `unactivated`, `active`, `expired`, `unbound`, `revoked`. Lệnh quản trị nhận mã đầy đủ hoặc prefix của `ref` (có thể bỏ `…`). Nếu trùng prefix, dùng mã đầy đủ do người dùng cung cấp.
+- **`extend`** chỉ cho giấy phép đã kích hoạt và chưa thu hồi; cộng ngày từ ngày hết hạn, hoặc từ bây giờ nếu đã hết hạn. Token cũ trên máy tiếp tục dùng được, không cần tạo mã nữa. Tối đa 3650 ngày về sau.
+- **`unbind`** ngắt máy cũ, thu hồi token/mã mời cũ và cấp mã mời mới, giữ nguyên hạn. Nếu hết hạn thì gia hạn trước khi kích hoạt lại. Mã mới chỉ có ở stdout của lần chạy đó; nếu gọi lỗi/gián đoạn sau khi cập nhật D1, kiểm tra `list` trước khi thao tác lại.
+- **`revoke`** thu hồi vĩnh viễn; nếu cần cấp lại, tạo giấy phép mới. Không tự động mở thêm slot; mọi thay đổi quản trị là một câu lệnh SQL có điều kiện, fail-closed khi prefix trùng.
+
+## Kiểm thử
+
+`node --test services/medcat-license/test-license.mjs` tại gốc repo. Adapter D1 giả sử dụng SQLite thật trong RAM; không gọi Cloudflare, không dùng secret production và không cần cài Wrangler. Kiểm tra race kích hoạt / thu hồi / đổi máy, idempotency, hết hạn và gia hạn, không lưu plaintext, giới hạn request và không có endpoint admin. Sau khi deploy phải smoke test lại với D1 thật: cấp mã riêng, activate, check, thu hồi, check trả `403`.

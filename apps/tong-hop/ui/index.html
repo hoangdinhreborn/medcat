@@ -16,6 +16,7 @@
         <div><p class="brand-name"><strong>MedCat</strong></p><p class="brand-caption">Tác giả: <button type="button" class="author-link" id="author-link" title="https://github.com/hoangdinhreborn" aria-label="Mở GitHub của tác giả hoangdinhreborn trong trình duyệt">hoangdinhreborn</button></p></div>
       </div>
       <div class="header-actions">
+        <button type="button" class="btn btn--ghost" id="license-open" aria-haspopup="dialog" aria-controls="license-dialog">Giấy phép</button>
         <button type="button" class="btn btn--ghost update-trigger" id="update-open" aria-haspopup="dialog" aria-controls="update-dialog">Cập nhật<span class="update-badge" id="update-badge" hidden>Mới</span></button>
         <button type="button" class="btn btn--ghost" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog">Buy me a coffee</button>
         <div class="account" id="account" hidden>
@@ -113,6 +114,7 @@
                   <label class="check" id="all-field" hidden><input type="checkbox" id="all"><span>Áp dụng cho tất cả phiếu khớp</span></label>
                   <div class="stack" id="refusal-field" hidden><label class="check"><input type="checkbox" id="refuse-blanks" aria-describedby="refusal-hint"><span>Đánh dấu từ chối xét nghiệm cho dòng trống</span></label><p class="muted risk-copy" id="refusal-hint">Thao tác này có thể xóa kết quả cận lâm sàng đã có. Ứng dụng sẽ yêu cầu bạn xác nhận riêng trước khi ghi.</p></div>
                 </div>
+                <p class="muted" id="license-preview-hint" hidden>Cần giấy phép còn hiệu lực để đối chiếu hồ sơ qua Medinet. Mở Giấy phép trên thanh công cụ.</p>
                 <div class="actions setup-actions"><button type="button" class="btn btn--ghost" id="previous" hidden>Quay lại</button><button type="button" class="btn btn--outline" id="check-source" aria-haspopup="dialog">Kiểm tra dữ liệu</button><button type="submit" class="btn btn--filled" id="next">Tiếp theo</button></div>
               </form>
             </section>
@@ -126,6 +128,7 @@
             <div class="section-title"><div><p class="eyebrow">ĐỐI CHIẾU</p><h2 id="results-title">Kết quả</h2></div><span class="phase" id="job-phase" hidden></span></div>
             <div class="progress-block" id="progress-block" hidden><div class="section-title"><p id="job-message" class="muted" role="status"></p><span class="progress-count" id="progress-count"></span></div><progress id="progress" value="0" max="1" aria-label="Tiến độ xử lý hồ sơ"></progress></div>
             <div class="actions result-actions" id="result-actions" hidden><button type="button" class="btn btn--filled" id="start" hidden>Ghi vào Medinet</button><button type="button" class="btn btn--outline" id="stop" hidden>Dừng sau dòng hiện tại</button><button type="button" class="btn btn--outline" id="export" aria-haspopup="dialog" hidden>Xuất tệp</button></div>
+            <p class="muted" id="license-write-hint" hidden>Cần giấy phép còn hiệu lực để ghi. Bạn vẫn có thể xem và xuất kết quả đã lưu.</p>
             <label class="field result-filter" id="filter-field" hidden><span>Tìm trong kết quả</span><input type="search" class="input" id="filter" placeholder="Tên, định danh hoặc trạng thái" autocomplete="off"></label>
             <p class="muted lookup-hint" id="lookup-hint" hidden>Chọn <strong>Chi tiết</strong> ở từng dòng để xem các trường Medinet trả về. Kết quả lưu trước đây có thể chỉ có phần tóm tắt.</p>
             <div class="results-body">
@@ -190,6 +193,7 @@
               <button type="button" class="btn btn--outline" id="intake-xlsx">Xuất Excel</button>
               <button type="button" class="btn btn--outline" id="intake-csv">Xuất CSV</button>
             </div>
+            <p class="muted" id="license-intake-hint" hidden>Cần giấy phép còn hiệu lực để đối chiếu xã/phường. Bạn vẫn có thể kiểm tra và xuất bản nháp cục bộ.</p>
             <p class="muted">Kiểm tra trùng trong tệp, chưa xác nhận phiếu trùng trên Medinet. Đối chiếu xã/phường không gửi thông tin người khám. Tệp xuất không được mã hóa.</p>
           </div>
         </section>
@@ -197,6 +201,26 @@
     </section>
   </main>
   <svg width="0" height="0" class="svg-defs" aria-hidden="true"><symbol id="calendar-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol></svg>
+  <dialog id="license-dialog" class="modal-panel" aria-labelledby="license-title">
+    <h2 id="license-title">Giấy phép MedCat</h2>
+    <div class="modal-panel__body stack">
+      <p id="license-state" role="status">Đang kiểm tra giấy phép…</p>
+      <p class="muted" id="license-help">Bản dùng thử có hiệu lực 14 ngày kể từ lần kích hoạt đầu tiên.</p>
+      <p class="muted" id="license-id-row" hidden>Mã giấy phép: <strong id="license-id"></strong></p>
+      <p id="license-error" class="notice" role="alert" hidden></p>
+      <div id="license-form-area" aria-busy="false">
+        <form class="stack" id="license-form" autocomplete="off" hidden>
+          <label class="field"><span>Mã mời dùng thử</span><input id="license-code" class="input" type="password" spellcheck="false" maxlength="256" autocomplete="off" required></label>
+          <div class="actions"><button type="submit" class="btn btn--filled" id="license-activate">Kích hoạt</button></div>
+        </form>
+      </div>
+    </div>
+    <div class="modal-footer--safety">
+      <button type="button" class="btn btn--ghost" id="license-contact">Liên hệ tác giả</button>
+      <button type="button" class="btn btn--outline" id="license-refresh">Kiểm tra lại</button>
+      <button type="button" class="btn btn--ghost" id="license-close" autofocus>Đóng</button>
+    </div>
+  </dialog>
   <dialog id="update-dialog" class="modal-panel" aria-labelledby="update-title">
     <h2 id="update-title">Có gì mới</h2>
     <div class="modal-panel__body stack" id="update-body" aria-busy="false">

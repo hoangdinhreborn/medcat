@@ -20,6 +20,7 @@ regions:
           - { el: image, asset: apps/tong-hop/src-tauri/icons/icon.png, purpose: cat_brand, decorative: true, size: 40 }
           - { el: text, role: h4, value: MedCat }
           - { el: text, role: caption, value: 'Tác giả: hoangdinhreborn' }
+          - { el: button, shape: ghost, intent: neutral, action: open(license), label: Giấy phép, bind: license.summary }
           - { el: button, shape: ghost, intent: neutral, action: open(update), badge: update.available }
           - { el: button, shape: ghost, intent: neutral, action: open(coffee) }
           - { el: text, role: caption, bind: session.remaining_time }
@@ -149,6 +150,30 @@ overlays:
       - { el: text, role: body-m, bind: comparison.selected_record }
       - { el: data-table, columns: [field, current, planned], max_columns: 3 }
       - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
+  license:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [open_license]
+    states:
+      loading: { type: status, message: Đang kiểm tra giấy phép }
+      needs_activation: { message: Dùng thử 14 ngày kể từ lần kích hoạt đầu tiên }
+      active: { bind: license.remaining_days_and_expiry }
+      expired: { message: Liên hệ tác giả để gia hạn }
+      unavailable: { message: Kiểm tra kết nối và thử lại }
+      unconfigured: { message: Liên hệ tác giả để nhận bản cài phù hợp }
+      revoked: { message: Liên hệ tác giả để được hỗ trợ }
+    rules:
+      - Keep login and locally stored history and exports available in all states.
+      - New remote reads and writes require an active license enforced natively.
+      - Render statuses as text; never echo or persist the invite code.
+    children:
+      - { el: text, role: body-m, bind: license.public_id }
+      - { el: field, shape: outline, intent: neutral, label: Mã mời dùng thử, action: edit(invite_code), when: license.needs_activation }
+      - { el: button, shape: filled, intent: primary, action: activate, when: license.needs_activation }
+      - { el: button, shape: ghost, intent: neutral, action: contact_author }
+      - { el: button, shape: outline, intent: neutral, action: recheck_license }
+      - { el: button, shape: ghost, intent: neutral, action: close, autofocus: true }
   update:
     type: dialog
     layer: 3

@@ -5,6 +5,9 @@ pub mod domain;
 mod export;
 pub mod intake;
 pub mod jobs;
+#[cfg(any(feature = "desktop", test))]
+#[cfg_attr(all(test, not(feature = "desktop")), allow(dead_code))]
+pub mod licensing;
 pub mod medinet;
 pub mod models;
 #[cfg(all(windows, any(feature = "desktop", test)))]

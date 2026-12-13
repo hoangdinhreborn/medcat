@@ -324,6 +324,37 @@ async fn invalid_local_input_never_reaches_medinet_even_without_renderer_check()
 }
 
 #[tokio::test]
+async fn revoked_license_pauses_between_writes_without_locking_history() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("jobs.sqlite3");
+    let (release, held) = oneshot::channel();
+    let transport = Arc::new(MockTransport::new(Some(held), false));
+    let allowed = Arc::new(AtomicBool::new(true));
+    let gate = allowed.clone();
+    let app = Arc::new(Controller::new_with_license(
+        transport.clone(),
+        Store::open(&path).unwrap(),
+        || (),
+        move || gate.load(Ordering::Acquire),
+    ));
+    login(&app, A).await;
+    let id = prepare(&app).await;
+    app.start(&id, false).unwrap();
+    timeout(DEADLINE, transport.first_write_seen.notified())
+        .await
+        .unwrap();
+    allowed.store(false, Ordering::Release);
+    release.send(()).unwrap();
+    wait_idle(&app).await;
+    let history = app.history_details(&id).unwrap();
+    assert_eq!(history.phase, Phase::Paused);
+    assert_eq!(marks(&history), [Mark::Done, Mark::Ready]);
+    assert_eq!(app.start(&id, false).unwrap_err().code, "license-required");
+    assert_eq!(transport.writes(), ["91"]);
+}
+
+#[tokio::test]
 async fn close_pauses_after_current_row_restart_shows_history_and_runs_only_pending_row() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("jobs.sqlite3");

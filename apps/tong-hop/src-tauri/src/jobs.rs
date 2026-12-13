@@ -1,5 +1,7 @@
 use crate::domain::{self, Input, Tool, Upload};
-use crate::medinet::{ApiError, ApiResult, Medinet, Session, SessionStatus};
+use crate::medinet::{
+    ApiError, ApiResult, Medinet, RequestKind, RequestSpec, Session, SessionStatus,
+};
 use crate::models::*;
 use crate::store::Store;
 use async_trait::async_trait;
@@ -48,6 +50,14 @@ fn text_error(error: &ApiError) -> String {
 
 #[async_trait]
 pub trait Auth: Medinet {
+    async fn request_guarded(
+        &self,
+        spec: RequestSpec,
+        check: &(dyn Fn() -> ApiResult<()> + Sync),
+    ) -> ApiResult<serde_json::Value> {
+        check()?;
+        self.request(spec).await
+    }
     fn status(&self) -> SessionStatus;
     async fn login(&self, user: &str, pass: &str) -> ApiResult<SessionStatus>;
     async fn login_remembered(
@@ -69,6 +79,13 @@ pub trait Auth: Medinet {
 }
 #[async_trait]
 impl Auth for Session {
+    async fn request_guarded(
+        &self,
+        spec: RequestSpec,
+        check: &(dyn Fn() -> ApiResult<()> + Sync),
+    ) -> ApiResult<serde_json::Value> {
+        Session::request_guarded(self, spec, check).await
+    }
     fn status(&self) -> SessionStatus {
         Session::status(self)
     }
@@ -143,8 +160,44 @@ impl Drop for ChangeGuard<'_> {
     }
 }
 
+type LicenseGate = dyn Fn() -> bool + Send + Sync;
+
+fn license_required() -> ApiError {
+    err(
+        "license-required",
+        "MedCat chưa có giấy phép còn hiệu lực. Đã giữ tiến độ; hãy kiểm tra quyền sử dụng trước khi chạy tiếp.",
+    )
+}
+
+struct LicensedRequest<'a> {
+    transport: &'a dyn Auth,
+    allowed: &'a LicenseGate,
+    reads: bool,
+}
+
+#[async_trait]
+impl Medinet for LicensedRequest<'_> {
+    async fn request(&self, spec: RequestSpec) -> ApiResult<serde_json::Value> {
+        if self.reads || spec.kind == RequestKind::Write {
+            return self
+                .transport
+                .request_guarded(spec, &|| {
+                    if (self.allowed)() {
+                        Ok(())
+                    } else {
+                        Err(license_required())
+                    }
+                })
+                .await;
+        }
+        // Allow verification of a write that was already sent under a valid lease.
+        self.transport.request(spec).await
+    }
+}
+
 pub struct Controller {
     session: Arc<dyn Auth>,
+    license_allowed: Box<LicenseGate>,
     store: Store,
     state: Mutex<State>,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -155,8 +208,18 @@ impl Controller {
         store: Store,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        Self::new_with_license(session, store, changed, || true)
+    }
+
+    pub fn new_with_license(
+        session: Arc<dyn Auth>,
+        store: Store,
+        changed: impl Fn() + Send + Sync + 'static,
+        allowed: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
         Self {
             session,
+            license_allowed: Box::new(allowed),
             store,
             state: Mutex::new(State::default()),
             changed: Box::new(changed),
@@ -432,8 +495,16 @@ impl Controller {
         id: &str,
         owner: &str,
     ) -> ApiResult<crate::intake::AddressCheck> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
         let file = self.intake_file(id, owner)?;
-        let outcome = crate::intake::verify_addresses(self.session.as_ref(), file).await;
+        let api = LicensedRequest {
+            transport: self.session.as_ref(),
+            allowed: self.license_allowed.as_ref(),
+            reads: true,
+        };
+        let outcome = crate::intake::verify_addresses(&api, file).await;
         if self.account_key()? != owner {
             return Err(ApiError::new("cancelled"));
         }
@@ -496,6 +567,9 @@ impl Controller {
     }
 
     pub fn preview(self: &Arc<Self>, input: PreviewInput) -> ApiResult<()> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
         if input.from.len() > 20
             || input.to.len() > 20
             || input.list.as_ref().is_some_and(|list| list.len() > 250000)
@@ -581,8 +655,13 @@ impl Controller {
                     last = std::time::Instant::now();
                 }
             };
+            let api = LicensedRequest {
+                transport: me.session.as_ref(),
+                allowed: me.license_allowed.as_ref(),
+                reads: true,
+            };
             match domain::prepare_with(
-                me.session.as_ref(),
+                &api,
                 query,
                 &|| cancel.load(Ordering::Acquire),
                 &mut progress,
@@ -664,6 +743,9 @@ impl Controller {
         Ok(())
     }
     pub fn start(self: &Arc<Self>, id: &str, confirm_refusal: bool) -> ApiResult<()> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
         let (run, cancel) = {
             let mut s = self.state();
             Self::idle(&s)?;
@@ -740,6 +822,10 @@ impl Controller {
             if run.rows[i].state != Mark::Ready {
                 continue;
             }
+            if !(self.license_allowed)() {
+                run.header.message = license_required().message;
+                break;
+            }
             run.rows[i].state = Mark::Working;
             run.update_counts();
             if let Err(e) = self.store.update_row(&run.header, i, &run.rows[i]) {
@@ -757,12 +843,13 @@ impl Controller {
                 }
                 break;
             }
-            let result = domain::execute(
-                self.session.as_ref(),
-                &run.rows[i].record,
-                run.rows[i].choice.as_deref(),
-            )
-            .await;
+            let api = LicensedRequest {
+                transport: self.session.as_ref(),
+                allowed: self.license_allowed.as_ref(),
+                reads: false,
+            };
+            let result =
+                domain::execute(&api, &run.rows[i].record, run.rows[i].choice.as_deref()).await;
             let row = &mut run.rows[i];
             match result {
                 Ok(message) => {
@@ -772,9 +859,8 @@ impl Controller {
                 Err(error) => {
                     row.message = text_error(&error);
                     row.state = match error.code {
-                        "signed-out" | "expired" | "auth-unavailable" | "cancelled" | "busy" => {
-                            Mark::Ready
-                        }
+                        "signed-out" | "expired" | "auth-unavailable" | "cancelled" | "busy"
+                        | "license-required" => Mark::Ready,
                         "write-rejected" | "invalid-input" | "permission" => Mark::Failed,
                         _ => Mark::Unknown,
                     };

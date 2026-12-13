@@ -78,6 +78,7 @@ jobs:
       - name: Đóng gói bộ cài MedCat (không ký)
         if: matrix.app == 'tong-hop'
         env:
+          MEDCAT_LICENSE_URL: https://license.maintaindev.id.vn
           # Trusted versioned builds stage the verification key. Only public builds embed it.
           MEDINET_PUBLISH_UPDATER: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && '1' || '0' }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && vars.TAURI_UPDATER_PUBLIC_KEY || '' }}

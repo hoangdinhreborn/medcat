@@ -25,6 +25,13 @@ export type PreviewInput = { tool: Tool; from: string; to: string; list?: string
 export type PickedFile = { id: string; name: string; size: number };
 export type UpdateInfo = { currentVersion: string; installable: boolean; manualOnly?: boolean; update: {version: string; notes: string} | null };
 export type UpdateProgress = { phase: 'downloading' | 'installing'; received?: number; total?: number };
+export type LicenseStatus = {
+  state: 'unconfigured' | 'needsActivation' | 'active' | 'expired' | 'unavailable' | 'revoked';
+  licenseId?: string;
+  expiresAt?: number;
+  validUntil?: number;
+  remainingDays?: number;
+};
 export type IntakePreview = {
   totalRows: number; validRows: number; errorCount: number; truncated: boolean;
   rows: {line: number; identity: string; name: string; examDate: string; province: string; ward: string}[];
@@ -36,6 +43,10 @@ export type DesktopApi = {
   intakeAddresses(input: {fileId: string}): Promise<Result<{verifiedRows: number; rejectedRows: number; issues: {line: number; message: string}[]}>>;
   intakeExport(input: {fileId: string; format: 'csv' | 'xlsx'}): Promise<Result<boolean>>;
   openAuthor(): Promise<Result<void>>;
+  licenseStatus(): Promise<Result<LicenseStatus>>;
+  licenseActivate(input: {code: string}): Promise<Result<LicenseStatus>>;
+  licenseRefresh(): Promise<Result<LicenseStatus>>;
+  onLicenseChange(callback: (value: LicenseStatus) => void): () => void;
   checkUpdate(): Promise<Result<UpdateInfo>>;
   openUpdate(input: {version: string}): Promise<Result<void>>;
   installUpdate(input: {version: string}): Promise<Result<boolean>>;
@@ -61,4 +72,4 @@ export type DesktopApi = {
   lookupDetails(input: { jobId: string; rowId: string }): Promise<Result<LookupDetails>>;
   onChange(callback: (snapshot: Snapshot) => void): () => void;
 };
-export type Action = Exclude<keyof DesktopApi, 'onChange' | 'onUpdateProgress'>;
+export type Action = Exclude<keyof DesktopApi, 'onChange' | 'onUpdateProgress' | 'onLicenseChange'>;

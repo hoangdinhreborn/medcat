@@ -4,7 +4,7 @@
 
 ## Phát beta khi repo là Private
 
-CI vẫn ký bộ cài và xác minh chữ ký, nhưng không bật updater trong app và không đăng manifest cập nhật cho bản private. Chỉ người quản lý cần quyền tải file từ Releases; gửi bộ cài `.exe` qua kênh nội bộ, không chia sẻ token hay cấp quyền repo cho người thử. Bản này không có giới hạn kích hoạt; phân quyền nghiệp vụ vẫn do tài khoản Medinet quyết định. Tệp `.sig` để xác minh phát hành, không cần đưa kèm để chạy bộ cài.
+CI vẫn ký bộ cài và xác minh chữ ký, nhưng không bật updater trong app và không đăng manifest cập nhật cho bản private. Chỉ người quản lý cần quyền tải file từ Releases; gửi bộ cài `.exe` qua kênh nội bộ, không chia sẻ token hay cấp quyền repo cho người thử. Bản có cấp phép dùng [dịch vụ giấy phép MedCat](<../services/medcat-license/README.md>); phân quyền nghiệp vụ vẫn do tài khoản Medinet quyết định. Tệp `.sig` để xác minh phát hành, không cần đưa kèm để chạy bộ cài.
 
 ## Trước bản cài có ký đầu tiên
 

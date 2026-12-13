@@ -1,0 +1,733 @@
+//! Native-only licensing. No Medinet credentials or exam data leave this module.
+
+use crate::medinet::{ApiError, ApiResult};
+use reqwest::{Client, StatusCode, header};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    path::Path,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use url::Url;
+
+const MAX_RESPONSE: usize = 4096;
+const MAX_LEASE_MS: u64 = 5 * 60 * 1000;
+const MILLIS_PER_DAY: u64 = 24 * 60 * 60 * 1000;
+const MAX_TIMESTAMP: u64 = 253_402_300_799_999;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LicenseState {
+    Unconfigured,
+    NeedsActivation,
+    Active,
+    Expired,
+    Revoked,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenseStatus {
+    pub state: LicenseState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_until: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_days: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivationRequest<'a> {
+    code: &'a str,
+    device_id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckRequest<'a> {
+    license_token: &'a str,
+    device_id: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Grant {
+    license_id: String,
+    server_time: u64,
+    expires_at: u64,
+    valid_until: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Activation {
+    license_token: String,
+    license_id: String,
+    server_time: u64,
+    expires_at: u64,
+    valid_until: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StoredGrant {
+    version: u8,
+    origin: String,
+    device_id: String,
+    license_id: String,
+    license_token: String,
+}
+
+#[derive(Clone, Copy)]
+struct Lease {
+    started: Instant,
+    expires: Instant,
+    deadline: Instant,
+    expires_at: u64,
+    valid_until: u64,
+}
+
+impl Lease {
+    fn new(grant: &Grant, expected_id: &str, started: Instant, now: Instant) -> Option<Self> {
+        if !license_id(&grant.license_id) || grant.license_id != expected_id {
+            return None;
+        }
+        if grant.server_time == 0
+            || grant.expires_at > MAX_TIMESTAMP
+            || grant.valid_until > grant.expires_at
+        {
+            return None;
+        }
+        let ttl = grant.valid_until.checked_sub(grant.server_time)?;
+        if !(1..=MAX_LEASE_MS).contains(&ttl) {
+            return None;
+        }
+        // Start at dispatch, not at response receipt: network delay must not extend a grant.
+        let deadline = started.checked_add(Duration::from_millis(ttl))?;
+        let expires =
+            started.checked_add(Duration::from_millis(grant.expires_at - grant.server_time))?;
+        (now >= started && now < deadline).then_some(Self {
+            started,
+            expires,
+            deadline,
+            expires_at: grant.expires_at,
+            valid_until: grant.valid_until,
+        })
+    }
+
+    fn permits(&self, now: Instant) -> bool {
+        now >= self.started && now < self.deadline && now < self.expires
+    }
+}
+
+struct State {
+    last: LicenseState,
+    stored: Option<StoredGrant>,
+    lease: Option<Lease>,
+}
+
+impl State {
+    fn allowed(&self, now: Instant) -> bool {
+        self.last == LicenseState::Active && self.lease.is_some_and(|lease| lease.permits(now))
+    }
+
+    fn view(&self, now: Instant) -> LicenseStatus {
+        let active = self.allowed(now);
+        let expired = self.lease.is_some_and(|lease| now >= lease.expires);
+        let state = if active {
+            LicenseState::Active
+        } else if expired {
+            LicenseState::Expired
+        } else if self.last == LicenseState::Active {
+            LicenseState::Unavailable
+        } else {
+            self.last
+        };
+        LicenseStatus {
+            state,
+            license_id: self.stored.as_ref().map(|stored| stored.license_id.clone()),
+            expires_at: self.lease.map(|lease| lease.expires_at),
+            valid_until: self
+                .lease
+                .filter(|lease| active && lease.permits(now))
+                .map(|lease| lease.valid_until),
+            remaining_days: self.lease.map(|lease| {
+                u64::try_from(lease.expires.saturating_duration_since(now).as_millis())
+                    .unwrap_or(0)
+                    .div_ceil(MILLIS_PER_DAY)
+            }),
+        }
+    }
+
+    fn denied(&mut self) {
+        // Retain the server time observation for display and the token for manual extension;
+        // the active permission is immediately invalidated by the state transition.
+        self.last = LicenseState::Revoked;
+    }
+
+    fn unavailable(&mut self, now: Instant) {
+        if !self.allowed(now) && self.last != LicenseState::Revoked {
+            self.last = LicenseState::Unavailable;
+        }
+    }
+}
+
+fn opaque(value: &str, prefix: &str, len: usize) -> bool {
+    value.strip_prefix(prefix).is_some_and(|part| {
+        part.len() == len
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+fn license_id(value: &str) -> bool {
+    opaque(value, "mcl_", 22)
+}
+fn token(value: &str) -> bool {
+    opaque(value, "mct_", 43)
+}
+fn invite(value: &str) -> bool {
+    opaque(value, "mci_", 43)
+}
+fn device(value: &str) -> bool {
+    (16..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn origin(raw: &str) -> Option<Url> {
+    let tail = raw.strip_prefix("https://")?;
+    if raw.len() > 512
+        || tail.is_empty()
+        || raw
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        || tail.contains(['@', '?', '#', '\\'])
+    {
+        return None;
+    }
+    let authority = tail.strip_suffix('/').unwrap_or(tail);
+    if authority.is_empty() || authority.contains('/') {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    (url.scheme() == "https" && url.host().is_some() && url.path() == "/").then_some(url)
+}
+
+struct Endpoint {
+    origin: Url,
+    client: Client,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RemoteFailure {
+    Denied,
+    Malformed,
+    Unavailable,
+}
+
+impl Endpoint {
+    fn new(origin: Url) -> Option<Self> {
+        let client = Client::builder()
+            .user_agent(concat!("MedCat/", env!("CARGO_PKG_VERSION")))
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(8))
+            .referer(false)
+            .no_gzip()
+            .build()
+            .ok()?;
+        Some(Self { origin, client })
+    }
+
+    async fn post<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        body: &impl Serialize,
+    ) -> Result<T, RemoteFailure> {
+        let url = self
+            .origin
+            .join(match method {
+                Method::Activate => "/v1/activate",
+                Method::Check => "/v1/check",
+            })
+            .map_err(|_| RemoteFailure::Unavailable)?;
+        let mut response = self
+            .client
+            .post(url)
+            .header(header::ACCEPT, "application/json")
+            .json(body)
+            .send()
+            .await
+            .map_err(|_| RemoteFailure::Unavailable)?;
+        let status = response.status();
+        if !matches!(
+            status,
+            StatusCode::OK
+                | StatusCode::FORBIDDEN
+                | StatusCode::BAD_REQUEST
+                | StatusCode::PAYLOAD_TOO_LARGE
+        ) {
+            return Err(RemoteFailure::Unavailable);
+        }
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next());
+        if !content_type.is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"))
+            || response
+                .content_length()
+                .is_some_and(|size| size == 0 || size > MAX_RESPONSE as u64)
+        {
+            return Err(RemoteFailure::Unavailable);
+        }
+        let mut data = Vec::with_capacity(MAX_RESPONSE);
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| RemoteFailure::Unavailable)?
+        {
+            if chunk.len() > MAX_RESPONSE - data.len() {
+                return Err(RemoteFailure::Unavailable);
+            }
+            data.extend_from_slice(&chunk);
+        }
+        decode(status, &data)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Method {
+    Activate,
+    Check,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FailureBody {
+    error: String,
+}
+
+fn decode<T: DeserializeOwned>(status: StatusCode, data: &[u8]) -> Result<T, RemoteFailure> {
+    if data.is_empty() || data.len() > MAX_RESPONSE {
+        return Err(RemoteFailure::Unavailable);
+    }
+    if status == StatusCode::OK {
+        serde_json::from_slice(data).map_err(|_| RemoteFailure::Unavailable)
+    } else {
+        let failure: FailureBody =
+            serde_json::from_slice(data).map_err(|_| RemoteFailure::Unavailable)?;
+        Err(match (status, failure.error.as_str()) {
+            (StatusCode::FORBIDDEN, "denied") => RemoteFailure::Denied,
+            (StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE, "invalid_request") => {
+                RemoteFailure::Malformed
+            }
+            _ => RemoteFailure::Unavailable,
+        })
+    }
+}
+
+struct Vault {
+    #[cfg(windows)]
+    inner: crate::remember_vault::RememberVault,
+}
+
+impl Vault {
+    fn open(base: &Path) -> Option<Self> {
+        // Reuse the DPAPI + atomic SQLite store in a dedicated directory, never the
+        // Medinet session DB. StoredGrant has a separate, device- and origin-bound schema.
+        #[cfg(windows)]
+        {
+            crate::remember_vault::RememberVault::open(&base.join("license-v1"))
+                .ok()
+                .map(|inner| Self { inner })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = base;
+            None
+        }
+    }
+
+    fn load(&self) -> Result<Option<StoredGrant>, ()> {
+        #[cfg(windows)]
+        {
+            self.inner
+                .load()
+                .map_err(|_| ())?
+                .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| ()))
+                .transpose()
+        }
+        #[cfg(not(windows))]
+        {
+            Err(())
+        }
+    }
+
+    fn save(&self, grant: &StoredGrant) -> Result<(), ()> {
+        #[cfg(windows)]
+        {
+            let bytes = serde_json::to_vec(grant).map_err(|_| ())?;
+            self.inner.save(&bytes).map_err(|_| ())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = grant;
+            Err(())
+        }
+    }
+}
+
+fn unavailable() -> ApiError {
+    ApiError {
+        code: "license-unavailable",
+        message: "Chưa kết nối được dịch vụ cấp phép hoặc không lưu được giấy phép. Hãy thử lại."
+            .into(),
+    }
+}
+fn invalid_code() -> ApiError {
+    ApiError {
+        code: "license-activation-rejected",
+        message:
+            "Mã không hợp lệ, đã hết hạn hoặc không được cấp cho máy này. Hãy liên hệ tác giả."
+                .into(),
+    }
+}
+
+/// Created natively with the Windows app-data location and its stable random UUID.
+/// The renderer cannot set an endpoint, token, device identifier or lease.
+pub struct License {
+    endpoint: Option<Endpoint>,
+    device_id: String,
+    vault: Option<Vault>,
+    state: Mutex<State>,
+    serial: tokio::sync::Mutex<()>,
+}
+
+impl License {
+    pub fn new(base: &Path, device_id: String) -> Self {
+        Self::with_origin(base, device_id, option_env!("MEDCAT_LICENSE_URL"))
+    }
+
+    fn with_origin(base: &Path, device_id: String, configured: Option<&str>) -> Self {
+        let endpoint = configured.and_then(origin).and_then(Endpoint::new);
+        let vault = endpoint
+            .as_ref()
+            .filter(|_| device(&device_id))
+            .and_then(|_| Vault::open(base));
+        let (last, stored) = match (&endpoint, &vault) {
+            (Some(endpoint), Some(vault)) => match vault.load() {
+                Ok(Some(stored))
+                    if stored.version == 1
+                        && stored.device_id == device_id
+                        && stored.origin == endpoint.origin.as_str()
+                        && license_id(&stored.license_id)
+                        && token(&stored.license_token) =>
+                {
+                    (LicenseState::Unavailable, Some(stored))
+                }
+                Ok(_) => (LicenseState::NeedsActivation, None),
+                Err(_) => (LicenseState::Unavailable, None),
+            },
+            (Some(_), None) => (LicenseState::Unavailable, None),
+            (None, _) => (LicenseState::Unconfigured, None),
+        };
+        Self {
+            endpoint,
+            device_id,
+            vault,
+            state: Mutex::new(State {
+                last,
+                stored,
+                lease: None,
+            }),
+            serial: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub fn allowed(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|state| state.allowed(Instant::now()))
+    }
+
+    pub fn status(&self) -> LicenseStatus {
+        self.state.lock().map_or_else(
+            |_| {
+                State {
+                    last: LicenseState::Unavailable,
+                    stored: None,
+                    lease: None,
+                }
+                .view(Instant::now())
+            },
+            |state| state.view(Instant::now()),
+        )
+    }
+
+    pub async fn activate(&self, code: &str) -> ApiResult<LicenseStatus> {
+        let endpoint = self.endpoint.as_ref().ok_or_else(unavailable)?;
+        let vault = self.vault.as_ref().ok_or_else(unavailable)?;
+        let code = code.trim();
+        if !invite(code) {
+            return Err(invalid_code());
+        }
+        let _serial = self.serial.lock().await;
+        if self.allowed() {
+            return Ok(self.status());
+        }
+        let started = Instant::now();
+        let response: Activation = endpoint
+            .post(
+                Method::Activate,
+                &ActivationRequest {
+                    code,
+                    device_id: &self.device_id,
+                },
+            )
+            .await
+            .map_err(|err| match err {
+                RemoteFailure::Denied | RemoteFailure::Malformed => invalid_code(),
+                RemoteFailure::Unavailable => unavailable(),
+            })?;
+        if !token(&response.license_token) {
+            return Err(unavailable());
+        }
+        let grant = Grant {
+            license_id: response.license_id,
+            server_time: response.server_time,
+            expires_at: response.expires_at,
+            valid_until: response.valid_until,
+        };
+        let lease = Lease::new(&grant, &grant.license_id, started, Instant::now())
+            .ok_or_else(unavailable)?;
+        let stored = StoredGrant {
+            version: 1,
+            origin: endpoint.origin.as_str().into(),
+            device_id: self.device_id.clone(),
+            license_id: grant.license_id,
+            license_token: response.license_token,
+        };
+        vault.save(&stored).map_err(|()| unavailable())?;
+        let mut state = self.state.lock().map_err(|_| unavailable())?;
+        state.stored = Some(stored);
+        state.lease = Some(lease);
+        state.last = LicenseState::Active;
+        Ok(state.view(Instant::now()))
+    }
+
+    /// Valid typed denial revokes a lease immediately. Connectivity and protocol errors
+    /// do not mint, renew or revoke a still-current lease. Restart always needs a check.
+    pub async fn refresh(&self) -> LicenseStatus {
+        let Some(endpoint) = &self.endpoint else {
+            return self.status();
+        };
+        let _serial = self.serial.lock().await;
+        let stored = self.state.lock().ok().and_then(|state| {
+            state
+                .stored
+                .as_ref()
+                .map(|stored| (stored.license_id.clone(), stored.license_token.clone()))
+        });
+        let Some((id, token)) = stored else {
+            return self.status();
+        };
+        let started = Instant::now();
+        let response: Result<Grant, RemoteFailure> = endpoint
+            .post(
+                Method::Check,
+                &CheckRequest {
+                    license_token: &token,
+                    device_id: &self.device_id,
+                },
+            )
+            .await;
+        if let Ok(mut state) = self.state.lock() {
+            let now = Instant::now();
+            match response {
+                Ok(grant) => match Lease::new(&grant, &id, started, now) {
+                    Some(lease) => {
+                        state.lease = Some(lease);
+                        state.last = LicenseState::Active;
+                    }
+                    None => state.unavailable(now),
+                },
+                Err(RemoteFailure::Denied) => state.denied(),
+                Err(_) => state.unavailable(now),
+            }
+            return state.view(now);
+        }
+        self.status()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "mcl_AAAAAAAAAAAAAAAAAAAAAA";
+    const SERVER: u64 = 1_800_000_000_000;
+
+    fn grant() -> Grant {
+        Grant {
+            license_id: ID.into(),
+            server_time: SERVER,
+            expires_at: SERVER + 14 * MILLIS_PER_DAY,
+            valid_until: SERVER + MAX_LEASE_MS,
+        }
+    }
+
+    #[test]
+    fn origin_cannot_carry_paths_redirect_controls_or_credentials() {
+        assert_eq!(
+            origin("https://license.example:7443").unwrap().as_str(),
+            "https://license.example:7443/"
+        );
+        for bad in [
+            "",
+            "http://license.example",
+            "https://license.example/path",
+            "https://name@license.example",
+            "https://@license.example",
+            "https://license.example?next=",
+            "https://license.example#",
+            "https://license.example//",
+            "https://license.example/./",
+            "https://license.example\\foo",
+            " https://license.example",
+            "https://license.example\t",
+        ] {
+            assert!(origin(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn uses_dispatch_time_and_never_allows_a_longer_lease() {
+        let mut grant = grant();
+        let started = Instant::now();
+        let receipt = started + Duration::from_secs(3);
+        let lease = Lease::new(&grant, ID, started, receipt).unwrap();
+        assert!(lease.permits(started + Duration::from_millis(MAX_LEASE_MS - 1)));
+        assert!(!lease.permits(started + Duration::from_millis(MAX_LEASE_MS)));
+        assert!(Lease::new(&grant, "another-license", started, receipt).is_none());
+        grant.valid_until += 1;
+        assert!(Lease::new(&grant, ID, started, receipt).is_none());
+        grant.valid_until = SERVER;
+        assert!(Lease::new(&grant, ID, started, receipt).is_none());
+        grant.valid_until = SERVER + 1;
+        assert!(Lease::new(&grant, ID, started, receipt).is_none());
+        grant.valid_until = SERVER + MAX_LEASE_MS;
+        grant.expires_at = grant.valid_until - 1;
+        assert!(Lease::new(&grant, ID, started, receipt).is_none());
+    }
+
+    #[test]
+    fn temporary_failure_does_not_extend_but_confirmed_denial_closes_immediately() {
+        let started = Instant::now();
+        let lease = Lease::new(&grant(), ID, started, started).unwrap();
+        let mut state = State {
+            last: LicenseState::Active,
+            stored: None,
+            lease: Some(lease),
+        };
+        state.unavailable(started + Duration::from_secs(20));
+        assert!(state.allowed(started + Duration::from_secs(30)));
+        assert!(!state.allowed(started + Duration::from_secs(300)));
+        assert_eq!(
+            state.view(started + Duration::from_secs(300)).state,
+            LicenseState::Unavailable
+        );
+        state.denied();
+        assert!(!state.allowed(started + Duration::from_secs(30)));
+        assert_eq!(state.view(started).state, LicenseState::Revoked);
+        assert_eq!(state.view(lease.expires).state, LicenseState::Expired);
+    }
+
+    #[test]
+    fn only_complete_success_or_definite_protocol_denial_is_authoritative() {
+        assert_eq!(
+            decode::<Grant>(StatusCode::FORBIDDEN, br#"{"error":"denied"}"#).err(),
+            Some(RemoteFailure::Denied)
+        );
+        assert_eq!(
+            decode::<Grant>(StatusCode::FORBIDDEN, br#"{"error":"anything"}"#).err(),
+            Some(RemoteFailure::Unavailable)
+        );
+        assert_eq!(
+            decode::<Grant>(StatusCode::BAD_REQUEST, br#"{"error":"invalid_request"}"#).err(),
+            Some(RemoteFailure::Malformed)
+        );
+        assert_eq!(
+            decode::<Grant>(StatusCode::SERVICE_UNAVAILABLE, br#"{"error":"denied"}"#).err(),
+            Some(RemoteFailure::Unavailable)
+        );
+        assert!(decode::<Grant>(StatusCode::OK, br#"{"licenseId":"mcl_AAAAAAAAAAAAAAAAAAAAAA","serverTime":1,"expiresAt":2,"validUntil":2}"#).is_ok());
+        assert!(decode::<Grant>(StatusCode::OK, br#"{"licenseId":"mcl_AAAAAAAAAAAAAAAAAAAAAA","serverTime":1,"expiresAt":2,"validUntil":2,"licenseToken":"unexpected"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_config_fails_closed_without_creating_a_vault() {
+        let base = tempfile::tempdir().unwrap();
+        let service = License::with_origin(base.path(), "A1234567890_fake_id".into(), None);
+        assert!(!service.allowed());
+        assert_eq!(service.refresh().await.state, LicenseState::Unconfigured);
+        assert!(service.activate("arbitrary").await.is_err());
+        assert!(!base.path().join("license-v1").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn token_is_dpapi_protected_and_never_yields_permission_on_restart() {
+        let base = tempfile::tempdir().unwrap();
+        let device = "A1234567890_fake_id";
+        let endpoint = "https://license.example/";
+        let stored_token = format!("mct_{}", "B".repeat(43));
+        let service = License::with_origin(base.path(), device.into(), Some(endpoint));
+        assert_eq!(service.status().state, LicenseState::NeedsActivation);
+        service
+            .vault
+            .as_ref()
+            .unwrap()
+            .save(&StoredGrant {
+                version: 1,
+                origin: endpoint.into(),
+                device_id: device.into(),
+                license_id: ID.into(),
+                license_token: stored_token.clone(),
+            })
+            .unwrap();
+        drop(service);
+        let saved =
+            std::fs::read(base.path().join("license-v1/remembered-session.sqlite3")).unwrap();
+        assert!(
+            !saved
+                .windows(stored_token.len())
+                .any(|bytes| bytes == stored_token.as_bytes())
+        );
+        let reopened = License::with_origin(base.path(), device.into(), Some(endpoint));
+        assert!(!reopened.allowed());
+        let view = serde_json::to_string(&reopened.status()).unwrap();
+        assert!(view.contains(ID) && !view.contains(&stored_token) && !view.contains(device));
+        assert!(
+            License::with_origin(base.path(), device.into(), Some("https://other.example"))
+                .status()
+                .license_id
+                .is_none()
+        );
+        assert!(
+            License::with_origin(base.path(), "B1234567890_fake_id".into(), Some(endpoint))
+                .status()
+                .license_id
+                .is_none()
+        );
+    }
+}

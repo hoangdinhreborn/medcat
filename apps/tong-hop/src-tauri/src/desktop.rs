@@ -129,6 +129,28 @@ fn device_id(base: &Path) -> String {
     let _ = fs::write(file, &uuid);
     uuid
 }
+fn license_device_id(base: &Path) -> Option<String> {
+    use std::io::Write as _;
+    let path = base.join("license-device-id");
+    match fs::read_to_string(&path) {
+        Ok(value) => Uuid::parse_str(value.trim())
+            .ok()
+            .map(|uuid| uuid.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let id = Uuid::new_v4().to_string();
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .ok()?;
+            file.write_all(id.as_bytes()).ok()?;
+            file.sync_all().ok()?;
+            Some(id)
+        }
+        Err(_) => None,
+    }
+}
+
 fn read_file(path: &Path) -> ApiResult<Vec<u8>> {
     let fail = || {
         error(
@@ -161,6 +183,12 @@ struct ExportRequest {
 #[serde(deny_unknown_fields)]
 struct UpdateRequest {
     version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivationRequest {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +279,7 @@ async fn medinet(
     state: tauri::State<'_, Arc<Controller>>,
     updates: tauri::State<'_, Updates>,
     installer: tauri::State<'_, Installer>,
+    license: tauri::State<'_, Arc<crate::licensing::License>>,
     action: String,
     payload: Value,
 ) -> ApiResult<Value> {
@@ -260,6 +289,18 @@ async fn medinet(
     let jobs = state.inner();
     match action.as_str() {
         "state" => return value(jobs.snapshot()),
+        "licenseStatus" => return value(license.status()),
+        "licenseRefresh" => {
+            let status = license.refresh().await;
+            let _ = window.emit("medcat-license-state", &status);
+            return value(status);
+        }
+        "licenseActivate" => {
+            let request: ActivationRequest = decode(payload)?;
+            let status = license.activate(&request.code).await?;
+            let _ = window.emit("medcat-license-state", &status);
+            return value(status);
+        }
         "openAuthor" => crate::updates::open_author()?,
         "checkUpdate" => {
             return value(
@@ -552,16 +593,29 @@ pub fn run() {
             }
             let store = Store::open(&base.join("jobs.sqlite3"))?;
             let device = device_id(&base);
+            let license = Arc::new(crate::licensing::License::new(&base, license_device_id(&base).unwrap_or_default()));
+            let gate = license.clone();
             let vault = crate::remember_vault::RememberVault::open(&base)?;
             let session = Arc::new(Session::new_with_remember_store(device, Arc::new(vault))?);
             let handle = app.handle().clone();
-            let jobs = Arc::new(Controller::new(session, store, move || {
+            let jobs = Arc::new(Controller::new_with_license(session, store, move || {
                 if let Some(controller) = handle.try_state::<Arc<Controller>>()
                     && let Ok(payload) = serde_json::to_value(controller.snapshot())
                 {
                     let _ = handle.emit_to("main", "medinet-state", payload);
                 }
-            }));
+            }, move || gate.allowed()));
+            app.manage(license.clone());
+            let license_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut check = tokio::time::interval(Duration::from_secs(60));
+                check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    check.tick().await;
+                    let status = license.refresh().await;
+                    let _ = license_handle.emit_to("main", "medcat-license-state", &status);
+                }
+            });
             app.manage(jobs.clone());
             app.manage(Updates::new());
             app.manage(Installer::default());

@@ -1,5 +1,6 @@
 import './bridge.mjs';
-import { setIntakeAccount } from './intake.mjs';
+import { setIntakeAccount, setIntakeLicense } from './intake.mjs';
+import { bootLicense, isLicenseError, licenseAllowsRemote, reportLicenseGuard } from './license.mjs';
 import type { DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
 
 declare global { interface Window { medinet: DesktopApi } }
@@ -144,8 +145,13 @@ async function perform<T>(task: string, call: () => Promise<Result<T>>, success?
     } else if (where === 'login' || (tool === origin && visibleView === 'work')) {
       // These codes carry only curated application copy from the main process.
       const {code, message} = result.error;
-      const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || ((code === 'file' || code === 'retry-unavailable') && task === 'export')) ? message : undefined;
-      alertAt(where, detail || outcome(code));
+      if (isLicenseError(code)) {
+        reportLicenseGuard();
+        alertAt(where, 'Cần giấy phép còn hiệu lực. Hãy mở Giấy phép trên thanh công cụ để kiểm tra.');
+      } else {
+        const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || ((code === 'file' || code === 'retry-unavailable') && task === 'export')) ? message : undefined;
+        alertAt(where, detail || outcome(code));
+      }
     }
   } catch {
     if (where === 'login' || (tool === origin && visibleView === 'work')) alertAt(where, defaultError);
@@ -251,7 +257,9 @@ function updateForm() {
   withButton('check-source', false, setupBusy || (!f.file && !((tool === 'lookup' || tool === 'workplace') && f.list.trim())), busy === 'preflight' ? 'Đang kiểm tra…' : 'Kiểm tra dữ liệu');
   withButton('previous', stepOne, setupBusy);
   const draftExists = Boolean(snapshot?.drafts[tool]);
-  finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists));
+  const licenseBlocked = !stepOne && !licenseAllowsRemote();
+  dom('license-preview-hint').hidden = !licenseBlocked;
+  finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists || licenseBlocked));
   text(dom('options-hint'), draftExists ? 'Khôi phục hoặc bỏ bản lưu trước khi tạo yêu cầu mới.' : tools[tool].options);
   const administrative = tool === 'workplace';
   const hasPastedIdentities = administrative && Boolean(f.list.trim());
@@ -383,7 +391,13 @@ dom('check-source').addEventListener('click', () => {
     if (tool === input.tool && visibleView === 'work' && !historyOpen) showPreflight(report);
   });
 });
+function checkWorkLicense() {
+  if (licenseAllowsRemote()) return true;
+  alertAt('work', 'Cần giấy phép còn hiệu lực. Hãy mở Giấy phép trên thanh công cụ để kiểm tra.');
+  return false;
+}
 function submitPreview(input: PreviewInput) {
+  if (!checkWorkLicense()) return;
   const sourceTool = input.tool;
   void perform('preview', () => api.preview(input), () => {
     forms[sourceTool].page = 0;
@@ -399,6 +413,7 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
   if (problem) { alertAt('work', problem); if (f.step !== 1) stepTo(1); return; }
   alertAt('work');
   if (f.step === 1) { stepTo(2); return; }
+  if (!checkWorkLicense()) return;
   if (tool === 'workplace' && !f.file && !f.workplace && !f.examMethod && !f.payment) {
     alertAt('work', 'Hãy chọn ít nhất một trường cần cập nhật cho danh sách CCCD/CMND đã dán.');
     workplace.focus();
@@ -946,25 +961,28 @@ function updateResults() {
     if (job.phase === 'preparing') progress.removeAttribute('value');
     else progress.value = job.completed;
     dom('result-actions').hidden = !canStart && !canStop && !canExport;
-    withButton('start', !canStart, Boolean(busy || waiting || unknown || !runnable), job.phase === 'paused' ? 'Tiếp tục ghi' : 'Ghi vào Medinet');
+    const licenseBlocked = !licenseAllowsRemote();
+    dom('license-write-hint').hidden = !canStart || !licenseBlocked;
+    withButton('start', !canStart, Boolean(busy || waiting || unknown || !runnable || licenseBlocked), job.phase === 'paused' ? 'Tiếp tục ghi' : 'Ghi vào Medinet');
     withButton('stop', !canStop, Boolean(busy || stoppedJobs.has(job.id)), busy === 'stop' || stoppedJobs.has(job.id) ? 'Đang dừng…' : job.phase === 'preparing' ? 'Dừng đối chiếu' : 'Dừng sau dòng hiện tại');
     withButton('export', !canExport, Boolean(busy));
     showRows(job);
   } else {
     dom('result-actions').hidden = true;
+    dom('license-write-hint').hidden = true;
     emptyResults('Chưa có kết quả', 'Hoàn thành phần yêu cầu và chọn Xem trước để đối chiếu hồ sơ.');
   }
 }
 dom('start').addEventListener('click', () => {
   const job = snapshot?.jobs[tool];
-  if (!job) return;
+  if (!job || !checkWorkLicense()) return;
   const refusalRequired = job.requiresRefusalConfirmation;
   const count = job.rows.filter(row => row.state === 'ready' || (row.state === 'choose' && Boolean(row.choice))).length;
   ask(refusalRequired ? 'Xác nhận ghi và từ chối xét nghiệm?' : 'Xác nhận ghi vào Medinet?', refusalRequired
     ? `Yêu cầu có dòng đánh dấu từ chối xét nghiệm. Việc ghi có thể xóa kết quả cận lâm sàng đã có của những dòng đó. Hãy kiểm tra đúng phiếu trước khi xác nhận.`
     : `${number.format(count)} dòng đã sẵn sàng. Hãy kiểm tra đúng hồ sơ và nội dung thay đổi. Sau khi ghi, ứng dụng không thể hoàn tác.`,
     refusalRequired ? 'Xác nhận ghi và từ chối' : 'Xác nhận ghi', 'Quay lại kiểm tra',
-    () => { void perform('start', () => api.start({jobId: job.id, confirmRefusal: refusalRequired})); }, refusalRequired);
+    () => { if (checkWorkLicense()) void perform('start', () => api.start({jobId: job.id, confirmRefusal: refusalRequired})); }, refusalRequired);
 });
 dom('stop').addEventListener('click', () => {
   const job = snapshot?.jobs[tool];
@@ -1431,6 +1449,10 @@ function accept(value: Snapshot) {
 async function init() {
   bindForm();
   if (!api) { main.setAttribute('aria-busy', 'false'); alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng MedCat.'); return; }
+  bootLicense(api, () => {
+    setIntakeLicense(licenseAllowsRemote());
+    if (visibleView === 'work' && !historyOpen && !intakeOpen) { updateForm(); updateResults(); }
+  });
   try {
     const unsubscribe = api.onChange(value => { updates++; accept(value); });
     window.addEventListener('pagehide', unsubscribe, {once: true});

@@ -556,14 +556,14 @@ impl Session {
         &self,
         scope: &Arc<Scope>,
         req: WireRequest,
-        protected: Option<(&Arc<Tokens>, &mut bool)>,
+        protected: Option<(&Arc<Tokens>, &mut bool, &(dyn Fn() -> ApiResult<()> + Sync))>,
     ) -> ApiResult<WireResponse> {
         let mut cancelled = scope.cancelled.subscribe();
         let send = async {
             {
                 let current = self.current();
                 current.require(scope)?;
-                if let Some((token, dispatched)) = protected {
+                if let Some((token, dispatched, check)) = protected {
                     // Linearize dispatch against logout and a concurrent token rejection.
                     if current.rejected
                         || current.flight.is_some()
@@ -574,6 +574,7 @@ impl Session {
                     {
                         return Err(ApiError::new("stale-auth"));
                     }
+                    check()?;
                     *dispatched = true;
                 }
             }
@@ -594,13 +595,14 @@ impl Session {
         input: &Prepared,
         mut token: Arc<Tokens>,
         dispatched: &mut bool,
+        check: &(dyn Fn() -> ApiResult<()> + Sync),
     ) -> ApiResult<(WireResponse, Arc<Tokens>)> {
         loop {
             let response = self
                 .wire(
                     scope,
                     input.wire(&token.access),
-                    Some((&token, &mut *dispatched)),
+                    Some((&token, &mut *dispatched, check)),
                 )
                 .await;
             match response {
@@ -886,6 +888,15 @@ impl Session {
     }
 
     pub async fn request(&self, spec: RequestSpec) -> ApiResult<Value> {
+        self.request_guarded(spec, &|| Ok(())).await
+    }
+
+    pub(crate) async fn request_guarded(
+        &self,
+        spec: RequestSpec,
+        check: &(dyn Fn() -> ApiResult<()> + Sync),
+    ) -> ApiResult<Value> {
+        check()?;
         // Capture the initiating account before potentially expensive payload serialization.
         let scope = {
             let current = self.current();
@@ -906,7 +917,7 @@ impl Session {
         let mut dispatched = false;
         let result = async {
             let (mut response, mut token) = self
-                .send_protected(&scope, &input, token, &mut dispatched)
+                .send_protected(&scope, &input, token, &mut dispatched, check)
                 .await?;
             if response.status == 401 {
                 let refreshed = self.rejected(&scope, &token).await;
@@ -915,7 +926,7 @@ impl Session {
                 }
                 let mut read_replayed = false;
                 (response, token) = self
-                    .send_protected(&scope, &input, refreshed?, &mut read_replayed)
+                    .send_protected(&scope, &input, refreshed?, &mut read_replayed, check)
                     .await?;
                 if response.status == 401 {
                     let mut current = self.current();
@@ -1631,6 +1642,7 @@ mod tests {
                 &prepare(spec(RequestKind::Write)).unwrap(),
                 old_token,
                 &mut dispatched,
+                &|| Ok(()),
             )
             .await
             .unwrap();

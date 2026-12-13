@@ -385,7 +385,13 @@ fn bad_input(message: &str) -> ApiError {
 fn auth_failure(error: &ApiError) -> bool {
     matches!(
         error.code,
-        "signed-out" | "busy" | "cancelled" | "expired" | "login-rejected" | "auth-unavailable"
+        "signed-out"
+            | "busy"
+            | "cancelled"
+            | "expired"
+            | "login-rejected"
+            | "auth-unavailable"
+            | "license-required"
     )
 }
 fn check_cancel(cancelled: &(dyn Fn() -> bool + Sync)) -> ApiResult<()> {

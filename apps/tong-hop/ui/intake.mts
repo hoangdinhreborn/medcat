@@ -1,4 +1,5 @@
 import type { IntakePreview, PickedFile, Result } from './contracts.mjs';
+import { isLicenseError, reportLicenseGuard } from './license.mjs';
 
 const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const page = find('intake-view');
@@ -13,6 +14,11 @@ const truncated = find('intake-truncated');
 const number = new Intl.NumberFormat('vi-VN');
 const generic = 'Không xử lý được tệp. Hãy kiểm tra định dạng và thử lại.';
 let account: string | undefined;
+let remoteAllowed = false;
+export function setIntakeLicense(allowed: boolean) {
+  remoteAllowed = allowed;
+  render();
+}
 let revision = 0;
 let busy = false;
 let picked: PickedFile | undefined;
@@ -31,7 +37,8 @@ function render() {
   find<HTMLButtonElement>('intake-template').disabled = busy;
   find<HTMLButtonElement>('intake-clear').hidden = !picked;
   find<HTMLButtonElement>('intake-clear').disabled = busy;
-  find<HTMLButtonElement>('intake-verify').disabled = busy || !preview?.validRows;
+  find<HTMLButtonElement>('intake-verify').disabled = busy || !preview?.validRows || !remoteAllowed;
+  find('license-intake-hint').hidden = remoteAllowed || !preview?.validRows;
   find<HTMLButtonElement>('intake-xlsx').disabled = busy || !exportable;
   find<HTMLButtonElement>('intake-csv').disabled = busy || !exportable;
   results.hidden = !preview;
@@ -80,7 +87,10 @@ async function run<T>(action: () => Promise<Result<T>>, accept: (value: T) => vo
     const response = await action();
     if (stamp !== revision) return;
     if (response.ok) accept(response.value);
-    else feedback(['file', 'invalid-input'].includes(response.error.code) ? response.error.message : generic);
+    else if (isLicenseError(response.error.code)) {
+      reportLicenseGuard();
+      feedback('Cần giấy phép còn hiệu lực để đối chiếu địa chỉ. Hãy mở Giấy phép trên thanh công cụ.');
+    } else feedback(['file', 'invalid-input'].includes(response.error.code) ? response.error.message : generic);
   } catch {
     if (stamp === revision) feedback(generic);
   } finally {
@@ -106,7 +116,7 @@ find('intake-pick').addEventListener('click', () => {
   }, report => { if (report) setPreview(report); });
 });
 find('intake-verify').addEventListener('click', () => {
-  if (!picked || !preview?.validRows) return;
+  if (!picked || !preview?.validRows || !remoteAllowed) return;
   const fileId = picked.id;
   void run(() => window.medinet.intakeAddresses({fileId}), checked => {
     setPreview(preview);

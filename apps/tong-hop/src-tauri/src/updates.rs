@@ -323,14 +323,7 @@ mod tests {
             release("medcat-v3.10.1", false, false, ASSET, "uploaded", 10),
             release("medcat-v99.0.0", true, false, ASSET, "uploaded", 10),
             release("medcat-v98.0.0", false, true, ASSET, "uploaded", 10),
-            release(
-                "medcat-v97.0.0-alpha",
-                false,
-                false,
-                ASSET,
-                "uploaded",
-                10
-            ),
+            release("medcat-v97.0.0-alpha", false, false, ASSET, "uploaded", 10),
             release("medcat-v96.0.0", false, false, ASSET, "new", 10),
             release("medcat-v95.0.0", false, false, ASSET, "uploaded", 0),
             release(
