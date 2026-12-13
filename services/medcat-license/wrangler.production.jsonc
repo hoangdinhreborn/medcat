@@ -13,7 +13,6 @@
     "not_found_handling": "none"
   },
   "routes": [
-    { "pattern": "license.maintaindev.id.vn", "custom_domain": true },
     { "pattern": "medcat.maintaindev.id.vn", "custom_domain": true }
   ],
   "d1_databases": [
