@@ -18,9 +18,12 @@
     <div class="intro">
       <div>
         <h1 id="main-title" tabindex="-1">Quản lý giấy phép</h1>
-        <p>Mỗi mã dùng thử dành cho một máy. Thời hạn mặc định là 14 ngày từ lần kích hoạt đầu tiên.</p>
+        <p>Mã dùng thử dành cho một máy, mặc định 14 ngày từ lần kích hoạt đầu tiên. Mã dùng chung không giới hạn số máy và hết hạn theo ngày đã chọn.</p>
       </div>
-      <button class="btn primary" id="create" type="button" disabled>Cấp mã dùng thử</button>
+      <div class="intro-actions">
+        <button class="btn outline" id="create" type="button" disabled>Cấp mã dùng thử</button>
+        <button class="btn primary" id="create-shared" type="button" disabled>Tạo mã dùng chung</button>
+      </div>
     </div>
     <noscript><p class="feedback">Cần bật JavaScript để quản lý giấy phép.</p></noscript>
     <section class="surface" aria-labelledby="list-title">
@@ -35,7 +38,7 @@
       <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
       <div class="results" id="results" aria-busy="true">
         <table role="table" aria-labelledby="list-title">
-          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Mã giấy phép</th><th scope="col" role="columnheader">Trạng thái</th><th scope="col" role="columnheader">Dùng thử</th><th scope="col" role="columnheader">Hết hạn</th><th scope="col" role="columnheader">Thao tác</th></tr></thead>
+          <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Mã giấy phép</th><th scope="col" role="columnheader">Trạng thái</th><th scope="col" role="columnheader">Loại giấy phép</th><th scope="col" role="columnheader">Hết hạn</th><th scope="col" role="columnheader">Thao tác</th></tr></thead>
           <tbody id="rows" role="rowgroup"></tbody>
         </table>
         <p id="empty" class="empty" hidden></p>
@@ -56,13 +59,23 @@
           <label class="field" id="day-label"><span id="days-text">Số ngày dùng thử</span>
             <input class="input" id="days" type="number" min="1" max="3650" required step="1" inputmode="numeric">
           </label>
+          <label class="field" id="custom-label" hidden>Mã tùy chọn
+            <input class="input code" id="custom-code" type="text" minlength="12" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="custom-note">
+            <small id="custom-note" class="field-note">Để trống để tạo mã ngẫu nhiên. Mã tự nhập dùng 12–64 ký tự: chữ cái, chữ số, dấu gạch ngang hoặc gạch dưới; có phân biệt hoa thường.</small>
+          </label>
+          <label class="field" id="date-label" hidden>Ngày hết hạn
+            <input class="input" id="expiry-date" type="date" required aria-describedby="expiry-note">
+            <small id="expiry-note" class="field-note">Mã dùng được đến hết ngày đã chọn, theo giờ Việt Nam (UTC+7).</small>
+          </label>
         </form>
         <div id="manage" class="manage" hidden>
+          <button class="btn outline" id="reveal" type="button">Hiện mã dùng chung</button>
+          <button class="btn outline" id="setExpiry" type="button">Đổi ngày hết hạn</button>
           <button class="btn outline" id="extend" type="button">Gia hạn</button>
           <button class="btn outline" id="unbind" type="button">Đổi máy</button>
           <button class="btn ghost danger" id="revoke" type="button">Thu hồi</button>
         </div>
-        <label class="field" id="invite-field" hidden>Mã mời
+        <label class="field" id="invite-field" hidden><span id="invite-label">Mã mời</span>
           <textarea class="input code" id="invite-code" rows="2" readonly spellcheck="false" autocomplete="off"></textarea>
         </label>
         <p id="dialog-feedback" class="feedback" role="status" aria-live="polite" hidden></p>

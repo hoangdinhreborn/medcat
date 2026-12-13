@@ -19,9 +19,12 @@ function fixture(t) {
   t.after(() => db.close());
   let now = 1_800_000_000_000;
   const sessions = [];
+  const rateKeys = [];
+  const hooks = {beforeSharedBind: null};
   const time = () => now;
   const env = {
     MEDCAT_LICENSE_SECRET: randomBytes(32).toString('hex'),
+    LICENSE_ACTIVATION_LIMITER: {async limit({key}) {rateKeys.push(key); return {success: true};}},
     DB: {
       withSession(mode) {
         sessions.push(mode);
@@ -29,7 +32,14 @@ function fixture(t) {
           const stmt = db.prepare(sql);
           const args = sql.includes('?1') ? [Object.fromEntries(values.map((val, i) => [`?${i + 1}`, val]))] : values;
           return {
-            first: async () => stmt.get(...args) ?? null,
+            first: async () => {
+              if (sql.startsWith('INSERT INTO shared_license_devices') && hooks.beforeSharedBind) {
+                const fn = hooks.beforeSharedBind;
+                hooks.beforeSharedBind = null;
+                fn();
+              }
+              return stmt.get(...args) ?? null;
+            },
             all: async () => ({results: stmt.all(...args)}),
           };
         }})};
@@ -48,7 +58,7 @@ function fixture(t) {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
     }), env);
   }
-  return {db, sessions, env, admin, time, shift: millis => now += millis, publicApi};
+  return {db, sessions, env, admin, time, shift: millis => now += millis, publicApi, rateKeys, hooks};
 }
 
 async function expect(promise, status) {
@@ -76,14 +86,14 @@ test('list is read-only, protects invite data, and creates a 14-day invite compa
   assert.equal(invite.status, 'unactivated');
   const row = f.db.prepare('SELECT * FROM licenses').get();
   assert.equal(row.invite_hash, createHash('sha256').update(invite.code).digest('hex'));
-  const record = {licenseId: invite.licenseId, createdAt: f.time(), days: 14, activatedAt: null, expiresAt: null, bound: false, status: 'unactivated'};
+  const record = {licenseId: invite.licenseId, createdAt: f.time(), days: 14, activatedAt: null, expiresAt: null, bound: false, status: 'unactivated', mode: 'trial', deviceCount: 0, revealable: false};
   assert.deepEqual(await expect(f.admin(), 200), {licenses: [record]});
   f.shift(day * 20);
   const active = await expect(activate(f, invite.code), 200);
   assert.equal(active.expiresAt, f.time() + day * 14);
   await expect(activate(f, invite.code, deviceB), 403);
   assert.deepEqual(await expect(f.admin(), 200), {licenses: [{...record,
-    activatedAt: f.time(), expiresAt: active.expiresAt, bound: true, status: 'active'}]});
+    activatedAt: f.time(), expiresAt: active.expiresAt, bound: true, deviceCount: 1, status: 'active'}]});
   assert.ok(f.sessions.every(mode => mode === 'first-primary'));
 });
 
@@ -125,6 +135,104 @@ test('extend from expiry or now; unbind rotates invite and keeps expiry; revoke 
   assert.equal((await expect(f.admin(), 200)).licenses[0].status, 'revoked');
 });
 
+test('shared codes keep a fixed expiry, create distinct per-device tokens and recover retries', async t => {
+  const f = fixture(t);
+  const code = 'Nhom-KiemThu_47';
+  const expiresAt = f.time()+14*day;
+  const created = await expect(f.admin({action:'createShared', code, expiresAt}), 201);
+  const {licenseId} = created;
+  assert.deepEqual(created, {licenseId,mode:'shared',status:'active',code,expiresAt});
+  assert.deepEqual(await expect(f.admin({action:'createShared', code, expiresAt}),409),{error:'code_in_use'});
+  assert.deepEqual(await expect(f.admin({action:'reveal', licenseId}),200),{licenseId,mode:'shared',code,expiresAt});
+  const before = (await expect(f.admin(),200)).licenses[0];
+  assert.deepEqual(before,{licenseId,mode:'shared',status:'active',days:null,createdAt:f.time(),expiresAt,activatedAt:null,deviceCount:0,bound:false,revealable:true});
+  f.shift(3*day);
+  await expect(activate(f,code.toLowerCase()),403);
+  const [a,b] = await Promise.all([expect(activate(f,code),200),expect(activate(f,code,deviceB),200)]);
+  assert.equal(a.expiresAt,expiresAt);
+  assert.equal(b.expiresAt,expiresAt);
+  assert.notEqual(a.licenseToken,b.licenseToken);
+  assert.equal((await expect(activate(f,code),200)).licenseToken,a.licenseToken);
+  await expect(check(f,a.licenseToken,deviceB),403);
+  await expect(check(f,b.licenseToken,deviceB),200);
+  assert.deepEqual((await expect(f.admin(),200)).licenses[0],{...before,activatedAt:f.time(),deviceCount:2,bound:true});
+  const persisted = JSON.stringify([f.db.prepare('SELECT * FROM shared_licenses').all(),f.db.prepare('SELECT * FROM shared_license_devices').all()]);
+  for (const raw of [code, deviceA, deviceB, a.licenseToken, b.licenseToken]) assert.ok(!persisted.includes(raw));
+  assert.equal(f.rateKeys.length,4);
+  assert.ok(f.sessions.every(mode=>mode==='first-primary'));
+});
+
+test('shared expiry, renewal and revocation gate reveal and every device', async t => {
+  const f = fixture(t);
+  const expiresAt = f.time()+day;
+  const {licenseId,code} = await expect(f.admin({action:'createShared',expiresAt}),201);
+  assert.match(code,/^mcs_[A-Za-z0-9_-]{43}$/u);
+  const post = (action, extra={}, status=200) => expect(f.admin({action,licenseId,...extra}),status);
+  const a = await expect(activate(f,code),200);
+  await post('extend',{days:5},409);
+  await post('unbind',{},409);
+  f.shift(day-1);
+  assert.equal((await expect(check(f,a.licenseToken),200)).validUntil,expiresAt);
+  f.shift(1);
+  await expect(activate(f,code,deviceB),403);
+  await expect(check(f,a.licenseToken),403);
+  await post('reveal',{},409);
+  assert.equal((await expect(f.admin(),200)).licenses[0].revealable,false);
+  await post('setExpiry',{expiresAt:f.time()},400);
+  const renewed = await post('setExpiry',{expiresAt:f.time()+2*day});
+  assert.equal(renewed.status,'active');
+  assert.equal((await post('reveal')).code,code);
+  assert.equal((await expect(check(f,a.licenseToken),200)).expiresAt,renewed.expiresAt);
+  assert.equal((await expect(activate(f,code,deviceB),200)).expiresAt,renewed.expiresAt);
+  await post('revoke');
+  const stored = f.db.prepare('SELECT code_iv, code_ciphertext FROM shared_licenses').get();
+  assert.equal(stored.code_iv,null);
+  assert.equal(stored.code_ciphertext,null);
+  await expect(activate(f,code,deviceB),403);
+  await expect(check(f,a.licenseToken),403);
+  await post('reveal',{},409);
+  await post('setExpiry',{expiresAt:f.time()+day},409);
+});
+
+test('shared ciphertext cannot be moved between licenses or read after tampering', async t => {
+  const f = fixture(t);
+  const expiresAt = f.time()+day;
+  const first = await expect(f.admin({action:'createShared',code:'First-code_12345',expiresAt}),201);
+  const second = await expect(f.admin({action:'createShared',code:'Second-code_12345',expiresAt}),201);
+  const get = id => f.db.prepare('SELECT code_iv,code_ciphertext FROM shared_licenses WHERE id=?').get(id);
+  const patch = (id,iv,ciphertext) => f.db.prepare('UPDATE shared_licenses SET code_iv=?,code_ciphertext=? WHERE id=?').run(iv,ciphertext,id);
+  const a = get(first.licenseId), b = get(second.licenseId);
+  assert.notEqual(a.code_iv,b.code_iv);
+  patch(second.licenseId,a.code_iv,a.code_ciphertext);
+  assert.deepEqual(await expect(f.admin({action:'reveal',licenseId:second.licenseId}),503),{error:'unavailable'});
+  const flipped = (a.code_ciphertext[0] === '0' ? '1' : '0')+a.code_ciphertext.slice(1);
+  patch(first.licenseId,a.code_iv,flipped);
+  assert.deepEqual(await expect(f.admin({action:'reveal',licenseId:first.licenseId}),503),{error:'unavailable'});
+});
+
+test('shared code activation fails closed on abuse limits and revoke/expiry races', async t => {
+  const f = fixture(t);
+  const code = 'Dung-cho_NhieuMay';
+  const {licenseId} = await expect(f.admin({action:'createShared',code,expiresAt:f.time()+day}),201);
+  const original = f.env.LICENSE_ACTIVATION_LIMITER;
+  delete f.env.LICENSE_ACTIVATION_LIMITER;
+  await expect(activate(f,code),503);
+  // Existing high-entropy one-device invitations are not changed by the rate limiter.
+  const trial = await expect(f.admin({action:'create'}),201);
+  await expect(activate(f,trial.code),200);
+  f.env.LICENSE_ACTIVATION_LIMITER = {async limit(){return {success:false};}};
+  const denied = await activate(f,code);
+  assert.equal(denied.status,429);
+  assert.equal(denied.headers.get('Retry-After'),'60');
+  f.env.LICENSE_ACTIVATION_LIMITER = original;
+  f.hooks.beforeSharedBind = () => f.db.prepare('UPDATE shared_licenses SET expires_at=? WHERE id=?').run(f.time(),licenseId);
+  await expect(activate(f,code),403);
+  await expect(f.admin({action:'setExpiry',licenseId,expiresAt:f.time()+day}),200);
+  f.hooks.beforeSharedBind = () => f.db.prepare('UPDATE shared_licenses SET revoked_at=?, code_iv=NULL, code_ciphertext=NULL WHERE id=?').run(f.time(),licenseId);
+  await expect(activate(f,code),403);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM shared_license_devices').get().n,0);
+});
+
 test('malformed, cross-origin, and oversized requests never touch D1', async t => {
   const f = fixture(t);
   const create = {action: 'create'};
@@ -153,6 +261,13 @@ test('malformed, cross-origin, and oversized requests never touch D1', async t =
   await expect(f.admin(create, {headers: {...adminHeaders, 'Content-Encoding': 'gzip'}}), 400);
   await expect(f.admin(create, {headers: {...adminHeaders, 'Content-Length': '7'}}), 400);
   await expect(f.admin(create, {headers: {...adminHeaders, 'Content-Length': '1025'}}), 413);
+  const goodExpiry = f.time()+day;
+  for (const body of [{action:'createShared',expiresAt:'tomorrow'}, {action:'createShared',expiresAt:f.time()},
+    {action:'createShared',expiresAt:f.time()+3651*day}, {action:'createShared',expiresAt:goodExpiry,code:'fewerchars'},
+    {action:'createShared',expiresAt:goodExpiry,code:'Ace-12345678\n'}, {action:'createShared',expiresAt:goodExpiry,code:'mci_'+'x'.repeat(43)},
+    {action:'createShared',expiresAt:goodExpiry,code:'x'.repeat(65)}, {action:'createShared',expiresAt:goodExpiry,code:'Códẽ-KhongHopLe_55'},
+    {action:'createShared',expiresAt:goodExpiry,days:1}, {action:'create',expiresAt:goodExpiry},
+    {action:'reveal',licenseId:'mcl_'+'x'.repeat(22),expiresAt:goodExpiry}]) await expect(f.admin(body),400);
   await expect(f.admin(Uint8Array.of(0xc3, 0x81, 0x80)), 400);
   await expect(f.admin(new ReadableStream({start(controller) {
     controller.enqueue(new Uint8Array(700).fill(32));

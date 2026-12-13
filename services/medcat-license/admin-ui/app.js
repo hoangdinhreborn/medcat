@@ -1,24 +1,32 @@
 'use strict';
 
 const ui = Object.fromEntries([
-  'signout', 'create', 'count', 'search', 'filter', 'reload', 'feedback', 'results', 'rows', 'empty', 'paging', 'prev', 'page', 'next',
-  'dialog', 'dialog-title', 'dialog-copy', 'dialog-license', 'dialog-details', 'editor', 'days-text', 'days',
-  'manage', 'extend', 'unbind', 'revoke', 'invite-field', 'invite-code', 'dialog-feedback', 'commit', 'dismiss', 'main-title',
+  'signout', 'create', 'create-shared', 'count', 'search', 'filter', 'reload', 'feedback', 'results', 'rows', 'empty', 'paging', 'prev', 'page', 'next',
+  'dialog', 'dialog-title', 'dialog-copy', 'dialog-license', 'dialog-details', 'editor', 'day-label', 'days-text', 'days',
+  'custom-label', 'custom-code', 'date-label', 'expiry-date', 'invite-label', 'manage', 'extend', 'unbind', 'reveal', 'setExpiry', 'revoke',
+  'invite-field', 'invite-code', 'dialog-feedback', 'commit', 'dismiss', 'main-title',
 ].map(id => [id, document.getElementById(id)]));
-const labels = ['Mã giấy phép', 'Trạng thái', 'Dùng thử', 'Hết hạn', 'Thao tác'];
+const labels = ['Mã giấy phép', 'Trạng thái', 'Loại giấy phép', 'Hết hạn', 'Thao tác'];
 const names = Object.freeze({unactivated: 'Chưa kích hoạt', active: 'Đang hoạt động', expired: 'Hết hạn', unbound: 'Chờ đổi máy', revoked: 'Đã thu hồi'});
 const operations = Object.freeze({
   create: {title: 'Cấp mã dùng thử', text: 'Thời hạn bắt đầu khi người dùng kích hoạt lần đầu. Mã chỉ dùng cho một máy.', confirm: 'Tạo mã', done: 'Đã tạo giấy phép.'},
+  createShared: {title: 'Tạo mã dùng chung', text: 'Cùng một mã có thể dùng trên nhiều máy, không giới hạn số máy.', confirm: 'Tạo mã dùng chung', done: 'Đã tạo mã dùng chung.'},
+  reveal: {title: 'Hiện mã dùng chung?', text: 'Mã sẽ hiện trong hộp thoại này. Chỉ gửi riêng cho những người được phép sử dụng.', confirm: 'Hiện mã', done: ''},
+  setExpiry: {title: 'Đổi ngày hết hạn', text: 'Thay thế ngày hết hạn của tất cả máy dùng mã này; không cộng dồn và không cần cấp mã mới.', confirm: 'Lưu ngày hết hạn', done: 'Đã cập nhật ngày hết hạn.'},
   extend: {title: 'Gia hạn giấy phép', text: 'Cộng thêm ngày từ hạn hiện tại, hoặc từ hôm nay nếu giấy phép đã hết hạn. Người dùng chỉ cần bấm Kiểm tra lại trong MedCat.', confirm: 'Xác nhận gia hạn', done: 'Đã gia hạn giấy phép.'},
   unbind: {title: 'Đổi máy sử dụng', text: 'Hủy quyền trên máy cũ và tạo mã mời mới. Ngày hết hạn không đổi; nếu đã hết hạn, hãy gia hạn trước khi kích hoạt máy mới.', confirm: 'Xác nhận đổi máy', done: 'Đã cấp mã cho máy mới.'},
   revoke: {title: 'Thu hồi giấy phép', text: 'Người dùng sẽ mất quyền sử dụng theo giấy phép này. Không thể hoàn tác. Nếu cần cấp lại, hãy tạo giấy phép mới.', confirm: 'Thu hồi giấy phép', done: 'Đã thu hồi giấy phép.'},
   signout: {title: 'Đăng xuất quản trị?', text: 'Bạn sẽ cần xác thực lại để quản lý giấy phép.', confirm: 'Đăng xuất'},
 });
 const dayLimit = 3650;
+const dayMs = 86_400_000;
+const vietnamOffset = 7 * 60 * 60_000;
 const pageSize = 15;
 const formatter = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh'});
+const dateFormatter = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh'});
 const idPattern = /^mcl_[A-Za-z0-9_-]{22}$/u;
 const codePattern = /^mci_[A-Za-z0-9_-]{43}$/u;
+const sharedPattern = /^(?!mci_[A-Za-z0-9_-]{43}$)[A-Za-z0-9_-]{12,64}(?![\s\S])/u;
 let licenses = [];
 let loaded = false;
 let loading = false;
@@ -26,6 +34,7 @@ let page = 1;
 let view = null;
 let busy = false;
 let opener = null;
+let expiryTimer;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -42,11 +51,32 @@ function notice(element, message, tone = '') {
 }
 function instant(ms) { return Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000; }
 function stamp(ms) { return instant(ms) ? formatter.format(ms) : '—'; }
+function vietnamDate(ms) { return new Date(ms + vietnamOffset).toISOString().slice(0, 10); }
+function expiryAfterDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) return NaN;
+  const midnight = Date.parse(`${date}T00:00:00+07:00`);
+  return instant(midnight) && vietnamDate(midnight) === date ? midnight + dayMs : NaN;
+}
+function expiryStamp(row) {
+  if (!instant(row.expiresAt)) return '—';
+  if (row.mode === 'shared' && (row.expiresAt + vietnamOffset) % dayMs === 0) return `Hết ngày ${dateFormatter.format(row.expiresAt - 1)}`;
+  return stamp(row.expiresAt);
+}
 function validLicense(row) {
-  return row && typeof row.licenseId === 'string' && idPattern.test(row.licenseId)
-    && Object.hasOwn(names, row.status) && Number.isInteger(row.days) && row.days >= 1 && row.days <= dayLimit
-    && instant(row.createdAt) && (row.activatedAt === null || instant(row.activatedAt))
+  if (!row || typeof row.licenseId !== 'string' || !idPattern.test(row.licenseId)
+    || !Object.hasOwn(names, row.status) || !instant(row.createdAt)
+    || (row.activatedAt !== null && !instant(row.activatedAt))) return false;
+  if (row.mode === 'shared') {
+    return instant(row.expiresAt) && Number.isSafeInteger(row.deviceCount) && row.deviceCount >= 0
+      && typeof row.revealable === 'boolean';
+  }
+  return [undefined, 'trial', 'legacy', 'single'].includes(row.mode)
+    && Number.isInteger(row.days) && row.days >= 1 && row.days <= dayLimit
     && (row.expiresAt === null || instant(row.expiresAt)) && typeof row.bound === 'boolean';
+}
+function summaryOnly(row) {
+  const {licenseId, status, mode, days, createdAt, activatedAt, expiresAt, bound, deviceCount, revealable} = row;
+  return {licenseId, status, mode, days, createdAt, activatedAt, expiresAt, bound, deviceCount, revealable};
 }
 
 function requestError(kind) { return new Error(kind); }
@@ -59,6 +89,10 @@ async function request(payload) {
     cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'manual', signal: AbortSignal.timeout(15000),
   });
   if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403 || response.status === 302) throw requestError('auth');
+  if (response.status === 409 && payload?.action === 'createShared') {
+    const problem = await response.json().catch(() => ({}));
+    if (problem?.error === 'code_in_use') throw requestError('code_in_use');
+  }
   if (response.status === 409 || response.status === 404 || response.status === 422) throw requestError('stale');
   if (!response.ok) throw requestError(response.status < 500 ? 'rejected' : 'service');
   if (!(response.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) throw requestError('service');
@@ -91,7 +125,8 @@ function drawRow(row) {
   manage.setAttribute('aria-label', `Quản lý ${row.licenseId}`);
   manage.dataset.licenseId = row.licenseId;
   manage.addEventListener('click', () => setDialog('manage', row, manage));
-  tr.append(cell(row.licenseId, 0, 'code'), cell(status, 1), cell(`${row.days} ngày`, 2, 'stamp'), cell(stamp(row.expiresAt), 3, 'stamp'), cell(manage, 4));
+  const type = row.mode === 'shared' ? 'Dùng chung' : `Dùng thử · ${row.days} ngày`;
+  tr.append(cell(row.licenseId, 0, 'code'), cell(status, 1), cell(type, 2), cell(expiryStamp(row), 3, 'stamp'), cell(manage, 4));
   return tr;
 }
 function skeleton() {
@@ -116,7 +151,7 @@ function draw() {
   ui.rows.replaceChildren(...shown.map(drawRow));
   text(ui.count, filtered.length === licenses.length ? `${licenses.length} giấy phép` : `${filtered.length} / ${licenses.length} giấy phép`);
   ui.empty.hidden = filtered.length > 0;
-  text(ui.empty, licenses.length ? 'Không có giấy phép khớp bộ lọc.' : 'Chưa có giấy phép. Cấp mã dùng thử để bắt đầu.');
+  text(ui.empty, licenses.length ? 'Không có giấy phép khớp bộ lọc.' : 'Chưa có giấy phép. Cấp mã dùng thử hoặc tạo mã dùng chung để bắt đầu.');
   ui.paging.hidden = total === 1;
   text(ui.page, `${page} / ${total}`);
   ui.prev.disabled = page <= 1;
@@ -131,15 +166,15 @@ async function refresh(announce = false) {
   try {
     const data = await request();
     if (!Array.isArray(data?.licenses) || !data.licenses.every(validLicense)) throw requestError('service');
-    licenses = data.licenses;
+    licenses = data.licenses.map(summaryOnly);
     loaded = true;
-    ui.create.disabled = false;
+    ui.create.disabled = ui['create-shared'].disabled = false;
     notice(ui.feedback, announce ? 'Đã làm mới danh sách.' : '');
     draw();
   } catch (error) {
     licenses = [];
     loaded = false;
-    ui.create.disabled = true;
+    ui.create.disabled = ui['create-shared'].disabled = true;
     ui.rows.replaceChildren();
     ui.empty.hidden = true;
     ui.paging.hidden = true;
@@ -158,10 +193,26 @@ function setDialog(mode, row = null, from = null, code = '') {
   const opening = !ui.dialog.open;
   if (opening) opener = from || document.activeElement;
   view = {mode, row, blocked: false};
+  clearTimeout(expiryTimer);
   ui['invite-code'].value = '';
+  ui['custom-code'].value = '';
+  ui['custom-code'].setCustomValidity('');
+  ui['expiry-date'].setCustomValidity('');
   notice(ui['dialog-feedback'], '');
   ui.manage.hidden = mode !== 'manage';
-  ui.editor.hidden = mode !== 'create' && mode !== 'extend';
+  const dayMode = mode === 'create' || mode === 'extend';
+  const dateMode = mode === 'createShared' || mode === 'setExpiry';
+  ui.editor.hidden = !dayMode && !dateMode;
+  ui['day-label'].hidden = ui.days.disabled = !dayMode;
+  ui['date-label'].hidden = ui['expiry-date'].disabled = !dateMode;
+  ui['custom-label'].hidden = ui['custom-code'].disabled = mode !== 'createShared';
+  if (dateMode) {
+    const now = Date.now();
+    ui['expiry-date'].min = vietnamDate(now);
+    // The backend caps expiry at 3650 days from now, including the selected day.
+    ui['expiry-date'].max = vietnamDate(now + dayLimit * dayMs - dayMs);
+    ui['expiry-date'].value = row?.expiresAt > now ? vietnamDate(row.expiresAt - 1) : '';
+  }
   ui['invite-field'].hidden = mode !== 'invite';
   ui['dialog-license'].hidden = !row;
   ui['dialog-details'].hidden = mode !== 'manage';
@@ -173,14 +224,24 @@ function setDialog(mode, row = null, from = null, code = '') {
   text(ui.dismiss, mode === 'manage' || mode === 'invite' ? 'Đóng' : mode === 'signout' ? 'Ở lại' : 'Hủy');
   if (mode === 'manage') {
     text(ui['dialog-title'], 'Quản lý giấy phép');
-    text(ui['dialog-copy'], `${names[row.status]}. ${row.bound ? 'Đang gắn với một máy.' : 'Chưa gắn máy.'}`);
-    text(ui['dialog-details'], `Cấp: ${stamp(row.createdAt)} · Kích hoạt: ${stamp(row.activatedAt)} · Hết hạn: ${stamp(row.expiresAt)} (giờ Việt Nam)`);
-    ui.extend.hidden = row.status === 'revoked' || !row.activatedAt;
-    ui.unbind.hidden = row.status === 'revoked';
-    ui.revoke.hidden = row.status === 'revoked';
+    const shared = row.mode === 'shared';
+    const revoked = row.status === 'revoked';
+    const usage = shared ? `Mã dùng chung · ${row.deviceCount} máy đã kích hoạt, không giới hạn số máy.`
+      : row.bound ? 'Đang gắn với một máy.' : 'Chưa gắn máy.';
+    text(ui['dialog-copy'], `${names[row.status]}. ${usage}`);
+    text(ui['dialog-details'], `Cấp: ${stamp(row.createdAt)} · Kích hoạt: ${stamp(row.activatedAt)} · Hạn: ${expiryStamp(row)} (giờ Việt Nam)`);
+    ui.extend.hidden = shared || revoked || !row.activatedAt;
+    ui.unbind.hidden = shared || revoked;
+    ui.reveal.hidden = !shared || revoked || row.status === 'expired' || !row.revealable;
+    ui.setExpiry.hidden = !shared || revoked;
+    ui.revoke.hidden = revoked;
   } else if (mode === 'invite') {
-    text(ui['dialog-title'], 'Mã mời đã sẵn sàng');
-    text(ui['dialog-copy'], 'Mã chỉ hiện lần này. Sao chép để gửi riêng cho người nhận. Không gửi mã cùng hồ sơ bệnh nhân hoặc thông tin đăng nhập.');
+    const shared = row.mode === 'shared';
+    text(ui['dialog-title'], shared ? 'Mã dùng chung' : 'Mã mời đã sẵn sàng');
+    text(ui['invite-label'], shared ? 'Mã dùng chung' : 'Mã mời');
+    text(ui['dialog-copy'], shared
+      ? `Hiệu lực: ${expiryStamp(row).toLocaleLowerCase('vi-VN')} theo giờ Việt Nam. Bạn có thể mở lại mã khi còn hiệu lực. Chỉ gửi riêng cho người được phép sử dụng.`
+      : 'Mã chỉ hiện lần này. Sao chép để gửi riêng cho người nhận. Không gửi mã cùng hồ sơ bệnh nhân hoặc thông tin đăng nhập.');
     ui['invite-code'].value = code;
     text(ui.commit, 'Sao chép mã');
     ui.commit.className = 'btn primary';
@@ -191,23 +252,40 @@ function setDialog(mode, row = null, from = null, code = '') {
     text(ui['dialog-copy'], action.text);
     text(ui.commit, action.confirm);
     if (mode === 'revoke') ui.commit.classList.add('danger');
-    if (mode === 'create' || mode === 'extend') {
-      const creating = mode === 'create';
-      text(ui['days-text'], creating ? 'Số ngày dùng thử' : 'Số ngày gia hạn');
-      ui.days.value = creating ? '14' : '30';
-      if (creating) {
-        ui.commit.className = 'btn primary';
-        ui.dismiss.className = 'btn ghost';
-      }
+    if (dayMode) {
+      text(ui['days-text'], mode === 'create' ? 'Số ngày dùng thử' : 'Số ngày gia hạn');
+      ui.days.value = mode === 'create' ? '14' : '30';
+    }
+    if (mode === 'create' || mode === 'createShared') {
+      ui.commit.className = 'btn primary';
+      ui.dismiss.className = 'btn ghost';
     }
   }
   if (opening) ui.dialog.showModal();
-  (mode === 'create' ? ui.days : mode === 'invite' ? ui.commit : ui.dismiss).focus();
+  (mode === 'create' ? ui.days : mode === 'createShared' ? ui['custom-code'] : mode === 'invite' ? ui.commit : ui.dismiss).focus();
+  if (mode === 'invite' && row.mode === 'shared') watchInviteExpiry();
+}
+function watchInviteExpiry() {
+  clearTimeout(expiryTimer);
+  if (view?.mode !== 'invite' || view.row.mode !== 'shared' || !ui['invite-code'].value) return;
+  const remaining = view.row.expiresAt - Date.now();
+  if (remaining > 0) {
+    expiryTimer = setTimeout(watchInviteExpiry, Math.min(remaining, 0x7fffffff));
+    return;
+  }
+  ui['invite-code'].value = '';
+  ui['invite-field'].hidden = true;
+  ui.commit.hidden = true;
+  ui.dismiss.className = 'btn primary';
+  ui.dismiss.focus();
+  notice(ui['dialog-feedback'], 'Mã đã hết hạn và không còn hiển thị.', 'error');
 }
 function closeDialog() {
   if (busy) return;
-  // Clear the only displayed value before closing; it is never put in list state or storage.
+  clearTimeout(expiryTimer);
+  // Clear both code fields. Code never belongs in list state or storage.
   ui['invite-code'].value = '';
+  ui['custom-code'].value = '';
   view = null;
   ui.dialog.close();
   if (opener?.isConnected) opener.focus();
@@ -216,8 +294,10 @@ function closeDialog() {
 }
 async function copyCode() {
   const field = ui['invite-code'];
+  const shared = view?.row?.mode === 'shared';
+  if (shared) watchInviteExpiry();
   const code = field.value;
-  if (!codePattern.test(code)) return;
+  if (!(shared ? sharedPattern : codePattern).test(code)) return;
   try {
     await navigator.clipboard.writeText(code);
     if (view?.mode === 'invite' && field.value === code) notice(ui['dialog-feedback'], 'Đã sao chép mã.');
@@ -234,9 +314,32 @@ async function mutate() {
   if (mode === 'invite') return copyCode();
   if (mode === 'signout') return location.assign('/cdn-cgi/access/logout');
   if (mode === 'manage') return;
-  const expectsCode = mode === 'create' || mode === 'unbind';
+  const sharedCode = mode === 'createShared' || mode === 'reveal';
+  const expectsCode = sharedCode || mode === 'create' || mode === 'unbind';
   const payload = {action: mode};
-  if (mode !== 'create') payload.licenseId = row.licenseId;
+  if (mode !== 'create' && mode !== 'createShared') payload.licenseId = row.licenseId;
+  if (mode === 'createShared') {
+    const custom = ui['custom-code'];
+    const code = custom.value;
+    if (code && !sharedPattern.test(code)) {
+      custom.setCustomValidity('Mã không đúng định dạng hoặc trùng định dạng dành riêng cho mã dùng thử.');
+      custom.reportValidity();
+      return;
+    }
+    if (code) payload.code = code;
+  }
+  if (mode === 'createShared' || mode === 'setExpiry') {
+    const date = ui['expiry-date'];
+    if (!ui.editor.reportValidity()) return;
+    const expiresAt = expiryAfterDate(date.value);
+    const now = Date.now();
+    if (!instant(expiresAt) || expiresAt <= now || expiresAt - now > dayLimit * dayMs) {
+      date.setCustomValidity('Chọn ngày chưa qua và không quá 3650 ngày từ hôm nay.');
+      date.reportValidity();
+      return;
+    }
+    payload.expiresAt = expiresAt;
+  }
   if (mode === 'create' || mode === 'extend') {
     if (!ui.editor.reportValidity()) return;
     const days = ui.days.valueAsNumber;
@@ -246,48 +349,60 @@ async function mutate() {
   busy = true;
   ui.commit.disabled = true;
   ui.dismiss.disabled = true;
-  ui.days.disabled = true;
+  const fields = [...ui.editor.elements].filter(field => !field.disabled);
+  fields.forEach(field => { field.disabled = true; });
+  ui['custom-code'].value = '';
   ui.dialog.setAttribute('aria-busy', 'true');
   notice(ui['dialog-feedback'], 'Đang xử lý…');
   let response;
   try {
     response = await request(payload);
-    if (!idPattern.test(response?.licenseId) || (row && row.licenseId !== response.licenseId)
-      || (expectsCode && !codePattern.test(response.code))) throw requestError('service');
+    if (typeof response?.licenseId !== 'string' || !idPattern.test(response.licenseId) || (row && row.licenseId !== response.licenseId)
+      || (expectsCode && (typeof response.code !== 'string' || !(sharedCode ? sharedPattern : codePattern).test(response.code)))
+      || (sharedCode && !instant(response.expiresAt))
+      || ((mode === 'createShared' || mode === 'setExpiry') && response.expiresAt !== payload.expiresAt)) throw requestError('service');
   } catch (error) {
-    // POST is not retried: a code may have been issued but the response lost.
-    view.blocked = true;
-    notice(ui['dialog-feedback'], explain(error, true), 'error');
+    // Only a definitive duplicate permits retry. An unknown POST may have succeeded.
+    view.blocked = error?.message !== 'code_in_use';
+    notice(ui['dialog-feedback'], view.blocked ? explain(error, mode !== 'reveal') : 'Mã đã được sử dụng. Nhập mã khác hoặc để trống để tạo ngẫu nhiên.', 'error');
     return;
   } finally {
     busy = false;
-    ui.days.disabled = false;
+    fields.forEach(field => { field.disabled = false; });
     ui.dismiss.disabled = false;
     ui.commit.disabled = view?.blocked ?? true;
     ui.dialog.removeAttribute('aria-busy');
     if (view?.blocked) ui.dismiss.focus();
+    else if (!response && mode === 'createShared') ui['custom-code'].focus();
   }
-  if (expectsCode) setDialog('invite', {licenseId: response.licenseId}, null, response.code);
+  if (expectsCode) setDialog('invite', {licenseId: response.licenseId, mode: sharedCode ? 'shared' : 'trial', expiresAt: sharedCode ? response.expiresAt : null}, null, response.code);
   else closeDialog();
+  if (mode === 'reveal') return;
   await refresh();
   if (loaded) notice(ui.feedback, operations[mode].done);
 }
 
 ui.create.addEventListener('click', () => setDialog('create', null, ui.create));
+ui['create-shared'].addEventListener('click', () => setDialog('createShared', null, ui['create-shared']));
 ui.signout.addEventListener('click', () => setDialog('signout', null, ui.signout));
 ui.reload.addEventListener('click', () => refresh(true));
 ui.search.addEventListener('input', () => { page = 1; draw(); });
 ui.filter.addEventListener('change', () => { page = 1; draw(); });
 ui.prev.addEventListener('click', () => { page--; draw(); });
 ui.next.addEventListener('click', () => { page++; draw(); });
-for (const action of ['extend', 'unbind', 'revoke']) {
+for (const action of ['extend', 'unbind', 'reveal', 'setExpiry', 'revoke']) {
   ui[action].addEventListener('click', () => { if (view?.mode === 'manage') setDialog(action, view.row); });
+}
+for (const field of [ui['custom-code'], ui['expiry-date']]) {
+  field.addEventListener('input', () => field.setCustomValidity(''));
 }
 ui.editor.addEventListener('submit', event => { event.preventDefault(); void mutate(); });
 ui.commit.addEventListener('click', () => { void mutate(); });
 ui.dismiss.addEventListener('click', closeDialog);
 ui.dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
+window.addEventListener('focus', watchInviteExpiry);
 window.addEventListener('pagehide', () => {
+  ui['custom-code'].value = '';
   if (view?.mode === 'invite') closeDialog();
 });
 void refresh();

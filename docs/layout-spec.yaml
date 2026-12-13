@@ -250,20 +250,29 @@ admin_console:
             empty: { type: inline, distinguish_filtered: true }
             error: { type: inline, recovery: reload_licenses }
           children:
-            - { el: button, shape: filled, intent: primary, action: open(create), label: Cấp mã dùng thử }
+            - { el: button, shape: outline, intent: neutral, action: open(create), label: Cấp mã dùng thử }
+            - { el: button, shape: filled, intent: primary, action: open(create_shared), label: Tạo mã dùng chung }
             - { el: field, shape: outline, intent: neutral, action: search(license_id) }
             - { el: field, shape: outline, intent: neutral, action: filter(status) }
             - { el: button, shape: outline, intent: neutral, action: reload_licenses }
-            - { el: table, columns: [license_id, status, trial_days, expires_at, action], action: open(manage) }
+            - { el: table, columns: [license_id, status, license_mode, expires_at, action], action: open(manage) }
   overlays:
     create: { type: dialog, placement: center, layer: 3, initial_days: 14 }
-    manage: { type: dialog, placement: center, layer: 3, actions: [extend, unbind, revoke] }
-    invite: { type: dialog, placement: center, layer: 3, persistence: none, actions: [copy, close] }
+    create_shared:
+      type: dialog
+      placement: center
+      layer: 3
+      children:
+        - { el: field, shape: outline, intent: neutral, action: edit(optional_custom_code) }
+        - { el: field, shape: outline, intent: neutral, action: edit(expiration_date), timezone: Asia/Ho_Chi_Minh }
+        - { el: button, shape: filled, intent: primary, action: create_shared }
+    manage: { type: dialog, placement: center, layer: 3, trial_actions: [extend, unbind, revoke], shared_actions: [reveal, set_expiry, revoke] }
+    invite: { type: dialog, placement: center, layer: 3, persistence: none, shared_reveal_until_expiry: true, actions: [copy, close] }
     safety:
       type: dialog
       placement: center
       layer: 3
-      triggers: [extend, unbind, revoke, signout]
+      triggers: [extend, unbind, set_expiry, revoke, signout]
       children:
         - { el: button, shape: ghost, intent: neutral, action: confirm }
         - { el: button, shape: filled, intent: primary, action: cancel, autofocus: true }

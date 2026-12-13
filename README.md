@@ -87,7 +87,7 @@ npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 
 - Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medcat/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
 - Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
-- Kho mã nguồn riêng tư. Không cấp quyền repo chỉ để phát bộ cài thử nghiệm; chia sẻ bộ cài qua kênh được đơn vị phê duyệt. Các bản có cấp phép yêu cầu mã mời: 14 ngày từ lần kích hoạt đầu tiên, một máy, gia hạn thủ công. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
+- Kho mã nguồn riêng tư. Không cấp quyền repo chỉ để phát bộ cài thử nghiệm; chia sẻ bộ cài qua kênh được đơn vị phê duyệt. Các bản có cấp phép yêu cầu mã kích hoạt. Trang quản trị có hai loại: mã thử 14 ngày cho một máy, và mã dùng chung không giới hạn máy đến ngày hết hạn do quản trị viên đặt. Chỉ chia sẻ mã qua kênh riêng. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
 
 ## Buy me a coffee
 

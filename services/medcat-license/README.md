@@ -1,10 +1,10 @@
 # Dịch vụ dùng thử MedCat · Cloudflare Workers + D1
 
-MVP cấp phép mời dùng thử. Không thuê máy chủ, không có trang quản trị hay đăng ký công khai. Worker chỉ cung cấp hai endpoint kích hoạt/kiểm tra. Quản trị qua CLI cục bộ dùng danh tính Cloudflare có quyền D1. Không nhận tên, email, CCCD, hồ sơ khám, mật khẩu, token Medinet hay dấu vân tay phần cứng; không log người dùng, IP, body, token hoặc mã mời trong code. Cloudflare vẫn có thể xử lý dữ liệu mạng ở tầng nền tảng; không bật ghi request chi tiết/analytics lưu IP cho dịch vụ này.
+Dịch vụ cấp phép không có đăng ký công khai. API công khai chỉ kích hoạt và kiểm tra; trang quản trị xác thực bằng Cloudflare Access. API cấp phép không nhận tên, email, CCCD, hồ sơ khám, mật khẩu, token Medinet hay dấu vân tay phần cứng; không log người dùng, IP, body, token hoặc mã trong code. Cloudflare dùng IP kết nối để giới hạn thử mã chung và vẫn có thể xử lý dữ liệu mạng ở tầng nền tảng.
 
 ## API MedCat
 
-Chỉ nhận **HTTPS POST** với `Content-Type: application/json`, tối đa **1024 byte**, không có query. Client tạo `deviceId` ngẫu nhiên 16–128 ký tự ASCII `[A-Za-z0-9_-]`; không lấy từ hồ sơ, phần cứng hay tài khoản Medinet. Mã mời `mci_…` và token `mct_…` là bí mật. Mã giấy phép `mcl_…` chỉ để liên hệ quản trị, không cấp quyền API. Không công bố bất kỳ mã nào kèm hồ sơ.
+Chỉ nhận **HTTPS POST** với `Content-Type: application/json`, tối đa **1024 byte**, không có query. Client tạo `deviceId` ngẫu nhiên 16–128 ký tự ASCII `[A-Za-z0-9_-]`; không lấy từ hồ sơ, phần cứng hay tài khoản Medinet. Mã thử `mci_…`, mã chung và token `mct_…` là bí mật. Mã giấy phép `mcl_…` chỉ để liên hệ quản trị, không cấp quyền API. Không công bố bất kỳ mã nào kèm hồ sơ.
 
 | Đường dẫn | JSON gửi | JSON thành công (`200`) |
 | --- | --- | --- |
@@ -19,7 +19,11 @@ Mọi timestamp là số nguyên UNIX **mili giây UTC**; `validUntil=min(server
 
 ### Lưu trữ và đồng thời
 
-D1 lưu SHA-256 của mã mời/token có entropy cao và HMAC của mã thiết bị; không lưu plaintext. Token được dẫn xuất bằng HMAC từ ID, thế hệ liên kết và dấu băm thiết bị để khôi phục an toàn khi client mất phản hồi. Câu lệnh `UPDATE … WHERE … RETURNING` tự kiểm tra trạng thái và thiết bị, chỉ một máy thắng khi kích hoạt đồng thời. Đọc trạng thái từ D1 primary (`first-primary`), không dùng bản sao đọc cũ để cấp lease. Đổi hoặc lộ secret sản xuất cần quy trình cấp lại/rebind giấy phép; không xoay khóa tùy tiện. Chống dùng chung ở mức bản phát hành MedCat chính thức, không phải DRM chống sửa binary/sao chép toàn bộ thông tin cấp quyền.
+**Mã thử một máy:** D1 lưu SHA-256 của mã mời/token có entropy cao và HMAC của mã thiết bị; không lưu plaintext. Token được dẫn xuất bằng HMAC từ ID, thế hệ liên kết và dấu băm thiết bị. Câu lệnh `UPDATE … WHERE … RETURNING` tự kiểm tra trạng thái và thiết bị, chỉ một máy thắng khi kích hoạt đồng thời.
+
+**Mã chung nhiều máy:** D1 lưu HMAC để tra cứu và bản mã AES-GCM để chủ quản trị xem lại trong thời hạn. Không lưu mã rõ. Token vẫn gắn với từng mã thiết bị ngẫu nhiên; các máy dùng chung hạn cố định, không bắt đầu lại khi kích hoạt muộn. Lệnh chèn thiết bị kiểm tra hạn và thu hồi ngay trong SQL. Thu hồi xóa bản mã và ngăn mọi lease mới. Dùng mã ngẫu nhiên nếu không cần tự đặt; không đưa tên, mật khẩu, CCCD hay hồ sơ vào mã. Mã tự đặt phân biệt hoa thường, từ 12–64 ký tự ASCII `A–Z`, `a–z`, `0–9`, `_`, `-`; định dạng `mci_` + 43 ký tự dành riêng cho mã thử. Rate limiter áp dụng ở đầu kích hoạt mã chung; thiếu binding sẽ không kích hoạt được mã chung.
+
+Cả hai chế độ đọc trạng thái từ D1 primary (`first-primary`). Đổi hoặc lộ secret sản xuất cần quy trình cấp lại giấy phép; không xoay khóa tùy tiện. Giới hạn trên là của bản phát hành MedCat chính thức, không phải DRM chống sửa binary.
 
 ## Triển khai
 
@@ -42,9 +46,9 @@ npx --no-install wrangler deploy --config wrangler.jsonc
 
 ## Trang quản trị web
 
-[MedCat Admin](https://medcat.maintaindev.id.vn/admin/) và API cấp phép chạy trên Worker **`medcat-license`**, dùng chung D1 và giữ nguyên secret cấp phép đang có. Mã mời chỉ hiện một lần. CLI vẫn dùng được nếu chưa bật đăng nhập web.
+[MedCat Admin](https://medcat.maintaindev.id.vn/admin/) và API cấp phép chạy trên Worker **`medcat-license`**, dùng chung D1 và giữ nguyên secret cấp phép đang có. Mã thử một máy chỉ hiện một lần; mã chung có thể xem lại qua **Hiện mã** khi còn hiệu lực. Dùng ngày hết hạn cố định cho mọi máy. Gia hạn có thể làm mã chung đã hết hạn dùng lại; thu hồi là vĩnh viễn. CLI vẫn dùng được cho mã thử một máy; quản lý mã chung qua trang web.
 
-1. Dùng [cấu hình production](<wrangler.production.jsonc>) để cập nhật **Worker hiện có**: `npx --no-install wrangler deploy --config wrangler.production.jsonc`. Hostname production duy nhất là `medcat.maintaindev.id.vn`. Giữ nguyên `MEDCAT_LICENSE_SECRET` và D1 để giấy phép đã cấp tiếp tục có hiệu lực. Hai hostname cũ đã ngừng phục vụ sau khi v3.0.10 được phát hành.
+1. Dùng [cấu hình production](<wrangler.production.jsonc>) để cập nhật **Worker hiện có**. Với DB tạo trước khi có mã chung, chạy `npx --no-install wrangler d1 execute DB --remote --config wrangler.production.jsonc --file migrations/0002_shared_licenses.sql` trước khi deploy. Migration chỉ thêm bảng, không sửa mã thử cũ. Sau đó deploy bằng `npx --no-install wrangler deploy --config wrangler.production.jsonc` (cấu hình có binding `LICENSE_ACTIVATION_LIMITER`). Hostname duy nhất là `medcat.maintaindev.id.vn`; giữ nguyên `MEDCAT_LICENSE_SECRET` và D1.
 2. Trong [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), tạo **một** ứng dụng **Access → Applications → Self-hosted** cho `medcat.maintaindev.id.vn`, với hai đường dẫn `/admin` và `/admin/*`. Không bảo vệ toàn bộ hostname hoặc `/v1/*`, cũng không thêm `license.maintaindev.id.vn` vào ứng dụng Access. Chọn One-time PIN và duy nhất một rule **Allow → Emails** cho đúng email chủ quản trị; không dùng Bypass hoặc Everyone. Cloudflare xử lý đăng xuất qua `https://medcat.maintaindev.id.vn/cdn-cgi/access/logout`, không phải đường dẫn dưới `/admin`.
 3. Lấy **Team name** (phần đứng trước `.cloudflareaccess.com`) và **Application Audience (AUD) Tag** từ ứng dụng Access mới. Trong thư mục dịch vụ, chạy `node configure-admin-access.mjs` bằng Wrangler đã đăng nhập. Lệnh kiểm tra `/admin/` chuyển hướng tới đúng Access team rồi mới cấu hình **`MEDCAT_ADMIN_ACCESS`** cho Worker `medcat-license`; không thay secret cấp phép. Worker độc lập kiểm tra chữ ký, email, issuer và audience. Không gửi OTP, cookie, API token hay mật khẩu.
 4. Mở cửa sổ ẩn danh để kiểm tra `/admin/` chuyển tới Access, chỉ chủ quản trị vào được danh sách; đăng xuất rồi kiểm tra lại. Tệp giao diện và API quản trị đều bị khóa khi không có cấu hình hoặc assertion hợp lệ. Kiểm tra `/v1/check` vẫn trả JSON và không chuyển sang Access. Người dùng v3.0.9 cần cài đè v3.0.10 để dùng địa chỉ mới.

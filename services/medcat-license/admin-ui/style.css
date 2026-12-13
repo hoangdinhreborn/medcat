@@ -48,6 +48,7 @@ p { color: var(--muted); }
 .main { padding: 40px 24px 48px; }
 .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-block-end: 24px; }
 .intro p { margin-block-start: 8px; }
+.intro-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 .surface { background: var(--paper); border-radius: var(--r-xl); padding: 24px; }
 .list-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; justify-content: space-between; }
 #count { font-variant-numeric: tabular-nums; }
@@ -71,9 +72,9 @@ table { width: 100%; table-layout: fixed; border-collapse: separate; border-spac
 :where(th, td) { text-align: start; vertical-align: middle; padding: 8px; }
 th { color: var(--muted); border-bottom: 1px solid var(--line); font-size: 12px; }
 th:nth-child(1) { width: 29%; }
-th:nth-child(2) { width: 23%; }
-th:nth-child(3) { width: 11%; }
-th:nth-child(4) { width: 23%; }
+th:nth-child(2) { width: 20%; }
+th:nth-child(3) { width: 18%; }
+th:nth-child(4) { width: 19%; }
 th:nth-child(5) { width: 14%; }
 td { border-bottom: 1px solid var(--soft); height: 57px; }
 :where(th, td):last-child { text-align: end; }
@@ -94,6 +95,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--ink) 44%, transparent); 
 .dialog-body { display: grid; gap: 12px; overflow: auto; min-height: 0; margin-inline: -6px; padding-inline: 6px; padding-block: 6px; scrollbar-gutter: stable; scrollbar-color: transparent transparent; }
 .dialog-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .manage { display: flex; flex-wrap: wrap; gap: 8px; }
+#editor { display: grid; gap: 12px; }
+.field-note { color: var(--muted); font-size: 12px; font-weight: 400; }
 @media (max-width: 700px) {
   .topbar-inner { padding-inline: 12px; }
   .main { padding: 24px 12px 32px; }
