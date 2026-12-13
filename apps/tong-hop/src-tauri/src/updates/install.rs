@@ -1,6 +1,6 @@
-//! Production NSIS updater. GitHub release metadata is not authority for installing bytes:
+//! Production NSIS updater. The Cloudflare manifest is not authority for installing bytes:
 //! the Tauri updater verifies the artifact and version against the compiled public key.
-use super::{ASSET, TAG_PREFIX, Updates, Version};
+use super::{FEED, Updates, client, enabled_release};
 use crate::{
     jobs::Controller,
     medinet::{ApiError, ApiResult},
@@ -12,13 +12,8 @@ use std::{
 };
 use tauri::{Emitter, Manager, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
-use url::Url;
 
-const FEED: &str =
-    "https://github.com/hoangdinhreborn/medcat/releases/download/medcat-updater/latest.json";
-const DOWNLOAD_ROOT: &str = "https://github.com/hoangdinhreborn/medcat/releases/download/";
 const TARGET: &str = "windows-x86_64";
-const MAX_MANIFEST: usize = 64 * 1024;
 const MAX_INSTALLER: usize = 128 * 1024 * 1024;
 const PROGRESS_EVENT: &str = "medinet-update-progress";
 const HANDOFF_GRACE: Duration = Duration::from_secs(120);
@@ -88,44 +83,8 @@ fn unavailable(message: &'static str) -> ApiError {
     }
 }
 
-fn changed() -> ApiError {
+pub(super) fn changed() -> ApiError {
     ApiError { code: "update-changed", message: "Phiên bản cập nhật đã thay đổi hoặc chưa được công bố trên kênh cài đặt. Hãy kiểm tra lại.".into() }
-}
-
-fn installer_url(version: &str) -> Option<String> {
-    Version::parse(version)?;
-    Some(format!("{DOWNLOAD_ROOT}{TAG_PREFIX}{version}/{ASSET}"))
-}
-
-fn allowed_redirect(url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-        && url.fragment().is_none()
-        && matches!(
-            url.host_str(),
-            Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
-        )
-}
-
-fn client(timeout: Duration) -> ApiResult<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(concat!("MedinetTongHop/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(timeout)
-        .https_only(true)
-        .referer(false)
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() <= 2 && allowed_redirect(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.error("updater redirect rejected")
-            }
-        }))
-        .build()
-        .map_err(|_| unavailable("Không chuẩn bị được kết nối cập nhật."))
 }
 
 async fn fetch(
@@ -137,7 +96,9 @@ async fn fetch(
     let fail = || unavailable("Không tải được bản cập nhật. Hãy kiểm tra kết nối và thử lại.");
     let mut response = client.get(url).send().await.map_err(|_| fail())?;
     let total = response.content_length();
-    if !response.status().is_success() || total.is_some_and(|n| n == 0 || n > limit as u64) {
+    if response.status() != reqwest::StatusCode::OK
+        || total.is_some_and(|n| n == 0 || n > limit as u64)
+    {
         return Err(fail());
     }
     let mut bytes = Vec::new();
@@ -164,7 +125,7 @@ struct Progress {
 }
 
 pub(crate) fn configured(app: &tauri::Config) -> bool {
-    if super::private_beta() {
+    if !enabled_release() {
         return false;
     }
     if cfg!(debug_assertions) || !cfg!(all(windows, target_arch = "x86_64")) {
@@ -301,16 +262,8 @@ impl Installer {
             ));
         }
         jobs.require_update_idle()?;
-        let exact_url = installer_url(version).ok_or_else(changed)?;
-        if !updates.saw_candidate(version).await {
-            return Err(changed());
-        }
-        let feed_client = client(Duration::from_secs(15))?;
-        let bytes = fetch(&feed_client, FEED, MAX_MANIFEST, |_, _| {}).await?;
-        let manifest: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| changed())?;
-        if manifest["version"].as_str() != Some(version) {
-            return Err(changed());
-        }
+        let release = updates.fresh_candidate(version).await?;
+        let proof = &release.proof;
         let updater = window
             .updater_builder()
             .target(TARGET)
@@ -320,20 +273,20 @@ impl Installer {
             .build()
             .map_err(|_| unavailable("Không khởi động được trình cập nhật."))?;
         let update = updater
-            .restore_update(manifest)
+            .restore_update(release.tauri_manifest())
             .map_err(|_| changed())?
             .ok_or_else(changed)?;
-        if update.version != version
+        if update.version != proof.version
             || update.current_version != env!("CARGO_PKG_VERSION")
             || update.target != TARGET
-            || update.download_url.as_str() != exact_url
-            || update.signature.is_empty()
-            || update.signature.len() > 4096
+            || update.download_url.as_str() != proof.url
+            || update.signature != proof.signature
         {
             return Err(changed());
         }
         jobs.require_update_idle()?;
-        let download = client(Duration::from_secs(300))?;
+        let download = client(Duration::from_secs(300))
+            .ok_or_else(|| unavailable("Không chuẩn bị được kết nối cập nhật."))?;
         let _ = window.emit(
             PROGRESS_EVENT,
             Progress {
@@ -343,7 +296,7 @@ impl Installer {
             },
         );
         let mut last = Instant::now();
-        let bytes = fetch(&download, &exact_url, MAX_INSTALLER, |received, total| {
+        let bytes = fetch(&download, &proof.url, MAX_INSTALLER, |received, total| {
             if last.elapsed() >= Duration::from_millis(400) || total == Some(received) {
                 last = Instant::now();
                 let _ = window.emit(
@@ -368,7 +321,7 @@ impl Installer {
         })
         .await
         .map_err(|_| unavailable("Không xác minh được bản cập nhật."))??;
-        if !updates.saw_candidate(version).await || !supported(window) {
+        if !updates.still_candidate(proof).await || !supported(window) {
             return Err(changed());
         }
         let base = window
@@ -391,7 +344,7 @@ impl Installer {
             );
             update.install(bytes).map(|()| true).map_err(|_| {
                 unavailable(
-                    "Không chạy được trình cài đặt. Hãy thử lại hoặc mở bản phát hành trên GitHub.",
+                    "Không chạy được trình cài đặt. Hãy thử lại hoặc nhận bộ cài từ người quản lý.",
                 )
             })
         })
@@ -461,33 +414,6 @@ mod tests {
             &registered,
             version,
             OsStr::new("medinet-tong-hop")
-        ));
-    }
-
-    #[test]
-    fn artifact_and_cdn_allowlists_are_strict() {
-        assert_eq!(
-            installer_url("3.4.5").unwrap(),
-            format!("{DOWNLOAD_ROOT}medcat-v3.4.5/{ASSET}")
-        );
-        for version in ["v3.4.5", "3.4.5-rc1", "03.4.5", "3.4.5/.."] {
-            assert!(installer_url(version).is_none());
-        }
-        for redirect in [
-            "http://release-assets.githubusercontent.com/blob",
-            "https://release-assets.githubusercontent.com.evil.invalid/blob",
-            "https://user@objects.githubusercontent.com/blob",
-            "https://objects.githubusercontent.com:8443/blob",
-            "https://objects.githubusercontent.com/blob#x",
-            "https://github.com/somewhere",
-        ] {
-            assert!(
-                !allowed_redirect(&Url::parse(redirect).unwrap()),
-                "{redirect}"
-            );
-        }
-        assert!(allowed_redirect(
-            &Url::parse("https://release-assets.githubusercontent.com/blob?signed=true").unwrap()
         ));
     }
 }

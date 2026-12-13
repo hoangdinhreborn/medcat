@@ -30,7 +30,7 @@ if (triple.endsWith('-gnu') && !env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER) {
 const target = env.CARGO_TARGET_DIR ? resolve(base, env.CARGO_TARGET_DIR) : join(base, 'target');
 const root = resolve(here, '../..');
 const assetName = 'MedCat-Windows-x64.exe';
-const feed = 'https://github.com/hoangdinhreborn/medcat/releases/download/medcat-updater/latest.json';
+const feed = 'https://medcat.maintaindev.id.vn/updates/latest.json';
 // Do not pass private keys to Cargo, Tauri's bundler, or any build script.
 for (const key of Object.keys(env)) {
   if (/^TAURI_SIGNING_PRIVATE_KEY(?:_PATH|_PASSWORD)?$/i.test(key)) delete env[key];
@@ -44,7 +44,7 @@ else if (mode === 'run') {
   const version = JSON.parse(readFileSync(join(base, 'tauri.conf.json'), 'utf8')).version;
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw Error('Phiên bản bộ cài không hợp lệ.');
   const args = [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--ci', '--no-sign', '--bundles', 'nsis', '--target', triple];
-  const privateBeta = env.MEDINET_PRIVATE_BETA === '1';
+  delete env.MEDCAT_ENABLE_UPDATER;
   let pubkey;
   if (env.MEDINET_PUBLISH_UPDATER === '1') {
     // A trusted release always records which key must verify the separately signed installer.
@@ -55,10 +55,11 @@ else if (mode === 'run') {
       throw Error('Thiếu hoặc sai định dạng TAURI_UPDATER_PUBLIC_KEY.');
     }
     if (env.GITHUB_REF_NAME !== `medcat-v${version}`) throw Error('Tag phát hành không khớp tauri.conf.json.');
-    if (!privateBeta) args.push('--config', JSON.stringify({ plugins: { updater: { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } } }));
+    env.MEDCAT_ENABLE_UPDATER = '1';
   }
-  // JSON merge patch removes any updater config inherited from Tauri's base/platform config.
-  if (privateBeta) args.push('--config', JSON.stringify({ plugins: { updater: null } }));
+  // Only a trusted tagged build embeds the cloud channel and public verification key.
+  const updater = pubkey ? { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } : null;
+  args.push('--config', JSON.stringify({ plugins: { updater } }));
   args.push('--', '--locked');
   run(process.execPath, [join(here, 'build-ui.mjs')]);
   const started = Date.now();

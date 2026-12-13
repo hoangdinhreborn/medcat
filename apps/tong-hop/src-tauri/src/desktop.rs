@@ -619,7 +619,8 @@ pub fn run() {
                 }
                 set_taskbar_icon(&window);
             }
-            if install::configured(app.config()) {
+            let update_enabled = install::configured(app.config());
+            if update_enabled {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             let base = app.path().app_local_data_dir()?;
@@ -660,7 +661,7 @@ pub fn run() {
                 }
             });
             app.manage(jobs.clone());
-            app.manage(Updates::new());
+            app.manage(Updates::new(update_enabled));
             app.manage(Installer::default());
             let weak = Arc::downgrade(&jobs);
             tauri::async_runtime::spawn(async move {

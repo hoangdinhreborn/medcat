@@ -30,9 +30,6 @@ jobs:
     needs: select
     runs-on: windows-2025
     timeout-minutes: 45
-    env:
-      # Default to manual-only unless GitHub explicitly reports a public repo.
-      MEDINET_PRIVATE_BETA: ${{ toJSON(github.event.repository.private) == 'false' && '0' || '1' }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,7 +76,7 @@ jobs:
         if: matrix.app == 'tong-hop'
         env:
           MEDCAT_LICENSE_URL: https://medcat.maintaindev.id.vn
-          # Trusted versioned builds stage the verification key. Only public builds embed it.
+          # Only trusted version tags may embed the Cloudflare updater and public key.
           MEDINET_PUBLISH_UPDATER: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && '1' || '0' }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && vars.TAURI_UPDATER_PUBLIC_KEY || '' }}
         run: npm run package:windows
@@ -204,7 +201,7 @@ jobs:
           retention-days: 14
 
   release_tong_hop:
-    name: Phát hành bộ cài và feed ký của MedCat
+    name: Phát hành bộ cài đã xác minh của MedCat
     if: github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v')
     needs: sign_tong_hop
     runs-on: ubuntu-latest
@@ -217,8 +214,6 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ github.ref_name }}
-      MEDINET_PRIVATE_BETA: ${{ toJSON(github.event.repository.private) == 'false' && '0' || '1' }}
-      ROLLING_TAG: medcat-updater
       RELEASE_FILE: MedCat-Windows-x64.exe
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -272,13 +267,6 @@ jobs:
             printf '%s\n' 'Bộ cài trên Windows x64.' > "$notes"
           fi
           printf 'MEDINET_RELEASE_NOTES=%s\n' "$notes" >> "$GITHUB_ENV"
-          if [[ "$MEDINET_PRIVATE_BETA" == 0 ]]; then
-            url="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/$RELEASE_FILE"
-            jq -n --arg version "$version" --rawfile notes "$notes" --arg pub_date "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-              --rawfile signature "$sig" --arg url "$url" \
-              '{version:$version,notes:$notes,pub_date:$pub_date,platforms:{"windows-x86_64":{signature:($signature | rtrimstr("\n") | rtrimstr("\r")),url:$url}}}' > out/latest.json
-            test "$(wc -c < out/latest.json)" -le 32768
-          fi
       - name: Phát hành bộ cài đã xác minh, không ghi đè tài sản đã phát hành
         shell: bash
         env:
@@ -299,34 +287,3 @@ jobs:
             gh release edit --draft=false -- "$RELEASE_TAG"
           fi
           gh release view --json isDraft,isPrerelease -- "$RELEASE_TAG" | jq -e '.isDraft == false and .isPrerelease == false' >/dev/null
-      - name: Cập nhật latest.json nếu phiên bản mới hơn
-        if: toJSON(github.event.repository.private) == 'false'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! gh release view -- "$ROLLING_TAG" >/dev/null; then
-            # Only one rolling publisher can run at once. Bootstrap without taking over GitHub's Latest release badge.
-            gh release create --target "$GITHUB_SHA" --prerelease --latest=false --title 'Medinet MedCat — kênh cập nhật' \
-              --notes 'Manifest cập nhật ổn định; bộ cài và chữ ký nằm ở từng phiên bản.' -- "$ROLLING_TAG" out/latest.json
-            exit 0
-          fi
-          gh release view --json isDraft,isPrerelease -- "$ROLLING_TAG" | jq -e '.isDraft == false and .isPrerelease == true' >/dev/null
-          mkdir -p previous
-          gh release download --dir previous --pattern latest.json -- "$ROLLING_TAG"
-          advance=$(python3 - <<'PY'
-          import json, pathlib, re
-          def version(path):
-              parsed = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))['version']
-              if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', parsed):
-                  raise ValueError('Invalid manifest version')
-              return tuple(map(int, parsed.split('.')))
-          print('yes' if version('out/latest.json') > version('previous/latest.json') else 'no')
-          PY
-          )
-          if [[ "$advance" == yes ]]; then
-            gh release upload --clobber -- "$ROLLING_TAG" out/latest.json
-          else
-            echo 'Giữ manifest hiện tại; không lùi phiên bản.'
-          fi

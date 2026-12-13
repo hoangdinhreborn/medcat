@@ -1,10 +1,10 @@
 # Phát hành MedCat với cập nhật trong app
 
-Ở bản mới, repo là `hoangdinhreborn/medcat` và tệp tải là `MedCat-Windows-x64.exe`. Giữ `productName` nội bộ của NSIS, `identifier` và tên executable để cài đè vào đúng vị trí và giữ dữ liệu. Bản beta dùng cập nhật thủ công; bản từng nhúng URL updater cũ cần cài thủ công để chuyển sang kênh mới. Không đổi hay xóa tag lịch sử.
+Ở bản mới, repo là `hoangdinhreborn/medcat` và tệp tải là `MedCat-Windows-x64.exe`. Giữ `productName` nội bộ của NSIS, `identifier` và tên executable để cài đè vào đúng vị trí và giữ dữ liệu. Bản v3.0.11 trở về trước cần cài thủ công một lần để chuyển sang kênh Cloudflare từ v3.0.12. Không đổi hay xóa tag lịch sử.
 
 ## Phát beta khi repo là Private
 
-CI vẫn ký bộ cài và xác minh chữ ký, nhưng không bật updater trong app và không đăng manifest cập nhật cho bản private. Chỉ người quản lý cần quyền tải file từ Releases; gửi bộ cài `.exe` qua kênh nội bộ, không chia sẻ token hay cấp quyền repo cho người thử. Bản có cấp phép dùng [dịch vụ giấy phép MedCat](<../services/medcat-license/README.md>); phân quyền nghiệp vụ vẫn do tài khoản Medinet quyết định. Tệp `.sig` để xác minh phát hành, không cần đưa kèm để chạy bộ cài.
+CI đóng gói từ tag tin cậy, ký và xác minh chữ ký trước khi đưa bộ cài lên Releases riêng tư. Người quản lý đưa bộ cài đã xác minh lên [kênh Cloudflare](<../services/medcat-updates/README.md>). Kênh này chỉ phân phối bộ cài và metadata cập nhật; không cấp quyền vào repo, không chia sẻ token và không gửi thông tin giấy phép. Bản có cấp phép dùng [dịch vụ giấy phép MedCat](<../services/medcat-license/README.md>); phân quyền nghiệp vụ vẫn do tài khoản Medinet quyết định. Tệp `.sig` để xác minh phát hành, không cần đưa kèm để chạy bộ cài.
 
 ## Trước bản cài có ký đầu tiên
 
@@ -29,5 +29,5 @@ Bản beta hiện không có Authenticode. Nếu Windows báo **Unknown Publishe
 ## Phát hành và kiểm chứng
 
 1. Tăng phiên bản Tổng hợp đồng nhất ở manifest Node, Cargo, cấu hình Tauri và thêm ghi chú phát hành. Tạo `medcat-vX.Y.Z` từ commit đã review; `dien-nhanh-v*` không tham gia luồng này.
-2. Kiểm tra workflow công bố bộ cài Windows x64 và manifest cập nhật ở kênh `medcat-updater`. Bản địa phương/CI không được ký không bật cài cập nhật trong app.
+2. Kiểm tra workflow phát hành bộ cài Windows x64 vào Releases riêng tư. Sau đó quảng bá đúng bộ cài và chữ ký đã xác minh theo [hướng dẫn kênh Cloudflare](<../services/medcat-updates/README.md>). Bản địa phương hoặc CI không phải tag phát hành không bật updater.
 3. Trên máy Windows thử nghiệm, đóng bản `.exe` chạy trực tiếp, cài bản ký và xác nhận lịch sử/phiên làm việc vẫn dùng được với cùng tài khoản Windows. Sau một bản ký **cao hơn**, mở **Cập nhật → Cập nhật ngay**, xác nhận phiên bản mới, lần mở lại và dữ liệu. Dùng tài khoản/hồ sơ thử; không thực hiện ghi production để thử updater.

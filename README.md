@@ -2,11 +2,11 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: MedCat dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
-[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.11.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.12.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.11 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.11) |
+| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.12 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.12) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài MedCat. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với MedCat
@@ -48,7 +48,7 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 
 ## Cập nhật và tính năng mới
 
-- **MedCat beta riêng tư:** người quản lý lấy bộ cài đã ký từ Releases riêng tư và gửi tệp `.exe` qua kênh nội bộ. Người thử không cần tài khoản GitHub hay quyền vào kho mã nguồn. Bản beta không tự kiểm tra hay tải cập nhật; hãy nhận bộ cài mới từ người quản lý và đóng app sau khi lưu tiến độ trước khi cài đè.
+- **MedCat v3.0.12 trở lên:** dùng mục **Cập nhật** trong app. MedCat kiểm tra kênh Cloudflare và xác minh chữ ký bộ cài; bạn chọn lúc cài, app không bắt đầu cài khi đang xử lý lô. Người dùng v3.0.11 trở về trước cần cài đè bản chuyển tiếp một lần. Không cần tài khoản GitHub hay quyền vào kho mã nguồn.
 - **Trên GitHub:** chọn **Watch → Custom → Releases** ở đầu repo để nhận tin khi có bản phát hành. Kênh nhận tin do [cài đặt thông báo GitHub](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications#configuring-your-watch-settings-for-an-individual-repository) của bạn quyết định.
 - **Chuyển từ bản `.exe` chạy trực tiếp:** đóng MedCat cũ, nhận bộ cài beta từ người quản lý và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
 
@@ -56,7 +56,7 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 
 - Chỉ xử lý hồ sơ trong phạm vi được đơn vị giao. Xác nhận trong app không thay cho sự đồng ý của người bệnh hoặc trách nhiệm xác định căn cứ xử lý của đơn vị.
 - App không lưu mật khẩu. Bản sao tệp và lịch sử lô được mã hóa bằng DPAPI của Windows, lưu cục bộ và phân tách theo tài khoản Medinet. Dữ liệu bản Electron 2.x không tự nhập vào Tauri.
-- Bản beta không truy cập GitHub để kiểm tra cập nhật; các yêu cầu Medinet vẫn dùng phiên đăng nhập Medinet được cấp. Bản xuất Excel, PDF và CSV **không được mã hóa**; lưu và chia sẻ theo quy định của đơn vị.
+- MedCat chỉ truy cập kênh Cloudflare riêng để kiểm tra bản cập nhật, không gửi danh tính, giấy phép hoặc dữ liệu hồ sơ cho kênh cập nhật. Các yêu cầu Medinet vẫn dùng phiên đăng nhập Medinet được cấp. Bản xuất Excel, PDF và CSV **không được mã hóa**; lưu và chia sẻ theo quy định của đơn vị.
 - Kiểm thử dùng dữ liệu giả. Không đưa hồ sơ, bản xuất, cơ sở dữ liệu, mật khẩu hoặc khóa ký số lên repo hay vào báo cáo lỗi công khai.
 
 ## Phát triển và phát hành
