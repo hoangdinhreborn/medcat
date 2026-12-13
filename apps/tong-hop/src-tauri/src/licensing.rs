@@ -192,7 +192,10 @@ fn token(value: &str) -> bool {
     opaque(value, "mct_", 43)
 }
 fn invite(value: &str) -> bool {
-    opaque(value, "mci_", 43)
+    (12..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 fn device(value: &str) -> bool {
     (16..=128).contains(&value.len())
@@ -688,6 +691,15 @@ mod tests {
         assert_eq!(service.refresh().await.state, LicenseState::Unconfigured);
         assert!(service.activate("arbitrary").await.is_err());
         assert!(!base.path().join("license-v1").exists());
+    }
+
+    #[test]
+    fn activation_accepts_shared_alias_and_preserves_generated_invites() {
+        assert!(invite("Company-Beta_2027"));
+        assert!(invite(&format!("mci_{}", "a".repeat(43))));
+        for invalid in ["short", "Code with space", "Mật-khẩu-2027", "bad%value-2027", &"A".repeat(65)] {
+            assert!(!invite(invalid));
+        }
     }
 
     #[cfg(windows)]

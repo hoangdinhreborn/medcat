@@ -566,7 +566,43 @@ async fn medinet(
     Ok(Value::Null)
 }
 
+#[cfg(windows)]
+fn set_taskbar_identity(identifier: &str) {
+    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    // Tauri's NSIS shortcuts use this same identifier for their AppUserModelID.
+    // Set it before any windows are created so Windows groups them with the installed shortcut.
+    let wide_id: Vec<u16> = identifier.encode_utf16().chain([0]).collect();
+    // SAFETY: The buffer remains alive for the synchronous call and ends with a NUL.
+    unsafe { SetCurrentProcessExplicitAppUserModelID(wide_id.as_ptr()) };
+}
+
+#[cfg(windows)]
+fn set_taskbar_icon(window: &WebviewWindow) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, LoadIconW, SendMessageW, WM_SETICON};
+
+    // Tauri's Windows build embeds bundle.icon as resource 32512; the installed
+    // shortcut uses that executable icon. Tao's regular set_icon sets ICON_SMALL only.
+    const TAURI_APP_ICON_RESOURCE_ID: usize = 32512;
+    let Ok(hwnd) = window.hwnd() else { return };
+    // SAFETY: NULL selects the current executable; the integer resource is the
+    // documented MAKEINTRESOURCE form. LoadIconW returns a shared handle.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if !module.is_null() {
+            let icon = LoadIconW(module, TAURI_APP_ICON_RESOURCE_ID as *const u16);
+            if !icon.is_null() {
+                SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, icon as isize);
+            }
+        }
+    }
+}
+
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    set_taskbar_identity(&context.config().identifier);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(win) = app.get_webview_window("main") {
@@ -576,6 +612,13 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon() {
+                    let _ = window.set_icon(icon.clone());
+                }
+                set_taskbar_icon(&window);
+            }
             if install::configured(app.config()) {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             }
@@ -662,7 +705,7 @@ pub fn run() {
                 _ => {}
             }
         });
-    if builder.run(tauri::generate_context!()).is_err() {
+    if builder.run(context).is_err() {
         std::process::exit(1);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "medinet-tong-hop"
-version = "3.0.10"
+version = "3.0.11"
 description = "Medinet Tổng hợp cho Windows"
 edition = "2024"
 license = "UNLICENSED"
@@ -34,7 +34,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "7.4", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }

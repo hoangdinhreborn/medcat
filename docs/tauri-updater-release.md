@@ -22,6 +22,10 @@ Giữ bản sao khóa và mật khẩu trong kho bí mật mà chủ repo có th
 
 Giữ cùng cặp khóa cho các bản sau: app đã cài chỉ tin khóa công khai được đóng gói ở lần phát hành đó. Mất khóa hoặc thay khóa không đúng quy trình có thể buộc người dùng cài thủ công lại. Hạn chế người có quyền phát hành tag và sửa workflow; không chia sẻ các secrets với môi trường build không tin cậy. Đây là chữ ký xác minh của Tauri Updater, không phải chứng chỉ Authenticode hay bảo đảm Windows SmartScreen sẽ không hiện cảnh báo.
 
+## Windows Unknown Publisher
+
+Bản beta hiện không có Authenticode. Nếu Windows báo **Unknown Publisher**, kiểm tra bộ cài bằng `Get-AuthenticodeSignature -FilePath .\MedCat-Windows-x64.exe`; trạng thái `NotSigned` nghĩa là chữ ký `.sig` của Tauri không xác minh được nhà phát hành cho Windows. Khi có chứng thư Authenticode tin cậy, ký executable trước khi đóng gói, ký bộ cài cuối cùng, rồi mới tạo `.sig` Tauri trên đúng byte của bộ cài đã ký. Không đưa chứng thư/khóa riêng vào repo. Authenticode xác minh danh tính nhà phát hành; không bảo đảm SmartScreen bỏ cảnh báo nếu tập tin chưa có uy tín.
+
 ## Phát hành và kiểm chứng
 
 1. Tăng phiên bản Tổng hợp đồng nhất ở manifest Node, Cargo, cấu hình Tauri và thêm ghi chú phát hành. Tạo `medcat-vX.Y.Z` từ commit đã review; `dien-nhanh-v*` không tham gia luồng này.
