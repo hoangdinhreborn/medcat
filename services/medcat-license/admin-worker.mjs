@@ -42,21 +42,40 @@ async function loadKeys(issuer) {
   return keys;
 }
 
+export function accessCredential(headers) {
+  const assertion = headers.get('Cf-Access-Jwt-Assertion');
+  if (assertion !== null) return assertion;
+  // Access can deliver the application assertion as a cookie. It receives the
+  // same full cryptographic validation; reject ambiguous cookie values.
+  const cookie = headers.get('Cookie');
+  if (!cookie || cookie.length > 16384) return null;
+  const values = cookie.split(';').map(part => part.trim()).filter(part => part.startsWith('CF_Authorization='));
+  return values.length === 1 ? values[0].slice('CF_Authorization='.length) : null;
+}
+
 export async function authorized(jwt, cfg, keys = loadKeys, now = Math.floor(Date.now()/1000)) {
-  if (!cfg || !jwt || jwt.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jwt)) return false;
+  return await accessProblem(jwt, cfg, keys, now) === null;
+}
+
+async function accessProblem(jwt, cfg, keys = loadKeys, now = Math.floor(Date.now()/1000)) {
+  if (!cfg || !jwt || jwt.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jwt)) return 'A02';
   try {
     const [h,p,s] = jwt.split('.');
     const header = object(h), claims = object(p);
-    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(header.kid) || header.crit !== undefined) return false;
-    if (claims.iss !== cfg.issuer || !Array.isArray(claims.aud) || !claims.aud.includes(cfg.aud) || claims.type !== 'app'
-      || typeof claims.sub !== 'string' || !claims.sub || typeof claims.email !== 'string' || claims.email.toLowerCase() !== cfg.email
-      || !Number.isSafeInteger(claims.exp) || claims.exp <= now || !Number.isSafeInteger(claims.iat) || claims.iat > now + 30
-      || (claims.nbf !== undefined && (!Number.isSafeInteger(claims.nbf) || claims.nbf > now))) return false;
-    const jwk = (await keys(cfg.issuer)).find(k => k.kid === header.kid && k.kty === 'RSA' && (k.alg === undefined || k.alg === 'RS256'));
-    if (!jwk) return false;
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(header.kid) || header.crit !== undefined) return 'A02';
+    if (claims.iss !== cfg.issuer || !Array.isArray(claims.aud) || !claims.aud.includes(cfg.aud)) return 'A03';
+    if (!Number.isSafeInteger(claims.exp) || claims.exp <= now || !Number.isSafeInteger(claims.iat) || claims.iat > now + 30
+      || (claims.nbf !== undefined && (!Number.isSafeInteger(claims.nbf) || claims.nbf > now))) return 'A04';
+    let published;
+    try { published = await keys(cfg.issuer); } catch { return 'A05'; }
+    const jwk = published.find(k => k.kid === header.kid && k.kty === 'RSA' && (k.alg === undefined || k.alg === 'RS256'));
+    if (!jwk) return 'A05';
     const key = await crypto.subtle.importKey('jwk', jwk, {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
-    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,base64(s),encoder.encode(`${h}.${p}`));
-  } catch { return false; }
+    if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,base64(s),encoder.encode(`${h}.${p}`))) return 'A02';
+    if (claims.type !== 'app' || typeof claims.sub !== 'string' || !claims.sub
+      || typeof claims.email !== 'string' || claims.email.toLowerCase() !== cfg.email) return 'A06';
+    return null;
+  } catch { return 'A02'; }
 }
 
 export async function handleAdmin(request, env) {
@@ -70,7 +89,10 @@ export async function handleAdmin(request, env) {
   if (!asset && !api) return reject(404,'Không tìm thấy.');
   const cfg = accessConfig(env);
   if (!cfg) return reject(503,'Trang quản trị chưa cấu hình đăng nhập.');
-  if (!await authorized(request.headers.get('Cf-Access-Jwt-Assertion'),cfg)) return reject(403,'Không có quyền truy cập trang quản trị.');
+  const assertion = accessCredential(request.headers);
+  if (!assertion) return reject(403,'Không nhận được phiên Cloudflare Access. Hãy mở lại trang trong cửa sổ ẩn danh. (A01)');
+  const problem = await accessProblem(assertion,cfg);
+  if (problem) return reject(403,`Phiên Cloudflare Access không được MedCat xác minh. Hãy đăng nhập lại bằng email quản trị. (${problem})`);
   if (api) {
     const response = await handleAdminApi(request, env, {origin:ORIGIN});
     const headers = new Headers(response.headers);

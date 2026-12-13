@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {accessConfig, authorized, ORIGIN} from './admin-worker.mjs';
+import {accessConfig, accessCredential, authorized, ORIGIN} from './admin-worker.mjs';
 import worker, {LEGACY_ORIGIN} from './unified-worker.mjs';
 import {confirmEdge} from './configure-admin-access.mjs';
 
@@ -87,7 +87,12 @@ test('valid owner reaches static assets and API, with security headers on both',
       openedAssets.push(new URL(request.url).pathname);
       return new Response('protected asset');
     }}};
-    const get = path => worker.fetch(new Request(ORIGIN+path,{headers:{'Cf-Access-Jwt-Assertion':token}}),bindings);
+    const get = (path, headers = {'Cf-Access-Jwt-Assertion':token}) => worker.fetch(new Request(ORIGIN+path,{headers}),bindings);
+    assert.equal(accessCredential(new Headers({Cookie:`CF_Authorization=${token}; CF_Authorization=${token}`})),null);
+    assert.equal((await get('/admin/',{Cookie:`CF_Authorization=${token}`})).status,200);
+    assert.equal((await get('/admin/',{Cookie:`CF_Authorization=${token}`,'Cf-Access-Jwt-Assertion':'invalid'})).status,403);
+    assert.equal((await get('/admin/',{Cookie:'CF_Authorization=invalid'})).status,403);
+    openedAssets.length = 0;
     for (const path of ['/admin/', '/admin/app.js', '/admin/style.css']) {
       const response = await get(path);
       assert.equal(await response.text(),'protected asset');
