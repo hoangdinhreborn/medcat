@@ -26,6 +26,16 @@ pub(crate) struct UpdateStatus {
     current_version: &'static str,
     update: Option<Update>,
     installable: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    manual_only: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn private_beta() -> bool {
+    option_env!("MEDINET_PRIVATE_BETA") == Some("1")
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -187,6 +197,14 @@ impl Updates {
     }
 
     pub(crate) async fn check(&self) -> ApiResult<UpdateStatus> {
+        if private_beta() {
+            return Ok(UpdateStatus {
+                current_version: env!("CARGO_PKG_VERSION"),
+                update: None,
+                installable: false,
+                manual_only: true,
+            });
+        }
         let mut cache = self.cache.lock().await;
         if let Some((at, result)) = &cache.last
             && at.elapsed()
@@ -205,6 +223,7 @@ impl Updates {
             current_version,
             update: pick(&version, releases),
             installable: false,
+            manual_only: false,
         });
         if let Ok(status) = &result {
             cache.last_candidate = status.update.clone();
@@ -238,6 +257,9 @@ impl Updates {
     }
 
     pub(crate) async fn open(&self, version: &str) -> ApiResult<()> {
+        if private_beta() {
+            return Err(unavailable());
+        }
         let url = link(version).ok_or_else(|| ApiError::new("invalid-input"))?;
         let cache = self.cache.lock().await;
         if !cache
@@ -352,7 +374,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn manual_beta_does_not_require_a_network_client() {
+        let updates = Updates {
+            client: None,
+            cache: Mutex::new(Cached::default()),
+        };
+        let result = updates.check().await;
+        if private_beta() {
+            let status = result.unwrap();
+            assert!(status.manual_only && !status.installable && status.update.is_none());
+            assert_eq!(serde_json::to_value(status).unwrap()["manualOnly"], true);
+            assert!(updates.open("99.0.0").await.is_err());
+        } else {
+            assert!(result.is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn reuses_fresh_update_status_and_errors_without_network() {
+        if private_beta() {
+            return;
+        }
         let updates = Updates {
             client: None,
             cache: Mutex::new(Cached {
@@ -361,6 +403,7 @@ mod tests {
                     Ok(UpdateStatus {
                         current_version: "3.0.0",
                         installable: false,
+                        manual_only: false,
                         update: Some(Update {
                             version: "3.1.0".into(),
                             notes: "Mới".into(),
@@ -389,7 +432,11 @@ mod tests {
         let updates = Updates::new();
         assert_eq!(
             updates.open("3.9.0").await.unwrap_err().code,
-            "invalid-input"
+            if private_beta() {
+                "update-unavailable"
+            } else {
+                "invalid-input"
+            }
         );
     }
 }

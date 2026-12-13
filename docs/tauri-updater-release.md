@@ -2,6 +2,10 @@
 
 MedCat là tên mới của Medinet Tổng hợp. Không đổi `productName` nội bộ của NSIS, `identifier`, tên executable, URL tài sản hay tag kênh updater: các bản đã cài dùng những giá trị này để cập nhật tại chỗ và đọc lại dữ liệu. Tên hiển thị cửa sổ, mục ứng dụng đã cài và lối tắt Start Menu dùng MedCat; một số tiêu đề kỹ thuật của bộ cài cũ vẫn có thể ghi Medinet Tổng hợp.
 
+## Phát beta khi repo là Private
+
+CI vẫn ký bộ cài và xác minh chữ ký, nhưng không bật updater trong app và không đăng manifest cập nhật cho bản private. Chỉ người quản lý cần quyền tải file từ Releases; gửi bộ cài `.exe` qua kênh nội bộ, không chia sẻ token hay cấp quyền repo cho người thử. Bản này không có giới hạn kích hoạt; phân quyền nghiệp vụ vẫn do tài khoản Medinet quyết định. Tệp `.sig` để xác minh phát hành, không cần đưa kèm để chạy bộ cài.
+
 ## Trước bản cài có ký đầu tiên
 
 Chủ repo tạo và sao lưu một cặp khóa ký Tauri có mật khẩu ở nơi riêng, ngoài checkout. Dùng bản Tauri CLI đã khóa trong repo, ví dụ `npx tauri signer generate --help` để xem tùy chọn tạo khóa và vị trí lưu. Nhập mật khẩu trực tiếp ở terminal tin cậy; không truyền khóa/mật khẩu qua chat, issue, tham số lệnh hoặc tệp được commit.

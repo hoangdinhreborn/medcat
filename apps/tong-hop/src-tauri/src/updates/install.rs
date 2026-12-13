@@ -163,6 +163,9 @@ struct Progress {
 }
 
 pub(crate) fn configured(app: &tauri::Config) -> bool {
+    if super::private_beta() {
+        return false;
+    }
     if cfg!(debug_assertions) || !cfg!(all(windows, target_arch = "x86_64")) {
         return false;
     }

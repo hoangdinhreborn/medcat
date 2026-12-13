@@ -44,9 +44,10 @@ else if (mode === 'run') {
   const version = JSON.parse(readFileSync(join(base, 'tauri.conf.json'), 'utf8')).version;
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw Error('Phiên bản bộ cài không hợp lệ.');
   const args = [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--ci', '--no-sign', '--bundles', 'nsis', '--target', triple];
+  const privateBeta = env.MEDINET_PRIVATE_BETA === '1';
   let pubkey;
   if (env.MEDINET_PUBLISH_UPDATER === '1') {
-    // Only a release build with a provisioned public key enables updater settings.
+    // A trusted release always records which key must verify the separately signed installer.
     pubkey = env.TAURI_UPDATER_PUBLIC_KEY?.trim() ?? '';
     const decoded = Buffer.from(pubkey, 'base64');
     const lines = decoded.toString('utf8').trimEnd().split(/\r?\n/);
@@ -54,8 +55,10 @@ else if (mode === 'run') {
       throw Error('Thiếu hoặc sai định dạng TAURI_UPDATER_PUBLIC_KEY.');
     }
     if (env.GITHUB_REF_NAME !== `tong-hop-v${version}`) throw Error('Tag phát hành không khớp tauri.conf.json.');
-    args.push('--config', JSON.stringify({ plugins: { updater: { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } } }));
+    if (!privateBeta) args.push('--config', JSON.stringify({ plugins: { updater: { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } } }));
   }
+  // JSON merge patch removes any updater config inherited from Tauri's base/platform config.
+  if (privateBeta) args.push('--config', JSON.stringify({ plugins: { updater: null } }));
   args.push('--', '--locked');
   run(process.execPath, [join(here, 'build-ui.mjs')]);
   const started = Date.now();
@@ -70,7 +73,7 @@ else if (mode === 'run') {
   mkdirSync(dir, { recursive: true });
   const filename = join(dir, assetName);
   copyFileSync(installer, filename);
-  // Stage the exact compiled trust root so verification never uses a different key after rotation.
+  // Stage the exact release verification key so verification cannot silently switch after rotation.
   if (pubkey) writeFileSync(join(dir, 'tauri-updater.pub'), pubkey, 'utf8');
   console.log(`${basename(filename)} — ${(statSync(filename).size / 1024 / 1024).toFixed(1)} MiB`);
 }

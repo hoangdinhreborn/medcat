@@ -510,15 +510,15 @@ function drawUpdate() {
   dom('update-manual').hidden = !newest || Boolean(data?.installable);
   dom('update-install-hint').hidden = !newest || !data?.installable;
   text(dom('update-notes'), newest?.notes.replace(/^#{1,6}\s+/gm, '').replace(/^[-*]\s+/gm, '• ') || (newest ? 'Không có ghi chú cho bản này.' : ''));
-  withButton('update-retry', false, checkingUpdate || installingUpdate);
+  withButton('update-retry', Boolean(data?.manualOnly), checkingUpdate || installingUpdate);
   withButton('update-release', !newest || Boolean(data?.installable), checkingUpdate || installingUpdate);
   withButton('update-install', !newest || !data?.installable, checkingUpdate || installingUpdate);
   withButton('update-close', false, installingUpdate);
   updateProgress.hidden = !installingUpdate || updatePhase !== 'downloading';
-  text(updateStatus, installingUpdate ? (updatePhase === 'installing' ? 'Phiên bản đã xác minh. Đang chuyển sang bộ cài…' : 'Đang tải và xác minh bản cập nhật…') : updateFailure || (checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: MedCat ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.'));
+  text(updateStatus, data?.manualOnly ? 'Bản thử nghiệm riêng. Hãy nhận bộ cài mới trực tiếp từ người quản lý thử nghiệm.' : installingUpdate ? (updatePhase === 'installing' ? 'Phiên bản đã xác minh. Đang chuyển sang bộ cài…' : 'Đang tải và xác minh bản cập nhật…') : updateFailure || (checkingUpdate ? 'Đang kiểm tra…' : newest ? `Có bản mới: MedCat ${newest.version}` : data ? 'Bạn đang dùng phiên bản mới nhất.' : updateInfo ? 'Không kiểm tra được bản mới. Bạn có thể thử lại.' : 'Chưa kiểm tra bản cập nhật.'));
 }
 async function checkForUpdate() {
-  if (checkingUpdate || installingUpdate || typeof api?.checkUpdate !== 'function') return;
+  if (checkingUpdate || installingUpdate || (updateInfo?.ok && updateInfo.value.manualOnly) || typeof api?.checkUpdate !== 'function') return;
   checkingUpdate = true;
   updateFailure = '';
   drawUpdate();

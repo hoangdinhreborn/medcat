@@ -2,16 +2,16 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: Tổng hợp dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
-[**Tải ứng dụng**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.6.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
+[**Releases cho người quản lý**](https://github.com/hoangdinhreborn/medinet-desktop/releases) · [Có gì mới](<release-notes/tong-hop-v3.0.7.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** (trước đây là Medinet Tổng hợp) | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [Tổng hợp v3.0.6](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.6) |
+| **MedCat** (trước đây là Medinet Tổng hợp) | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.7 · bản thử](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/tong-hop-v3.0.7) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài Tổng hợp. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medinet-desktop/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với Tổng hợp
 
-1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Với bản cài, hãy chạy bộ cài trước rồi mở Tổng hợp từ Start Menu. Windows vẫn có thể cảnh báo nếu bộ cài không có chữ ký Authenticode. Chỉ tải từ Releases của repo này.
+1. Tải và mở `Medinet-Tong-Hop-Windows-x64.exe` từ mục **Assets** của bản Tổng hợp. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Với bản thử, nhận bộ cài trực tiếp từ người quản lý, chạy bộ cài rồi mở **MedCat** từ Start Menu. Windows vẫn có thể cảnh báo nếu bộ cài không có chữ ký Authenticode.
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy Tổng hợp.
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
@@ -48,15 +48,15 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 
 ## Cập nhật và tính năng mới
 
-- **Trong Tổng hợp (bản cài có ký):** bấm **Cập nhật → Cập nhật ngay**. App tải, xác minh chữ ký và phiên bản, rồi mở bộ cài để cài đè và khởi động lại. Bạn không cần mở trình duyệt. App chỉ tải và cài khi bạn bấm nút; nếu còn lô đang chạy, hãy đợi hoàn tất hoặc dừng và lưu tiến độ trước.
+- **MedCat beta riêng tư:** người quản lý lấy bộ cài đã ký từ Releases riêng tư và gửi tệp `.exe` qua kênh nội bộ. Người thử không cần tài khoản GitHub hay quyền vào kho mã nguồn. Bản beta không tự kiểm tra hay tải cập nhật; hãy nhận bộ cài mới từ người quản lý và đóng app sau khi lưu tiến độ trước khi cài đè.
 - **Trên GitHub:** chọn **Watch → Custom → Releases** ở đầu repo để nhận tin khi có bản phát hành. Kênh nhận tin do [cài đặt thông báo GitHub](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications#configuring-your-watch-settings-for-an-individual-repository) của bạn quyết định.
-- **Chuyển từ bản `.exe` chạy trực tiếp:** đóng Tổng hợp cũ, tải bộ cài Tổng hợp có ký từ [GitHub Releases](https://github.com/hoangdinhreborn/medinet-desktop/releases) và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
+- **Chuyển từ bản `.exe` chạy trực tiếp:** đóng Tổng hợp cũ, nhận bộ cài beta từ người quản lý và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
 
 ## Bảo mật và sử dụng đúng quyền
 
 - Chỉ xử lý hồ sơ trong phạm vi được đơn vị giao. Xác nhận trong app không thay cho sự đồng ý của người bệnh hoặc trách nhiệm xác định căn cứ xử lý của đơn vị.
 - App không lưu mật khẩu. Bản sao tệp và lịch sử lô được mã hóa bằng DPAPI của Windows, lưu cục bộ và phân tách theo tài khoản Medinet. Dữ liệu bản Electron 2.x không tự nhập vào Tauri.
-- Kiểm tra cập nhật chỉ đọc thông tin phát hành công khai của GitHub, không gửi hồ sơ, thông tin đăng nhập hay token Medinet. Bản xuất Excel, PDF và CSV **không được mã hóa**; lưu và chia sẻ theo quy định của đơn vị.
+- Bản beta không truy cập GitHub để kiểm tra cập nhật; các yêu cầu Medinet vẫn dùng phiên đăng nhập Medinet được cấp. Bản xuất Excel, PDF và CSV **không được mã hóa**; lưu và chia sẻ theo quy định của đơn vị.
 - Kiểm thử dùng dữ liệu giả. Không đưa hồ sơ, bản xuất, cơ sở dữ liệu, mật khẩu hoặc khóa ký số lên repo hay vào báo cáo lỗi công khai.
 
 ## Phát triển và phát hành
@@ -87,7 +87,7 @@ npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 
 - Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medinet-desktop/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
 - Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
-- Mã nguồn được xem công khai trên GitHub. Việc repo công khai không đồng nghĩa với cấp giấy phép sử dụng, sửa đổi hoặc phân phối mã nguồn.
+- Kho mã nguồn riêng tư. Không cấp quyền repo chỉ để phát bộ cài thử nghiệm; chia sẻ bộ cài qua kênh được đơn vị phê duyệt. Bản beta chưa có khóa kích hoạt và không tự ngăn người nhận chuyển tiếp bộ cài.
 
 ## Buy me a coffee
 
