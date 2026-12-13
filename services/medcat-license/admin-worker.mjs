@@ -1,8 +1,13 @@
 import {handleAdminApi} from './admin-api.mjs';
 
-export const ORIGIN = 'https://medcat-admin.maintaindev.id.vn';
+export const ORIGIN = 'https://medcat.maintaindev.id.vn';
+export const ADMIN_ROOT = '/admin/';
 const encoder = new TextEncoder();
-const assetTypes = new Map([['/','text/html; charset=utf-8'], ['/index.html','text/html; charset=utf-8'], ['/app.js','text/javascript; charset=utf-8'], ['/style.css','text/css; charset=utf-8']]);
+const assets = new Map([
+  [ADMIN_ROOT, ['/index.html', 'text/html; charset=utf-8']],
+  ['/admin/app.js', ['/app.js', 'text/javascript; charset=utf-8']],
+  ['/admin/style.css', ['/style.css', 'text/css; charset=utf-8']],
+]);
 const security = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -54,24 +59,28 @@ export async function authorized(jwt, cfg, keys = loadKeys, now = Math.floor(Dat
   } catch { return false; }
 }
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.origin !== ORIGIN || url.search) return reject(404,'Không tìm thấy.');
-    const cfg = accessConfig(env);
-    if (!cfg) return reject(503,'Trang quản trị chưa cấu hình đăng nhập.');
-    if (!await authorized(request.headers.get('Cf-Access-Jwt-Assertion'),cfg)) return reject(403,'Không có quyền truy cập trang quản trị.');
-    if (url.pathname === '/api/licenses') {
-      const response = await handleAdminApi(request, env, {origin:ORIGIN});
-      const headers = new Headers(response.headers);
-      for (const [k,v] of Object.entries(security)) headers.set(k,v);
-      return new Response(response.body,{status:response.status,headers});
-    }
-    const type = assetTypes.get(url.pathname);
-    if (!type || request.method !== 'GET') return reject(404,'Không tìm thấy.');
-    const path = url.pathname === '/' ? '/index.html' : url.pathname;
-    const response = await env.ASSETS.fetch(new Request(ORIGIN+path));
-    if (!response.ok) return reject(404,'Không tìm thấy.');
-    return new Response(response.body,{headers:{...security,'Content-Type':type}});
-  },
-};
+export async function handleAdmin(request, env) {
+  const url = new URL(request.url);
+  if (url.origin !== ORIGIN || url.search) return reject(404,'Không tìm thấy.');
+  if (url.pathname === '/admin' && request.method === 'GET') {
+    return new Response(null,{status:308,headers:{...security,Location:ADMIN_ROOT}});
+  }
+  const asset = request.method === 'GET' && assets.get(url.pathname);
+  const api = url.pathname === '/admin/api/licenses';
+  if (!asset && !api) return reject(404,'Không tìm thấy.');
+  const cfg = accessConfig(env);
+  if (!cfg) return reject(503,'Trang quản trị chưa cấu hình đăng nhập.');
+  if (!await authorized(request.headers.get('Cf-Access-Jwt-Assertion'),cfg)) return reject(403,'Không có quyền truy cập trang quản trị.');
+  if (api) {
+    const response = await handleAdminApi(request, env, {origin:ORIGIN});
+    const headers = new Headers(response.headers);
+    for (const [k,v] of Object.entries(security)) headers.set(k,v);
+    return new Response(response.body,{status:response.status,headers});
+  }
+  const [path,type] = asset;
+  // Fetch from the private assets binding only after Access validation. Do not
+  // forward cookies, assertion headers or any requested path to this binding.
+  const response = await env.ASSETS.fetch(new Request(ORIGIN+path));
+  if (!response.ok) return reject(404,'Không tìm thấy.');
+  return new Response(response.body,{headers:{...security,'Content-Type':type}});
+}

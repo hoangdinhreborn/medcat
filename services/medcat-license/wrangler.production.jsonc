@@ -1,11 +1,21 @@
 {
   "name": "medcat-license",
-  "main": "worker.mjs",
+  "main": "unified-worker.mjs",
   "compatibility_date": "2026-09-01",
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": false },
-  "routes": [{ "pattern": "license.maintaindev.id.vn", "custom_domain": true }],
+  "assets": {
+    "directory": "./admin-ui",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "routes": [
+    { "pattern": "license.maintaindev.id.vn", "custom_domain": true },
+    { "pattern": "medcat.maintaindev.id.vn", "custom_domain": true }
+  ],
   "d1_databases": [
     { "binding": "DB", "database_name": "medcat-license", "database_id": "046a222d-701a-4662-aaac-e4d7b8f8f2f5" }
   ]

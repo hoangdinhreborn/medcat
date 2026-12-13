@@ -42,18 +42,18 @@ npx --no-install wrangler deploy --config wrangler.jsonc
 
 ## Trang quản trị web
 
-[MedCat Admin](https://medcat-admin.maintaindev.id.vn) chạy trên Worker `medcat-license-admin`, dùng chung D1 nhưng tách khỏi API của ứng dụng. Quản lý mã mời, xem trạng thái, gia hạn, đổi máy và thu hồi trực tiếp. Mã mời chỉ hiện một lần. CLI vẫn dùng được nếu chưa bật đăng nhập web.
+[MedCat Admin](https://medcat.maintaindev.id.vn/admin/) và API cấp phép chạy trên Worker **`medcat-license`**, dùng chung D1 và giữ nguyên secret cấp phép đang có. Mã mời chỉ hiện một lần. CLI vẫn dùng được nếu chưa bật đăng nhập web.
 
-1. Trong [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), tạo ứng dụng **Access → Applications → Self-hosted** cho toàn bộ hostname `medcat-admin.maintaindev.id.vn`, không tạo đường dẫn công khai. Chọn One-time PIN và đặt một rule **Allow → Emails** cho đúng email chủ quản trị; không dùng Bypass hoặc Everyone.
-2. Lấy **Team name** (phần đứng trước `.cloudflareaccess.com`) và **Application Audience (AUD) Tag** từ ứng dụng Access. Worker độc lập kiểm tra chữ ký, email, issuer và audience. Không cần chia sẻ OTP, cookie, API token hoặc mật khẩu.
-3. Trong thư mục dịch vụ, chạy `node configure-admin-access.mjs` bằng Wrangler đã đăng nhập. Nhập Team name, AUD và email; lệnh chỉ cấu hình Worker quản trị sau khi xác nhận hostname chuyển hướng tới đúng Cloudflare Access team. Không bật cấu hình này cho Worker cấp phép public. Cập nhật code bằng `npx --no-install wrangler deploy --config wrangler.admin.jsonc`.
-4. Kiểm tra cửa sổ ẩn danh chuyển tới Access, tài khoản được cấp mới xem được danh sách và thực hiện được thao tác. Không có cấu hình hoặc không có assertion hợp lệ, cả API quản trị lẫn tệp giao diện bị chặn.
+1. Dùng [cấu hình production](<wrangler.production.jsonc>) để cập nhật **Worker hiện có**: `npx --no-install wrangler deploy --config wrangler.production.jsonc`. Kiểm tra `medcat.maintaindev.id.vn` không có bản ghi hoặc dịch vụ cần giữ trước khi gắn custom domain. **Không xoay `MEDCAT_LICENSE_SECRET`, không tạo D1 mới và không gỡ `license.maintaindev.id.vn`** trong giai đoạn chuyển đổi. Cả hai hostname phục vụ cùng `/v1/activate` và `/v1/check`; hostname cũ không phục vụ `/admin`.
+2. Trong [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), tạo **một** ứng dụng **Access → Applications → Self-hosted** cho `medcat.maintaindev.id.vn`, với hai đường dẫn `/admin` và `/admin/*`. Không bảo vệ toàn bộ hostname hoặc `/v1/*`, cũng không thêm `license.maintaindev.id.vn` vào ứng dụng Access. Chọn One-time PIN và duy nhất một rule **Allow → Emails** cho đúng email chủ quản trị; không dùng Bypass hoặc Everyone. Cloudflare xử lý đăng xuất qua `https://medcat.maintaindev.id.vn/cdn-cgi/access/logout`, không phải đường dẫn dưới `/admin`.
+3. Lấy **Team name** (phần đứng trước `.cloudflareaccess.com`) và **Application Audience (AUD) Tag** từ ứng dụng Access mới. Trong thư mục dịch vụ, chạy `node configure-admin-access.mjs` bằng Wrangler đã đăng nhập. Lệnh kiểm tra `/admin/` chuyển hướng tới đúng Access team rồi mới cấu hình **`MEDCAT_ADMIN_ACCESS`** cho Worker `medcat-license`; không thay secret cấp phép. Worker độc lập kiểm tra chữ ký, email, issuer và audience. Không gửi OTP, cookie, API token hay mật khẩu.
+4. Mở cửa sổ ẩn danh để kiểm tra `/admin/` chuyển tới Access, chỉ chủ quản trị vào được danh sách; đăng xuất rồi kiểm tra lại. Tệp giao diện và API quản trị đều bị khóa khi không có cấu hình hoặc assertion hợp lệ. Kiểm tra API trên cả hai hostname vẫn trả JSON như cũ và không chuyển sang Access. Chỉ gỡ hostname cũ sau khi đã chuyển các bản cài còn dùng nó; trang quản trị không phụ thuộc hostname cũ.
 
 Kiểm thử: `node --test services/medcat-license/test-admin-api.mjs services/medcat-license/test-admin-worker.mjs`.
 
 ## Cấp mã và gia hạn (CLI cục bộ)
 
-Dịch vụ hiện dùng `https://license.maintaindev.id.vn` và [cấu hình production](<wrangler.production.jsonc>). Chạy từ thư mục `services/medcat-license`, sau khi đăng nhập Wrangler đúng tài khoản. Thêm `--config wrangler.production.jsonc` sau `--remote` nếu không tạo `wrangler.jsonc` riêng.
+Dịch vụ production dùng `https://medcat.maintaindev.id.vn` và giữ `https://license.maintaindev.id.vn` tương thích với các bản đang cài. Hai địa chỉ dùng cùng [cấu hình production](<wrangler.production.jsonc>) và D1. Chạy từ thư mục `services/medcat-license`, sau khi đăng nhập Wrangler đúng tài khoản. Thêm `--config wrangler.production.jsonc` sau `--remote` nếu không tạo `wrangler.jsonc` riêng.
 
 CLI mặc định **`--local`** để tránh sửa dữ liệu thật. Dùng `--remote` chỉ khi có quyền Cloudflare/D1 và cần thao tác thật. Các tùy chọn `--remote` / `--config` đặt trước lệnh. Không cần xem/đưa Worker secret cho CLI.
 

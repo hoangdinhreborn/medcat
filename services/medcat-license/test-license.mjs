@@ -5,6 +5,8 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {admin, parseArgs} from './admin.mjs';
 import {createHandler} from './worker.mjs';
+import {ORIGIN} from './admin-worker.mjs';
+import unifiedWorker, {LEGACY_ORIGIN} from './unified-worker.mjs';
 
 const deviceA = 'fixture-device-a-123456789';
 const deviceB = 'fixture-device-b-123456789';
@@ -76,6 +78,24 @@ test('first activation starts 14 days; retries recover same token; no plaintext 
   const persisted = JSON.stringify(f.db.prepare('SELECT * FROM licenses').get());
   for (const raw of [inv.code, deviceA, a.licenseToken]) assert.ok(!persisted.includes(raw));
   assert.ok(f.state.sessions.every(mode => mode === 'first-primary'));
+});
+
+test('legacy activation grants survive the unified HTTPS hostname migration', async t => {
+  const f = fixture(t);
+  const invite = f.cli('create');
+  const legacy = await outcome(f.call('/v1/activate', {code:invite.code, deviceId:deviceA}, {url:LEGACY_ORIGIN}), 200);
+  const call = (origin, path, body) => unifiedWorker.fetch(new Request(origin+path, {
+    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body),
+  }), f.env);
+  for (const origin of [LEGACY_ORIGIN,ORIGIN]) {
+    const grant = await outcome(call(origin, '/v1/check', {licenseToken:legacy.licenseToken, deviceId:deviceA}), 200);
+    assert.equal(grant.licenseId,legacy.licenseId);
+    assert.equal(grant.expiresAt,legacy.expiresAt);
+    const replay = await outcome(call(origin, '/v1/activate', {code:invite.code, deviceId:deviceA}), 200);
+    assert.equal(replay.licenseToken,legacy.licenseToken);
+    await outcome(call(origin, '/v1/check', {licenseToken:legacy.licenseToken, deviceId:deviceB}), 403);
+  }
+  assert.equal((await call('https://other.example.test','/v1/check',{licenseToken:legacy.licenseToken,deviceId:deviceA})).status,404);
 });
 
 test('a race cannot bind different devices to one invitation', async t => {

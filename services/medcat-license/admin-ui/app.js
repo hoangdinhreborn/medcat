@@ -54,7 +54,7 @@ async function request(payload) {
   const mutate = payload !== undefined;
   const headers = {accept: 'application/json'};
   if (mutate) Object.assign(headers, {'content-type': 'application/json', 'x-medcat-admin': '1'});
-  const response = await fetch('/api/licenses', {
+  const response = await fetch('/admin/api/licenses', {
     method: mutate ? 'POST' : 'GET', headers, body: mutate ? JSON.stringify(payload) : undefined,
     cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'manual', signal: AbortSignal.timeout(15000),
   });

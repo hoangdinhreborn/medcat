@@ -37,7 +37,7 @@ function fixture(t) {
     },
   };
   const publicHandler = createHandler(time);
-  function admin(body, {url = `${origin}/api/licenses`, method = body === undefined ? 'GET' : 'POST', headers = adminHeaders} = {}) {
+  function admin(body, {url = `${origin}/admin/api/licenses`, method = body === undefined ? 'GET' : 'POST', headers = adminHeaders} = {}) {
     if (body !== undefined && typeof body !== 'string' && !(body instanceof ReadableStream) && !ArrayBuffer.isView(body)) {
       body = JSON.stringify(body);
     }
@@ -138,9 +138,9 @@ test('malformed, cross-origin, and oversized requests never touch D1', async t =
     if (value === undefined) delete headers['X-Medcat-Admin'];
     await expect(f.admin(create, {headers}), 403);
   }
-  await expect(f.admin(create, {url: 'https://other.test/api/licenses'}), 403);
-  await expect(f.admin(undefined, {url: 'http://admin.medcat.test/api/licenses'}), 403);
-  await expect(f.admin(undefined, {url: `${origin}/api/licenses?q=mci_example`}), 404);
+  await expect(f.admin(create, {url: 'https://other.test/admin/api/licenses'}), 403);
+  await expect(f.admin(undefined, {url: 'http://admin.medcat.test/admin/api/licenses'}), 403);
+  await expect(f.admin(undefined, {url: `${origin}/admin/api/licenses?q=mci_example`}), 404);
   await expect(f.admin(undefined, {method: 'OPTIONS'}), 405);
   for (const body of [null, [], '{broken', {}, {action: 'delete'}, {action: 'create', licenseId: 'mcl_fake'},
     {action: 'create', email: 'fake@example.test'}, {action: 'create', days: '14'}, {action: 'create', days: 1.5},

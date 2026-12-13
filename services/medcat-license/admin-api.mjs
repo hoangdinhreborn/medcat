@@ -122,7 +122,7 @@ async function mutate(db, input, now) {
 export async function handleAdminApi(request, env, {origin, time = Date.now} = {}) {
   const url = new URL(request.url);
   if (url.protocol !== 'https:' || url.origin !== origin) return json(403, {error: 'forbidden'});
-  if (url.pathname !== '/api/licenses' || url.search) return json(404, {error: 'not_found'});
+  if (url.pathname !== '/admin/api/licenses' || url.search) return json(404, {error: 'not_found'});
   if (request.method !== 'GET' && request.method !== 'POST') return json(405, {error: 'invalid_request'});
 
   let input;

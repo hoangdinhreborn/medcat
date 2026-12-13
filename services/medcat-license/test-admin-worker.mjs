@@ -1,6 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import worker, {accessConfig, authorized, ORIGIN} from './admin-worker.mjs';
+import {accessConfig, authorized, ORIGIN} from './admin-worker.mjs';
+import worker, {LEGACY_ORIGIN} from './unified-worker.mjs';
 import {confirmEdge} from './configure-admin-access.mjs';
 
 const aud = 'a'.repeat(64);
@@ -20,7 +21,7 @@ const lookup = async () => [jwk];
 
 test('setup requires an anonymous login redirect to the exact configured team', async () => {
   const redirect = location => async (url, options) => {
-    assert.equal(url,`${ORIGIN}/`);
+    assert.equal(url,`${ORIGIN}/admin/`);
     assert.equal(options.redirect,'manual');
     return Response.redirect(location);
   };
@@ -42,8 +43,8 @@ test('only a signed application assertion for the configured owner and audience 
 
 test('unconfigured and anonymous routes cannot access D1 or static assets', async () => {
   const poison = new Proxy({}, {get(){throw new Error('unexpected binding access');}});
-  for (const path of ['/', '/index.html','/app.js','/style.css','/api/licenses']) {
-    for (const method of ['GET','POST']) {
+  for (const path of ['/admin/', '/admin/app.js','/admin/style.css','/admin/api/licenses']) {
+    for (const method of path.endsWith('/api/licenses') ? ['GET','POST'] : ['GET']) {
       const request = new Request(ORIGIN+path,{method});
       assert.equal((await worker.fetch(request,{ASSETS:poison,DB:poison})).status,503);
       const rejected = await worker.fetch(request,{...env, ASSETS:poison,DB:poison});
@@ -51,7 +52,18 @@ test('unconfigured and anonymous routes cannot access D1 or static assets', asyn
       assert.equal(rejected.headers.get('Cache-Control'),'no-store');
     }
   }
-  assert.equal((await worker.fetch(new Request('https://other.example.test/'),env)).status,404);
+  const redirect = await worker.fetch(new Request(ORIGIN+'/admin'),{});
+  assert.equal(redirect.status,308);
+  assert.equal(redirect.headers.get('Location'),'/admin/');
+  assert.equal(redirect.headers.get('Cache-Control'),'no-store');
+  for (const path of ['/', '/index.html', '/app.js', '/style.css', '/api/licenses', '/admin/index.html', '/cdn-cgi/access/logout']) {
+    assert.equal((await worker.fetch(new Request(ORIGIN+path),{...env, ASSETS:poison, DB:poison})).status,404);
+  }
+  for (const origin of [LEGACY_ORIGIN,'https://other.example.test']) {
+    for (const path of ['/admin','/admin/','/admin/app.js','/admin/style.css','/admin/api/licenses']) {
+      assert.equal((await worker.fetch(new Request(origin+path),{...env, ASSETS:poison, DB:poison})).status,404);
+    }
+  }
 });
 
 test('valid owner reaches static assets and API, with security headers on both', async () => {
@@ -76,14 +88,14 @@ test('valid owner reaches static assets and API, with security headers on both',
       return new Response('protected asset');
     }}};
     const get = path => worker.fetch(new Request(ORIGIN+path,{headers:{'Cf-Access-Jwt-Assertion':token}}),bindings);
-    for (const path of ['/', '/app.js', '/style.css']) {
+    for (const path of ['/admin/', '/admin/app.js', '/admin/style.css']) {
       const response = await get(path);
       assert.equal(await response.text(),'protected asset');
       assert.match(response.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
       assert.equal(response.headers.get('Cache-Control'),'no-store');
     }
     assert.deepEqual(openedAssets,['/index.html','/app.js','/style.css']);
-    const response = await get('/api/licenses');
+    const response = await get('/admin/api/licenses');
     assert.equal(response.status,200);
     assert.deepEqual(await response.json(),{licenses:[]});
   } finally {

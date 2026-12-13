@@ -2,10 +2,10 @@
 import {spawnSync} from 'node:child_process';
 import {createInterface} from 'node:readline/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {ORIGIN, accessConfig} from './admin-worker.mjs';
+import {ADMIN_ROOT, ORIGIN, accessConfig} from './admin-worker.mjs';
 
 export async function confirmEdge(config, request = fetch) {
-  const response = await request(`${ORIGIN}/`, {redirect:'manual', signal:AbortSignal.timeout(8000)});
+  const response = await request(ORIGIN+ADMIN_ROOT, {redirect:'manual', signal:AbortSignal.timeout(8000)});
   if (![302,303,307,308].includes(response.status)) return false;
   const location = response.headers.get('location');
   if (!location) return false;
@@ -27,11 +27,11 @@ async function configure() {
   if (!await confirmEdge(config)) throw new Error('Hostname chưa chuyển tới đúng Cloudflare Access team. Chưa thay đổi Worker.');
   const wrangler = fileURLToPath(new URL('./node_modules/wrangler/bin/wrangler.js',import.meta.url));
   const cwd = fileURLToPath(new URL('.',import.meta.url));
-  const result = spawnSync(process.execPath,[wrangler,'secret','put','MEDCAT_ADMIN_ACCESS','--config','wrangler.admin.jsonc'],{
+  const result = spawnSync(process.execPath,[wrangler,'secret','put','MEDCAT_ADMIN_ACCESS','--config','wrangler.production.jsonc'],{
     cwd, input:raw+'\n', stdio:['pipe','inherit','inherit'], windowsHide:true,
   });
   if (result.error || result.status !== 0) throw new Error('Không cập nhật được cấu hình. Kiểm tra Wrangler và quyền Workers.');
-  console.log('Đã cập nhật cấu hình. Mở '+ORIGIN+' rồi tự kiểm tra đăng nhập OTP, không gửi OTP cho người khác.');
+  console.log('Đã cập nhật cấu hình. Mở '+ORIGIN+ADMIN_ROOT+' rồi tự kiểm tra đăng nhập OTP, không gửi OTP cho người khác.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
