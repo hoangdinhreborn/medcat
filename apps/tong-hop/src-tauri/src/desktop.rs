@@ -83,6 +83,12 @@ struct Choice {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LookupRow {
+    job_id: String,
+    row_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Start {
     job_id: String,
     confirm_refusal: bool,
@@ -278,6 +284,22 @@ async fn medinet(
             updates.open(&request.version).await?;
         }
         "history" => return value(jobs.history()?),
+        "lookupDetails" => {
+            let x: LookupRow = decode(payload)?;
+            exact_id(&x.job_id)?;
+            exact_id(&x.row_id)?;
+            let owner = jobs.account_key()?;
+            let controller = jobs.clone();
+            let details = tokio::task::spawn_blocking(move || {
+                controller.lookup_details(&x.job_id, &x.row_id)
+            })
+            .await
+            .map_err(|_| ApiError::new("invalid-response"))??;
+            if jobs.account_key()? != owner {
+                return Err(ApiError::new("cancelled"));
+            }
+            return value(details);
+        }
         "historyDetails" => {
             let x: JobId = decode(payload)?;
             return value(jobs.history_details(exact_id(&x.job_id)?)?);

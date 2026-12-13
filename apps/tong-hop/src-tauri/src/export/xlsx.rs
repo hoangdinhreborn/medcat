@@ -6,6 +6,12 @@ use zip::{CompressionMethod, ZipWriter, result::ZipResult, write::SimpleFileOpti
 
 const XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 const SHEET_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub(super) const MAX_COLUMNS: usize = 256;
+
+pub(super) fn too_many_columns() -> ApiError {
+    file_error("Báo cáo có hơn 256 cột. Hãy xuất CSV để giữ đủ các trường.")
+}
+const MAX_ROWS: usize = 1_048_573; // Excel's sheet limit less the three heading rows.
 const CONTENT_TYPES: &str = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
@@ -65,28 +71,66 @@ pub(super) fn encode(
     headers: &[&str],
     rows: &[Vec<String>],
 ) -> ApiResult<Vec<u8>> {
-    if !(2..=26).contains(&headers.len())
-        || rows.len() > 1_048_573
-        || rows.iter().any(|row| row.len() != headers.len())
-    {
-        return Err(file_error("Dữ liệu không hợp lệ để xuất XLSX."));
-    }
-    if [title, date_range]
-        .into_iter()
-        .chain(headers.iter().copied())
-        .chain(rows.iter().flatten().map(String::as_str))
-        .any(|text| text.len() > 32_767 && text.encode_utf16().take(32_768).count() > 32_767)
-    {
-        return Err(file_error("Có ô vượt giới hạn 32.767 ký tự của Excel."));
-    }
-    workbook(title, date_range, headers, rows).map_err(|_| file_error("Không tạo được tệp XLSX."))
+    encode_rows(title, date_range, headers, rows.iter())
 }
 
-fn workbook(
+pub(super) fn encode_rows<T: AsRef<[String]>>(
     title: &str,
     date_range: &str,
     headers: &[&str],
-    rows: &[Vec<String>],
+    rows: impl ExactSizeIterator<Item = T>,
+) -> ApiResult<Vec<u8>> {
+    if headers.len() > MAX_COLUMNS {
+        return Err(file_error(
+            "Báo cáo có hơn 256 cột. Hãy xuất CSV để giữ đủ các trường.",
+        ));
+    }
+    if headers.len() < 2 || rows.len() > MAX_ROWS {
+        return Err(file_error("Dữ liệu không hợp lệ để xuất XLSX."));
+    }
+    fn too_long(text: &str) -> bool {
+        text.len() > 32_767 && text.encode_utf16().take(32_768).count() > 32_767
+    }
+    let cell_error = || file_error("Có ô vượt giới hạn 32.767 ký tự của Excel.");
+    if [title, date_range]
+        .into_iter()
+        .chain(headers.iter().copied())
+        .any(too_long)
+    {
+        return Err(cell_error());
+    }
+    // Consume source cells one row at a time, without allocating a second wide table in memory.
+    let count = rows.len();
+    let mut error = None;
+    let result = workbook(
+        title,
+        date_range,
+        headers,
+        count,
+        rows.take_while(|row| {
+            let row = row.as_ref();
+            error = if row.len() != headers.len() {
+                Some(file_error("Dữ liệu không hợp lệ để xuất XLSX."))
+            } else if row.iter().any(|s| too_long(s)) {
+                Some(cell_error())
+            } else {
+                None
+            };
+            error.is_none()
+        }),
+    );
+    match error {
+        Some(error) => Err(error),
+        None => result.map_err(|_| file_error("Không tạo được tệp XLSX.")),
+    }
+}
+
+fn workbook<T: AsRef<[String]>>(
+    title: &str,
+    date_range: &str,
+    headers: &[&str],
+    row_count: usize,
+    rows: impl Iterator<Item = T>,
 ) -> ZipResult<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -103,19 +147,32 @@ fn workbook(
     }
     zip.start_file("xl/worksheets/sheet1.xml", options)?;
     zip.write_all(XML.as_bytes())?;
-    write_sheet(&mut zip, title, date_range, headers, rows)?;
+    write_sheet(&mut zip, title, date_range, headers, row_count, rows)?;
     Ok(zip.finish()?.into_inner())
 }
 
-fn write_sheet(
+fn column_name(index: usize) -> String {
+    let mut column = index + 1;
+    let mut reversed = Vec::new();
+    while column != 0 {
+        column -= 1;
+        reversed.push(char::from(b'A' + (column % 26) as u8));
+        column /= 26;
+    }
+    reversed.into_iter().rev().collect()
+}
+
+fn write_sheet<T: AsRef<[String]>>(
     out: &mut impl Write,
     title: &str,
     date_range: &str,
     headers: &[&str],
-    rows: &[Vec<String>],
+    row_count: usize,
+    rows: impl Iterator<Item = T>,
 ) -> std::io::Result<()> {
-    let last_col = (b'A' + headers.len() as u8 - 1) as char;
-    let last_row = rows.len() + 3;
+    let columns: Vec<_> = (0..headers.len()).map(column_name).collect();
+    let last_col = &columns[headers.len() - 1];
+    let last_row = row_count + 3;
     write!(
         out,
         r#"<worksheet xmlns="{SHEET_NS}"><dimension ref="A1:{last_col}{last_row}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A4" sqref="A4"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="17"/><cols>"#
@@ -129,24 +186,24 @@ fn write_sheet(
         )?;
     }
     out.write_all(br#"</cols><sheetData><row r="1" ht="30" customHeight="1">"#)?;
-    write_cell(out, 'A', 1, 1, title)?;
+    write_cell(out, "A", 1, 1, title)?;
     out.write_all(b"</row>")?;
     if !date_range.is_empty() {
         out.write_all(br#"<row r="2">"#)?;
-        write_cell(out, 'A', 2, 0, date_range)?;
+        write_cell(out, "A", 2, 0, date_range)?;
         out.write_all(b"</row>")?;
     }
     out.write_all(br#"<row r="3" ht="22" customHeight="1">"#)?;
-    for (index, header) in headers.iter().enumerate() {
-        write_cell(out, (b'A' + index as u8) as char, 3, 2, header)?;
+    for (column, header) in columns.iter().zip(headers) {
+        write_cell(out, column, 3, 2, header)?;
     }
     out.write_all(b"</row>")?;
-    for (index, row) in rows.iter().enumerate() {
+    for (index, row) in rows.enumerate() {
         let row_number = index + 4;
         write!(out, r#"<row r="{row_number}">"#)?;
-        for (col, value) in row.iter().enumerate() {
+        for (column, value) in columns.iter().zip(row.as_ref()) {
             if !value.is_empty() {
-                write_cell(out, (b'A' + col as u8) as char, row_number, 3, value)?;
+                write_cell(out, column, row_number, 3, value)?;
             }
         }
         out.write_all(b"</row>")?;
@@ -159,7 +216,7 @@ fn write_sheet(
 
 fn write_cell(
     out: &mut impl Write,
-    col: char,
+    col: &str,
     row: usize,
     style: u8,
     text: &str,
@@ -295,9 +352,46 @@ mod tests {
             Some(&Data::String("ký tự\u{FFFD}lỗi".into()))
         );
         let mut cell = Vec::new();
-        write_cell(&mut cell, 'A', 1, 3, "_x000A_ & <script>").unwrap();
+        write_cell(&mut cell, "A", 1, 3, "_x000A_ & <script>").unwrap();
         let cell = String::from_utf8(cell).unwrap();
         assert!(cell.contains("_x005F_x000A_ &amp; &lt;script&gt;"));
+    }
+
+    #[test]
+    fn wide_workbook_uses_excel_coordinates_past_z_and_enforces_column_bound() {
+        assert_eq!(
+            [
+                column_name(0),
+                column_name(25),
+                column_name(26),
+                column_name(51),
+                column_name(52),
+                column_name(255)
+            ],
+            ["A", "Z", "AA", "AZ", "BA", "IV"]
+        );
+        let headers: Vec<_> = (0..MAX_COLUMNS).map(column_name).collect();
+        let refs: Vec<_> = headers.iter().map(String::as_str).collect();
+        let mut row = vec![String::new(); MAX_COLUMNS];
+        row[26] = "Ô AA".into();
+        row[MAX_COLUMNS - 1] = "Ô IV".into();
+        let bytes = encode("Báo cáo", "", &refs, &[row]).unwrap();
+        let mut xlsx = Xlsx::new(Cursor::new(&bytes)).unwrap();
+        let cells = xlsx.worksheet_range("Kết quả").unwrap();
+        assert_eq!(cells.get((2, 26)).unwrap().to_string(), "AA");
+        assert_eq!(cells.get((3, 26)).unwrap().to_string(), "Ô AA");
+        assert_eq!(cells.get((3, 255)).unwrap().to_string(), "Ô IV");
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert!(xml.contains(r#"<dimension ref="A1:IV4"/>"#));
+        assert!(xml.contains(r#"<autoFilter ref="A3:IV4"/>"#));
+        assert!(xml.contains(r#"<c r="AA4""#));
+        let error = encode("Báo cáo", "", &["x"; MAX_COLUMNS + 1], &[]).unwrap_err();
+        assert!(error.message.contains("CSV"));
     }
 
     #[test]

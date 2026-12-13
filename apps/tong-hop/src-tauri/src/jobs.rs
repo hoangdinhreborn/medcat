@@ -1005,6 +1005,42 @@ impl Controller {
         crate::retry_export::encode(&run, &self.store)
     }
 
+    pub fn lookup_details(
+        &self,
+        job_id: &str,
+        row_id: &str,
+    ) -> ApiResult<crate::domain::LookupDetails> {
+        use crate::domain::LookupDetails;
+        let missing = || bad("Không tìm thấy chi tiết tra cứu của tài khoản này.");
+        let state = self.state();
+        let owner = self.owner(&state)?;
+        let detail = |run: &StoredRun| -> ApiResult<LookupDetails> {
+            if run.header.tool != Tool::Lookup || run.header.owner != owner {
+                return Err(missing());
+            }
+            let record = run
+                .rows
+                .iter()
+                .find(|row| row.record.id == row_id)
+                .and_then(|row| row.record.lookup.as_ref())
+                .filter(|record| record.has_details())
+                .ok_or_else(missing)?;
+            Ok(LookupDetails {
+                fields: record.fields.clone(),
+                omitted_fields: record.omitted_fields,
+            })
+        };
+        if let Some(run) = state
+            .live
+            .get(&Tool::Lookup)
+            .filter(|run| run.header.id == job_id)
+        {
+            return detail(run);
+        }
+        let run = self.store.load_run(&owner, job_id)?.ok_or_else(missing)?;
+        detail(&run)
+    }
+
     pub fn history_details(&self, id: &str) -> ApiResult<JobView> {
         Ok((&self.report(id)?).into())
     }

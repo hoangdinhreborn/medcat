@@ -641,6 +641,122 @@ function showComparison(id: string, rowId: string) {
 }
 dom('compare-close').addEventListener('click', () => compareDialog.close());
 compareDialog.addEventListener('close', () => { if (!compareDialog.open) dom('compare-rows').replaceChildren(); });
+const lookupDialog = dom<HTMLDialogElement>('lookup-details-dialog');
+const lookupRows = dom<HTMLTableSectionElement>('lookup-details-rows');
+let lookupRequest = 0;
+let lookupSkeleton: number | undefined;
+let lookupOpener: HTMLButtonElement | null = null;
+function resetLookupDetails() {
+  lookupRequest++;
+  window.clearTimeout(lookupSkeleton);
+  lookupSkeleton = undefined;
+  dom('lookup-details-content').setAttribute('aria-busy', 'false');
+  lookupRows.replaceChildren();
+  text(dom('lookup-details-record'), '');
+  for (const id of ['lookup-details-status', 'lookup-details-notice']) {
+    const element = dom(id);
+    element.hidden = true;
+    text(element, '');
+  }
+  dom('lookup-details-table').hidden = true;
+}
+function closeLookupDetails(restoreFocus = true) {
+  const opener = lookupOpener;
+  lookupOpener = null;
+  resetLookupDetails();
+  if (!lookupDialog.open) return;
+  lookupDialog.close();
+  if (restoreFocus) {
+    if (opener?.isConnected && !opener.hidden) opener.focus();
+    else dom(historyOpen ? 'history-refresh' : 'tab-lookup').focus();
+  }
+}
+dom('lookup-details-close').addEventListener('click', () => closeLookupDetails());
+lookupDialog.addEventListener('cancel', event => { event.preventDefault(); closeLookupDetails(); });
+lookupDialog.addEventListener('close', () => { if (!lookupDialog.open && lookupOpener) closeLookupDetails(false); });
+function lookupStatus(message: string) {
+  const status = dom('lookup-details-status');
+  text(status, message);
+  status.hidden = !message;
+}
+async function showLookupDetails(jobId: string, row: RowView, opener: HTMLButtonElement) {
+  if (!row.hasLookupDetails || lookupDialog.open) return;
+  resetLookupDetails();
+  const request = lookupRequest;
+  lookupOpener = opener;
+  text(dom('lookup-details-record'), [row.label, row.detail].filter(Boolean).join(' · '));
+  const content = dom('lookup-details-content');
+  const table = dom('lookup-details-table');
+  content.setAttribute('aria-busy', 'true');
+  lookupStatus('Đang tải chi tiết…');
+  lookupDialog.showModal();
+  lookupSkeleton = window.setTimeout(() => {
+    if (request !== lookupRequest || !lookupDialog.open) return;
+    for (let index = 0; index < 3; index++) {
+      const line = lookupRows.insertRow();
+      line.className = 'skeleton-row';
+      line.setAttribute('aria-hidden', 'true');
+      for (let column = 0; column < 2; column++) {
+        const bar = document.createElement('span');
+        bar.className = 'skeleton';
+        line.insertCell().append(bar);
+      }
+    }
+    table.hidden = false;
+  }, 200);
+  const current = () => request === lookupRequest && lookupDialog.open;
+  try {
+    const result = await api.lookupDetails({jobId, rowId: row.id});
+    if (!current()) return;
+    lookupRows.replaceChildren();
+    table.hidden = true;
+    if (!result.ok) {
+      lookupStatus('Không tải được chi tiết. Hãy đóng cửa sổ và thử lại.');
+      return;
+    }
+    const entries = Object.entries(result.value.fields);
+    for (const [key, value] of entries) {
+      const line = lookupRows.insertRow();
+      const label = document.createElement('th');
+      label.scope = 'row';
+      text(label, key);
+      line.append(label);
+      // Native returns an empty string for a null field. Leave that value cell empty.
+      text(line.insertCell(), value);
+    }
+    table.hidden = !entries.length;
+    lookupStatus(entries.length ? `${number.format(entries.length)} trường dữ liệu` : 'Không có trường dữ liệu để hiển thị.');
+    if (result.value.omittedFields > 0) {
+      const notice = dom('lookup-details-notice');
+      text(notice, `Không hiển thị ${number.format(result.value.omittedFields)} trường vượt giới hạn dữ liệu.`);
+      notice.hidden = false;
+    }
+  } catch {
+    if (!current()) return;
+    lookupRows.replaceChildren();
+    table.hidden = true;
+    lookupStatus('Không tải được chi tiết. Hãy đóng cửa sổ và thử lại.');
+  } finally {
+    if (current()) {
+      window.clearTimeout(lookupSkeleton);
+      lookupSkeleton = undefined;
+      content.setAttribute('aria-busy', 'false');
+    }
+  }
+}
+function makeLookupButton(getRow: () => RowView | undefined, jobId: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn--ghost row-lookup-details';
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.setAttribute('aria-controls', 'lookup-details-dialog');
+  text(button, 'Chi tiết');
+  button.addEventListener('click', () => {
+    const item = getRow();
+    if (item) void showLookupDetails(jobId, item, button);
+  });
+  return button;
+}
 function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   const item = document.createElement('tr');
   item.dataset.rowId = row.id;
@@ -674,7 +790,12 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   compare.setAttribute('aria-haspopup', 'dialog');
   text(compare, 'So sánh');
   compare.addEventListener('click', () => showComparison(job.id, row.id));
-  item.cells[3].append(select, compare, decisions);
+  item.cells[3].append(select, compare);
+  if (job.tool === 'lookup') item.cells[3].append(makeLookupButton(() => {
+    const active = snapshot?.jobs.lookup;
+    return active?.id === job.id ? active.rows.find(candidate => candidate.id === row.id) : undefined;
+  }, job.id));
+  item.cells[3].append(decisions);
   return item;
 }
 function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
@@ -710,6 +831,11 @@ function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
   compare.hidden = !['review', 'paused'].includes(job.phase) || !['choose', 'ready'].includes(row.state) || !selectedComparison(row);
   compare.disabled = Boolean(busy);
   compare.setAttribute('aria-label', `So sánh trước và sau: ${row.label}`);
+  const lookupButton = action.querySelector<HTMLButtonElement>('.row-lookup-details');
+  if (lookupButton) {
+    lookupButton.hidden = !row.hasLookupDetails;
+    lookupButton.setAttribute('aria-label', `Chi tiết tra cứu: ${row.label}`);
+  }
   const decisions = action.lastElementChild as HTMLElement;
   decisions.hidden = row.state !== 'unknown';
   if (!decisions.hidden) for (const button of decisions.querySelectorAll('button')) {
@@ -773,6 +899,7 @@ function updateResults() {
   dom('results').setAttribute('aria-busy', String(job?.phase === 'preparing'));
   for (const id of ['job-phase', 'progress-block']) dom(id).hidden = !job;
   dom('filter-field').hidden = !job?.rows.length && !filter.value;
+  dom('lookup-hint').hidden = job?.tool !== 'lookup' || !job.rows.some(row => row.hasLookupDetails);
   if (job) {
     const unknown = job.rows.some(row => row.state === 'unknown');
     const waiting = job.rows.some(row => row.state === 'choose' && !row.choice);
@@ -1009,6 +1136,7 @@ function renderHistoryDetails() {
   withButton('history-export', !canExportReport(currentExport()), Boolean(busy));
   dom('history-details').setAttribute('aria-busy', String(historyDetailFetching));
   dom('history-state-field').hidden = !historyJob?.rows.length;
+  dom('history-lookup-hint').hidden = historyJob?.tool !== 'lookup' || !historyJob.rows.some(row => row.hasLookupDetails);
   dom('history-pagination').hidden = true;
   if (!entry) {
     historyEmpty('Chưa chọn lô', 'Chọn một lô ở danh sách để xem tiến độ theo từng dòng.');
@@ -1051,7 +1179,14 @@ function renderHistoryDetails() {
     status.dataset.state = row.state;
     text(status, row.state === 'unknown' ? 'Cần đối chiếu' : row.state === 'done' && historyJob.tool === 'lookup' ? 'Đã tra cứu' : rowLabels[row.state]);
     tr.insertCell().append(status);
-    text(tr.insertCell(), row.message || '—');
+    const note = tr.insertCell();
+    text(note, row.message || '—');
+    if (historyJob.tool === 'lookup' && row.hasLookupDetails) {
+      const jobId = historyJob.id;
+      const lookupButton = makeLookupButton(() => historyJob?.id === jobId ? row : undefined, jobId);
+      lookupButton.setAttribute('aria-label', `Chi tiết tra cứu: ${row.label}`);
+      note.append(lookupButton);
+    }
     fragment.append(tr);
   }
   historyRows.replaceChildren(fragment);
@@ -1182,6 +1317,7 @@ function render() {
   const nextView = showWork ? 'work' : 'login';
   setIntakeAccount(showWork ? session.account : undefined);
   if (!showWork && historyOpen) clearHistory();
+  if (!showWork && lookupDialog.open) closeLookupDetails(false);
   main.setAttribute('aria-busy', String(!snapshot));
   dom('login-panel').setAttribute('aria-busy', String(session?.state === 'signing-in' || busy === 'login'));
   dom('login-view').hidden = showWork;
@@ -1242,6 +1378,7 @@ function render() {
 }
 function accept(value: Snapshot) {
   if ((owner && value.session.account && owner !== value.session.account) || value.session.state === 'signed-out') {
+    if (lookupDialog.open) closeLookupDetails(false);
     clearHistory();
     forms = createForms();
     intakeOpen = false;

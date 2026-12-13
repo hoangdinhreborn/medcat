@@ -143,6 +143,7 @@ pub struct RowView {
     pub candidates: Vec<Candidate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comparisons: Vec<CandidateComparison>,
+    pub has_lookup_details: bool,
     pub choice: Option<String>,
 }
 #[derive(Serialize)]
@@ -179,6 +180,11 @@ impl From<&StoredRun> for JobView {
                     message: r.message.clone(),
                     candidates: r.record.candidates.clone(),
                     comparisons: r.record.comparisons.clone(),
+                    has_lookup_details: h.tool == Tool::Lookup
+                        && r.record
+                            .lookup
+                            .as_ref()
+                            .is_some_and(crate::domain::LookupResult::has_details),
                     choice: r.choice.clone(),
                 })
                 .collect(),

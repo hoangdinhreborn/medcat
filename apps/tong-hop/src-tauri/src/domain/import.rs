@@ -64,6 +64,10 @@ pub(super) fn clean(s: &str) -> String {
 }
 
 pub(crate) fn plain(s: &str) -> String {
+    plain_unbounded(s).chars().take(250).collect()
+}
+
+pub(super) fn plain_unbounded(s: &str) -> String {
     let no_html = HTML.replace_all(s, "");
     clean(
         &no_html
@@ -78,9 +82,6 @@ pub(crate) fn plain(s: &str) -> String {
             .replace("&#39;", "'")
             .replace(['<', '>'], ""),
     )
-    .chars()
-    .take(250)
-    .collect()
 }
 
 pub(super) fn norm(s: &str) -> String {

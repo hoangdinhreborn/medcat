@@ -82,6 +82,27 @@ pub struct LookupResult {
     pub status: LookupStatus,
     pub status_text: String,
     pub payment: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub omitted_fields: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LookupDetails {
+    pub fields: BTreeMap<String, String>,
+    pub omitted_fields: usize,
+}
+
+impl LookupResult {
+    pub fn has_details(&self) -> bool {
+        !self.fields.is_empty() || self.omitted_fields > 0
+    }
 }
 
 /// Internal checkpoint row. Send a separate allowlisted view to the renderer, not this entire struct.

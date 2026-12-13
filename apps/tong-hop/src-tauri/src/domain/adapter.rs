@@ -283,6 +283,102 @@ fn completion(raw: &Map<String, Value>) -> (LookupStatus, String) {
     };
     (status, status_text)
 }
+const MAX_LOOKUP_FIELDS: usize = 128;
+const MAX_LOOKUP_TEXT: usize = 1024;
+const MAX_LOOKUP_DETAIL_BYTES: usize = 12 * 1024;
+
+fn lookup_fields(raw: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
+    let mut fields = BTreeMap::new();
+    let mut omitted = 0;
+    let mut bytes = 0;
+    for (key, value) in raw {
+        // Only flat report columns, never embedded objects, report actions, credentials or attachments.
+        if !key.chars().next().is_some_and(char::is_alphanumeric)
+            || !key.chars().all(|c| {
+                c.is_alphanumeric() || matches!(c, '_' | '-' | ' ' | '.' | '/' | '(' | ')' | ':')
+            })
+        {
+            continue;
+        }
+        if key.len() > 96 {
+            omitted += usize::from(!value.is_object() && !value.is_array());
+            continue;
+        }
+        let canonical: String = norm(key)
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        if [
+            "token",
+            "authorization",
+            "credential",
+            "password",
+            "secret",
+            "cookie",
+            "session",
+            "apikey",
+            "privatekey",
+            "bearer",
+            "attachment",
+            "fileupload",
+            "fingerprint",
+            "avatar",
+            "scan2id",
+            "2iddata",
+            "navguid",
+            "formdata",
+            "reportparam",
+            "rowversion",
+            "traceid",
+        ]
+        .iter()
+        .any(|s| canonical.contains(s))
+        {
+            continue;
+        }
+        let text = match value {
+            Value::Null => String::new(),
+            Value::String(s) => {
+                let s = s.trim();
+                if s.len() > 4096
+                    || s.encode_utf16().take(MAX_LOOKUP_TEXT + 1).count() > MAX_LOOKUP_TEXT
+                {
+                    omitted += 1;
+                    continue;
+                }
+                let lower = s.to_ascii_lowercase();
+                if lower.starts_with("bearer ") || lower.starts_with("data:") {
+                    continue;
+                }
+                if s.starts_with(['{', '['])
+                    && serde_json::from_str::<Value>(s).is_ok_and(|v| v.is_array() || v.is_object())
+                {
+                    continue;
+                }
+                // A Medinet display column can contain markup. Keep its visible words, not the attributes.
+                static DISPLAY_MARKUP: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"</?[A-Za-z][^>]*>").unwrap());
+                if DISPLAY_MARKUP.is_match(s) {
+                    super::import::plain_unbounded(s)
+                } else {
+                    clean(s)
+                }
+            }
+            Value::Number(v) => v.to_string(),
+            Value::Bool(v) => v.to_string(),
+            Value::Array(_) | Value::Object(_) => continue,
+        };
+        let size = key.len() + text.len();
+        if fields.len() == MAX_LOOKUP_FIELDS || size > MAX_LOOKUP_DETAIL_BYTES - bytes {
+            omitted += 1;
+            continue;
+        }
+        bytes += size;
+        fields.insert(key.clone(), text);
+    }
+    (fields, omitted)
+}
+
 pub(super) fn lookup(
     raw: &Map<String, Value>,
     id: &str,
@@ -291,6 +387,12 @@ pub(super) fn lookup(
 ) -> LookupResult {
     let t = target(raw, sample, today);
     let (status, status_text) = completion(raw);
+    let status_text = if field(raw, STATUS_KEYS).is_some() {
+        status_text
+    } else {
+        String::new()
+    };
+    let (fields, omitted_fields) = lookup_fields(raw);
     let mut payment = plain(&field_string(raw, PAY_DISPLAY_KEYS));
     if payment.is_empty() {
         let val = plain(&field_string(raw, PAY_KEYS));
@@ -316,6 +418,8 @@ pub(super) fn lookup(
         status,
         status_text,
         payment,
+        fields,
+        omitted_fields,
     }
 }
 

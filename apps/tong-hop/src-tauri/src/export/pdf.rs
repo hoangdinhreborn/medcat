@@ -3,7 +3,7 @@ use super::{HEADERS, Report};
 use crate::medinet::{ApiError, ApiResult};
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 use ttf_parser::{Face, GlyphId};
 use unicode_normalization::UnicodeNormalization;
 
@@ -33,6 +33,9 @@ const CELL_PADDING: f32 = 6.0;
 const TEXT_SIZE: f32 = 9.0;
 const LINE_HEIGHT: f32 = 13.0;
 const COLUMNS: [f32; 6] = [34.0, 150.0, 211.0, 83.0, 115.0, 185.0];
+const LOOKUP_DETAIL_COLUMNS: [f32; 3] = [44.0, 210.0, 524.0];
+const LOOKUP_DETAIL_HEADERS: [&str; 3] = ["STT", "Trường dữ liệu Medinet", "Giá trị"];
+const LOOKUP_DETAIL_NOTE: &str = "Dữ liệu gốc theo STT ở bảng tổng hợp";
 const SYSTEM: SystemInfo = SystemInfo {
     registry: Str(b"Adobe"),
     ordering: Str(b"Identity"),
@@ -213,11 +216,18 @@ struct Page {
 }
 
 impl Page {
-    fn new(report: &Report, font: &mut Font, number: usize) -> ApiResult<Self> {
+    fn new<const N: usize>(
+        report: &Report<'_>,
+        font: &mut Font,
+        number: usize,
+        note: &str,
+        headers: &[&str; N],
+        columns: &[f32; N],
+    ) -> ApiResult<Self> {
         let mut content = Content::new();
         content.set_fill_gray(0.12);
         text(&mut content, font, MARGIN, 554.0, 18.0, report.title)?;
-        text(&mut content, font, MARGIN, 536.0, 10.0, &report.date_range)?;
+        text(&mut content, font, MARGIN, 536.0, 10.0, note)?;
         text(
             &mut content,
             font,
@@ -239,7 +249,7 @@ impl Page {
             .set_stroke_gray(0.76)
             .set_line_width(0.4);
         let mut x = MARGIN;
-        for (i, heading) in HEADERS.iter().enumerate() {
+        for (i, heading) in headers.iter().enumerate() {
             text(
                 &mut content,
                 font,
@@ -248,7 +258,7 @@ impl Page {
                 9.5,
                 heading,
             )?;
-            x += COLUMNS[i];
+            x += columns[i];
         }
         let top = HEADER_TOP - HEADER_HEIGHT;
         horizontal_rule(&mut content, top);
@@ -259,15 +269,15 @@ impl Page {
         ((self.top - TABLE_BOTTOM - 2.0 * CELL_PADDING) / LINE_HEIGHT).max(0.0) as usize
     }
 
-    fn row_slice(
+    fn row_slice<const N: usize>(
         &mut self,
         font: &mut Font,
         index: usize,
-        cells: &[Vec<String>; 6],
-        start: usize,
-        count: usize,
+        columns: &[f32; N],
+        cells: &[Vec<String>; N],
+        range: std::ops::Range<usize>,
     ) -> ApiResult<()> {
-        let height = count as f32 * LINE_HEIGHT + 2.0 * CELL_PADDING;
+        let height = range.len() as f32 * LINE_HEIGHT + 2.0 * CELL_PADDING;
         let bottom = self.top - height;
         if index % 2 == 1 {
             self.content
@@ -278,7 +288,7 @@ impl Page {
         }
         let mut x = MARGIN;
         for (i, lines) in cells.iter().enumerate() {
-            for (row, value) in lines.iter().skip(start).take(count).enumerate() {
+            for (row, value) in lines.iter().skip(range.start).take(range.len()).enumerate() {
                 text(
                     &mut self.content,
                     font,
@@ -288,7 +298,7 @@ impl Page {
                     value,
                 )?;
             }
-            x += COLUMNS[i];
+            x += columns[i];
         }
         horizontal_rule(&mut self.content, bottom);
         self.top = bottom;
@@ -324,35 +334,99 @@ fn horizontal_rule(content: &mut Content, y: f32) {
         .stroke();
 }
 
-pub(super) fn encode(report: &Report) -> ApiResult<Vec<u8>> {
-    let mut pdf = Pdf::new();
-    let mut font = Font::new()?;
-    let mut kids = Vec::new();
-    let mut page = Page::new(report, &mut font, 1)?;
+struct TableStyle<'a, const N: usize> {
+    note: &'a str,
+    headers: &'a [&'a str; N],
+    columns: &'a [f32; N],
+}
+
+fn append_table<const N: usize>(
+    report: &Report<'_>,
+    style: TableStyle<'_, N>,
+    rows: impl Iterator<Item = [impl AsRef<str>; N]>,
+    pdf: &mut Pdf,
+    font: &mut Font,
+    kids: &mut Vec<Ref>,
+) -> ApiResult<()> {
+    let new_page = |font: &mut Font, number| {
+        Page::new(
+            report,
+            font,
+            number,
+            style.note,
+            style.headers,
+            style.columns,
+        )
+    };
+    let mut page = new_page(font, kids.len() + 1)?;
     let max_lines = page.available_lines();
-    for (index, row) in report.rows.iter().enumerate() {
-        let cells: [Vec<String>; 6] =
-            std::array::from_fn(|i| wrap(&row[i], COLUMNS[i] - 2.0 * CELL_PADDING, &font));
+    for (index, row) in rows.enumerate() {
+        let cells: [Vec<String>; N] = std::array::from_fn(|i| {
+            wrap(row[i].as_ref(), style.columns[i] - 2.0 * CELL_PADDING, font)
+        });
         let total_lines = cells.iter().map(Vec::len).max().unwrap_or(1);
         // Keep normal rows together; a single unusually tall row may span multiple pages.
         if total_lines > page.available_lines()
             && (total_lines <= max_lines || page.available_lines() == 0)
         {
-            page.finish(&mut pdf, &mut kids)?;
-            page = Page::new(report, &mut font, kids.len() + 1)?;
+            page.finish(pdf, kids)?;
+            page = new_page(font, kids.len() + 1)?;
         }
         let mut start = 0;
         while start < total_lines {
-            let count = (total_lines - start).min(page.available_lines());
-            page.row_slice(&mut font, index, &cells, start, count)?;
-            start += count;
+            let end = start + (total_lines - start).min(page.available_lines());
+            page.row_slice(font, index, style.columns, &cells, start..end)?;
+            start = end;
             if start < total_lines {
-                page.finish(&mut pdf, &mut kids)?;
-                page = Page::new(report, &mut font, kids.len() + 1)?;
+                page.finish(pdf, kids)?;
+                page = new_page(font, kids.len() + 1)?;
             }
         }
     }
-    page.finish(&mut pdf, &mut kids)?;
+    page.finish(pdf, kids)
+}
+
+pub(super) fn encode(report: &Report<'_>) -> ApiResult<Vec<u8>> {
+    let mut pdf = Pdf::new();
+    let mut font = Font::new()?;
+    let mut kids = Vec::new();
+    append_table(
+        report,
+        TableStyle {
+            note: &report.date_range,
+            headers: &HEADERS,
+            columns: &COLUMNS,
+        },
+        report.rows.iter().map(|row| row.each_ref()),
+        &mut pdf,
+        &mut font,
+        &mut kids,
+    )?;
+    if !report.lookup_details.is_empty() {
+        // A narrow detail table keeps arbitrary source schemas legible. Empty values retain
+        // their field label, and STT refers back to the original summary record.
+        let rows = report.lookup_details.iter().flat_map(|(row, fields)| {
+            fields.iter().map(move |(key, value)| {
+                [
+                    Cow::Owned(row.to_string()),
+                    Cow::Borrowed(key.as_str()),
+                    Cow::Borrowed(value.as_str()),
+                ]
+            })
+        });
+        append_table(
+            report,
+            TableStyle {
+                note: LOOKUP_DETAIL_NOTE,
+                headers: &LOOKUP_DETAIL_HEADERS,
+                columns: &LOOKUP_DETAIL_COLUMNS,
+            },
+            rows,
+            &mut pdf,
+            &mut font,
+            &mut kids,
+        )?;
+    }
     pdf.catalog(CATALOG).pages(PAGES).lang(TextStr("vi-VN"));
     pdf.pages(PAGES).count(kids.len() as i32).kids(kids);
     pdf.document_info(INFO)
@@ -384,10 +458,39 @@ mod tests {
     }
 
     #[test]
+    fn appendix_preserves_blank_field_labels_and_paginates_multiline_values() {
+        let mut entries = std::collections::BTreeMap::new();
+        entries.insert(
+            "A - Giá trị nhiều dòng".into(),
+            format!("{}Ẍ", "Dữ liệu dòng tiếp theo.\n".repeat(80)),
+        );
+        // A null source field represented by an empty value is still present by its label.
+        entries.insert("Z - Trường để trống Ǣ".into(), String::new());
+        let report = Report {
+            title: "Báo cáo tra cứu",
+            date_range: String::new(),
+            rows: vec![[
+                "1".into(),
+                "Bản ghi".into(),
+                "".into(),
+                "".into(),
+                "".into(),
+                "".into(),
+            ]],
+            lookup_details: vec![(1, &entries)],
+        };
+        let pdf = String::from_utf8_lossy(&encode(&report).unwrap()).into_owned();
+        assert!(pdf.matches("/Type /Page\n").count() >= 4);
+        // These glyphs occur only at the end of the split value and on the blank field's label.
+        assert!(pdf.contains("<1E8C>") && pdf.contains("<01E2>"));
+    }
+
+    #[test]
     fn emits_landscape_pages_with_embedded_font_and_unicode_map() {
         let report = Report {
             title: "Báo cáo tra cứu",
             date_range: "Từ 01/01/2026 đến 31/01/2026".into(),
+            lookup_details: Vec::new(),
             rows: (1..=65)
                 .map(|i| {
                     [

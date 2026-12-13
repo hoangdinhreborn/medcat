@@ -76,6 +76,7 @@ regions:
           - { el: button, shape: filled, intent: primary, action: open(confirm_writes) }
           - { el: field, shape: outline, intent: neutral, action: filter_results }
           - { el: data-table, columns: [item, record, status, action], max_columns: 4 }
+          - { el: button, shape: ghost, intent: neutral, action: open(lookup_details), when: row.has_lookup_details, placement: row_action }
       run_history:
         direction: grid
         columns: 'minmax(280px, 340px) minmax(0, 1fr)'
@@ -92,6 +93,7 @@ regions:
           - { el: list, shape: filled, intent: neutral, action: select_saved_run }
           - { el: field, shape: outline, intent: neutral, action: filter_run_rows }
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
+          - { el: button, shape: ghost, intent: neutral, action: open(lookup_details), when: row.has_lookup_details, placement: row_note }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
       intake_draft:
         direction: grid
@@ -117,6 +119,22 @@ overlays:
       - { el: text, role: body-m, bind: preflight.summary }
       - { el: list, shape: ghost, intent: neutral, bind: preflight.issues }
       - { el: button, shape: ghost, intent: neutral, action: continue_when_valid }
+      - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
+  lookup_details:
+    type: dialog
+    layer: 3
+    placement: center
+    scroll_owner: body
+    triggers: [lookup_result_row, saved_lookup_row]
+    data_source: lookup_details_by_row
+    states:
+      loading: { type: skeleton, mirror: true, delay_ms: 200, animation: pulse }
+      empty: { message: Không có trường dữ liệu để hiển thị }
+      error: { message: Không tải được chi tiết }
+    children:
+      - { el: text, role: body-m, bind: lookup.selected_record }
+      - { el: text, role: body-m, bind: lookup.omitted_field_count, when: lookup.has_omitted_fields }
+      - { el: data-table, columns: [source_field, value], max_columns: 2, empty_value: blank }
       - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
   comparison:
     type: dialog

@@ -119,6 +119,7 @@
             <div class="progress-block" id="progress-block" hidden><div class="section-title"><p id="job-message" class="muted" role="status"></p><span class="progress-count" id="progress-count"></span></div><progress id="progress" value="0" max="1" aria-label="Tiến độ xử lý hồ sơ"></progress></div>
             <div class="actions result-actions" id="result-actions" hidden><button type="button" class="btn btn--filled" id="start" hidden>Ghi vào Medinet</button><button type="button" class="btn btn--outline" id="stop" hidden>Dừng sau dòng hiện tại</button><button type="button" class="btn btn--outline" id="export" aria-haspopup="dialog" hidden>Xuất tệp</button></div>
             <label class="field result-filter" id="filter-field" hidden><span>Tìm trong kết quả</span><input type="search" class="input" id="filter" placeholder="Tên, định danh hoặc trạng thái" autocomplete="off"></label>
+            <p class="muted lookup-hint" id="lookup-hint" hidden>Chọn <strong>Chi tiết</strong> ở từng dòng để xem các trường Medinet trả về. Kết quả lưu trước đây có thể chỉ có phần tóm tắt.</p>
             <div class="results-body">
               <div class="empty" id="empty-results"><span class="empty-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5h9l5 5v16H9zM18 5.5v5h5M12.5 16h7M12.5 20h5"/></svg></span><h3 id="empty-title">Chưa có kết quả</h3><p class="muted" id="empty-detail"></p></div>
               <table class="results-table" id="result-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Hồ sơ</th><th scope="col">Trạng thái</th><th scope="col">Xử lý</th></tr></thead><tbody id="result-body"></tbody></table>
@@ -146,6 +147,7 @@
           <div class="section-title history-detail-heading"><div><p class="eyebrow">CHI TIẾT TIẾN ĐỘ</p><h2 id="history-details-title">Các dòng trong lô</h2><p id="history-source" class="muted" hidden></p></div><div class="actions"><button type="button" class="btn btn--outline" id="history-export" aria-haspopup="dialog" hidden>Xuất tệp</button><button type="button" class="btn btn--filled" id="history-resume" hidden>Tiếp tục</button></div></div>
           <p class="muted" role="status" id="history-summary" hidden></p>
           <label class="field" id="history-state-field" hidden><span>Trạng thái dòng</span><select class="input" id="history-state"><option value="all">Tất cả</option><option value="done">Đã xử lý</option><option value="pending">Chưa xử lý</option><option value="unknown">Cần đối chiếu</option><option value="failed">Không xử lý được</option><option value="skipped">Đã bỏ qua</option></select></label>
+          <p class="muted lookup-hint" id="history-lookup-hint" hidden>Chọn <strong>Chi tiết</strong> ở từng dòng để xem dữ liệu đã lưu. Lô cũ có thể chỉ có phần tóm tắt.</p>
           <div class="results-body">
             <div class="empty" id="history-detail-empty"><h3 id="history-empty-title">Chưa chọn lô</h3><p class="muted" id="history-empty-copy">Chọn một lô ở danh sách để xem tiến độ theo từng dòng.</p></div>
             <table id="history-row-table" class="results-table history-row-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Hồ sơ</th><th scope="col">Trạng thái</th><th scope="col">Ghi chú</th></tr></thead><tbody id="history-row-body"></tbody></table>
@@ -208,6 +210,22 @@
       <p class="muted">Phần kiểm tra này chạy trên máy bạn, chưa truy vấn hay ghi vào Medinet.</p>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="preflight-continue" hidden>Tiếp tục đối chiếu</button><button type="button" class="btn btn--filled" id="preflight-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="lookup-details-dialog" class="modal-panel lookup-details-panel" aria-labelledby="lookup-details-title" aria-describedby="lookup-details-record lookup-details-hint">
+    <h2 id="lookup-details-title">Chi tiết dữ liệu tra cứu</h2>
+    <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Dữ liệu của dòng tra cứu" tabindex="0">
+      <p id="lookup-details-record"></p>
+      <p class="muted" id="lookup-details-hint">Tên cột giữ nguyên theo Medinet. Ô giá trị trống nghĩa là Medinet không trả giá trị.</p>
+      <p class="muted" id="lookup-details-status" role="status" hidden></p>
+      <p class="notice" id="lookup-details-notice" role="status" hidden></p>
+      <div id="lookup-details-content" aria-busy="false">
+        <table class="results-table lookup-details-table" id="lookup-details-table" hidden>
+          <thead><tr><th scope="col">Trường</th><th scope="col">Giá trị</th></tr></thead>
+          <tbody id="lookup-details-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="lookup-details-close" autofocus>Đóng</button></div>
   </dialog>
   <dialog id="compare-dialog" class="modal-panel compare-panel" aria-labelledby="compare-title">
     <h2 id="compare-title">Trước và sau khi ghi</h2>

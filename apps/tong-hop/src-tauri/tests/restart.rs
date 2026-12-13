@@ -154,7 +154,8 @@ impl Medinet for MockTransport {
                 Ok(json!({"result": {"data": [{
                     "Id": record, "PhieuKhamId": form, "KSKDK_CDID": citizen,
                     "KSKDK_DinhDanhCaNhan": cccd, "KSKDK_HoVaTen": name, "Age": age,
-                    "KSKDK_NgayKham": "2025-06-07T09:20:00Z", "KSKDK_GioiTinh": 263
+                    "KSKDK_NgayKham": "2025-06-07T09:20:00Z", "KSKDK_GioiTinh": 263,
+                    "SDT": "0000000000", "DiaChiHienTai": null
                 }]}}))
             }
             (RequestKind::Write, WRITE) => {
@@ -205,6 +206,55 @@ async fn wait_idle(controller: &Controller) {
 
 fn marks(view: &JobView) -> Vec<Mark> {
     view.rows.iter().map(|row| row.state).collect()
+}
+
+#[tokio::test]
+async fn lookup_details_are_owner_bound_and_survive_restart_without_network() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("jobs.db");
+    let gateway = Arc::new(MockTransport::new(None, false));
+    let jobs = controller(&file, gateway.clone());
+    login(&jobs, A).await;
+    jobs.preview(PreviewInput {
+        tool: Tool::Lookup,
+        from: "2025-01-02".into(),
+        to: "2026-12-30".into(),
+        list: Some(CCCD_1.into()),
+        file_id: None,
+        sample: Some("m3".into()),
+        workplace: None,
+        all: false,
+        refuse_blanks: false,
+    })
+    .unwrap();
+    wait_idle(&jobs).await;
+    let view = &jobs.snapshot().jobs[&Tool::Lookup];
+    let job_id = view.id.clone();
+    let row_id = view.rows[0].id.clone();
+    assert!(view.rows[0].has_lookup_details);
+    assert!(
+        !serde_json::to_string(view)
+            .unwrap()
+            .contains("DiaChiHienTai")
+    );
+    assert_eq!(
+        jobs.lookup_details(&job_id, &row_id).unwrap().fields["SDT"],
+        "0000000000"
+    );
+    assert_eq!(gateway.reads.lock().unwrap().len(), 1);
+    drop(jobs);
+    let fresh = Arc::new(MockTransport::new(None, false));
+    let reopened = controller(&file, fresh.clone());
+    login(&reopened, B).await;
+    assert!(reopened.lookup_details(&job_id, &row_id).is_err());
+    reopened.logout().await.unwrap();
+    login(&reopened, A).await;
+    assert_eq!(
+        reopened.lookup_details(&job_id, &row_id).unwrap().fields["DiaChiHienTai"],
+        ""
+    );
+    assert!(reopened.lookup_details(&job_id, "bad row").is_err());
+    assert!(fresh.reads.lock().unwrap().is_empty());
 }
 
 async fn prepare(controller: &Arc<Controller>) -> String {

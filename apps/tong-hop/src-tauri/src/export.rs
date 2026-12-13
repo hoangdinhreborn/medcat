@@ -7,6 +7,10 @@ use crate::{
     models::{RunRow, StoredRun},
 };
 use serde::Deserialize;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub(super) const HEADERS: [&str; 6] = ["STT", "Mục", "Chi tiết", "Trạng thái", "Phiếu", "Ghi chú"];
 const LOOKUP_COLUMNS: [&str; 10] = [
@@ -30,10 +34,11 @@ const WORK_COLUMNS: [&str; 6] = [
     "Ghi chú",
 ];
 
-pub(super) struct Report {
+pub(super) struct Report<'a> {
     pub(super) title: &'static str,
     pub(super) date_range: String,
     pub(super) rows: Vec<[String; 6]>,
+    pub(super) lookup_details: Vec<(usize, &'a BTreeMap<String, String>)>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -87,12 +92,89 @@ fn selected(row: &RunRow) -> &str {
         .map_or("", |c| c.label.as_str())
 }
 
-fn spreadsheet_row(row: &RunRow, index: usize, tool: Tool) -> Vec<String> {
+struct LookupColumn<'a> {
+    key: &'a str,
+    heading: String,
+}
+
+fn lookup_columns(rows: &[RunRow], format: Format) -> ApiResult<Vec<LookupColumn<'_>>> {
+    let csv_overflow = || ApiError {
+        code: "file",
+        message: "Bảng tra cứu quá rộng cho một tệp CSV. Hãy chia danh sách thành các lô nhỏ hơn."
+            .into(),
+    };
+    let mut keys = BTreeSet::new();
+    for key in rows
+        .iter()
+        .filter_map(|row| row.record.lookup.as_ref())
+        .flat_map(|record| record.fields.keys().map(String::as_str))
+    {
+        if !keys.insert(key) {
+            continue;
+        }
+        let width = keys.len() + LOOKUP_COLUMNS.len();
+        if matches!(format, Format::Xlsx) && width > xlsx::MAX_COLUMNS {
+            return Err(xlsx::too_many_columns());
+        }
+        if matches!(format, Format::Csv)
+            && (width > 4096 || width.saturating_mul(rows.len()) > 5_000_000)
+        {
+            return Err(csv_overflow());
+        }
+    }
+    // Preserve exact server headings unless one duplicates a summary heading. Reserve all
+    // original headings first so the collision label cannot shadow another real source key.
+    let mut headings: BTreeSet<_> = LOOKUP_COLUMNS
+        .iter()
+        .copied()
+        .chain(keys.iter().copied())
+        .map(str::to_owned)
+        .collect();
+    Ok(keys
+        .into_iter()
+        .map(|key| {
+            let mut heading = key.to_owned();
+            if LOOKUP_COLUMNS.contains(&key) {
+                heading = format!("Nguồn: {key}");
+                let mut version = 2;
+                while !headings.insert(heading.clone()) {
+                    heading = format!("Nguồn: {key} ({version})");
+                    version += 1;
+                }
+            }
+            LookupColumn { key, heading }
+        })
+        .collect())
+}
+
+fn lookup_message(row: &RunRow) -> Cow<'_, str> {
+    let omitted = row
+        .record
+        .lookup
+        .as_ref()
+        .map_or(0, |entry| entry.omitted_fields);
+    if omitted == 0 {
+        return Cow::Borrowed(&row.message);
+    }
+    let prefix = if row.message.is_empty() { "" } else { "\n" };
+    Cow::Owned(format!(
+        "{}{prefix}Có {omitted} trường nguồn không được lưu do giới hạn dữ liệu.",
+        row.message
+    ))
+}
+
+fn spreadsheet_row(
+    row: &RunRow,
+    index: usize,
+    tool: Tool,
+    lookup_columns: &[LookupColumn<'_>],
+) -> Vec<String> {
     let label = row.record.label.as_str();
     let detail = row.record.detail.as_str();
     let state = row.state.label();
     let message = row.message.as_str();
     if tool == Tool::Lookup {
+        let lookup_note = lookup_message(row);
         let fields = match &row.record.lookup {
             Some(x) => [
                 x.cccd.as_str(),
@@ -104,11 +186,22 @@ fn spreadsheet_row(row: &RunRow, index: usize, tool: Tool) -> Vec<String> {
                 x.status_text.as_str(),
                 x.payment.as_str(),
                 state,
-                message,
+                lookup_note.as_ref(),
             ],
             None => [label, detail, "", "", "", "", "", "", state, message],
         };
-        return fields.map(str::to_owned).into();
+        return fields
+            .into_iter()
+            .map(str::to_owned)
+            .chain(lookup_columns.iter().map(|column| {
+                row.record
+                    .lookup
+                    .as_ref()
+                    .and_then(|record| record.fields.get(column.key))
+                    .cloned()
+                    .unwrap_or_default()
+            }))
+            .collect();
     }
     vec![
         index.to_string(),
@@ -159,14 +252,20 @@ fn pdf_row(row: &RunRow, index: usize, tool: Tool) -> [String; 6] {
         detail,
         row.state.label().into(),
         form,
-        row.message.clone(),
+        if tool == Tool::Lookup {
+            lookup_message(row).into_owned()
+        } else {
+            row.message.clone()
+        },
     ]
 }
 
 fn csv_cell(text: &str) -> String {
     if text.starts_with(['\t', '\r', '\n'])
         || text
-            .trim_start()
+            .trim_start_matches(|ch: char| {
+                ch.is_whitespace() || ch.is_ascii_control() || ch == '\u{feff}'
+            })
             .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
     {
         format!("'{text}")
@@ -191,15 +290,25 @@ pub(crate) fn encode_tabular(
     if matches!(format, Format::Pdf) {
         return Err(ApiError::new("invalid-input"));
     }
+    encode_csv(headers, rows.iter())
+}
+
+fn encode_csv(
+    headers: &[&str],
+    rows: impl IntoIterator<Item = impl AsRef<[String]>>,
+) -> ApiResult<Vec<u8>> {
     let mut writer = csv::Writer::from_writer(Vec::from("\u{feff}".as_bytes()));
     let error = || ApiError {
         code: "file",
         message: "Không tạo được CSV.".into(),
     };
-    writer.write_record(headers).map_err(|_| error())?;
+    // Server column names, not just values, can otherwise be interpreted as formulas.
+    writer
+        .write_record(headers.iter().map(|s| csv_cell(s)))
+        .map_err(|_| error())?;
     for row in rows {
         writer
-            .write_record(row.iter().map(|s| csv_cell(s)))
+            .write_record(row.as_ref().iter().map(|s| csv_cell(s)))
             .map_err(|_| error())?;
     }
     writer.into_inner().map_err(|_| error())
@@ -229,33 +338,42 @@ pub(crate) fn encode(run: &StoredRun, format: Format) -> ApiResult<Vec<u8>> {
                 .enumerate()
                 .map(|(i, row)| pdf_row(row, i + 1, tool))
                 .collect(),
+            lookup_details: if tool == Tool::Lookup {
+                run.rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, row)| {
+                        let fields = &row.record.lookup.as_ref()?.fields;
+                        (!fields.is_empty()).then_some((i + 1, fields))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         });
     }
-    let headers: &[&str] = if tool == Tool::Lookup {
-        &LOOKUP_COLUMNS
+    let (base_headers, columns) = if tool == Tool::Lookup {
+        (
+            LOOKUP_COLUMNS.as_slice(),
+            lookup_columns(&run.rows, format)?,
+        )
     } else {
-        &WORK_COLUMNS
+        (WORK_COLUMNS.as_slice(), Vec::new())
     };
+    let headers: Vec<_> = base_headers
+        .iter()
+        .copied()
+        .chain(columns.iter().map(|column| column.heading.as_str()))
+        .collect();
     let rows = run
         .rows
         .iter()
         .enumerate()
-        .map(|(i, row)| spreadsheet_row(row, i + 1, tool));
+        .map(|(i, row)| spreadsheet_row(row, i + 1, tool, &columns));
     if matches!(format, Format::Xlsx) {
-        return xlsx::encode(title, &metadata, headers, &rows.collect::<Vec<_>>());
+        return xlsx::encode_rows(title, &metadata, &headers, rows);
     }
-    let mut writer = csv::Writer::from_writer(Vec::from("\u{feff}".as_bytes()));
-    let error = || ApiError {
-        code: "file",
-        message: "Không tạo được CSV.".into(),
-    };
-    writer.write_record(headers).map_err(|_| error())?;
-    for row in rows {
-        writer
-            .write_record(row.iter().map(|s| csv_cell(s)))
-            .map_err(|_| error())?;
-    }
-    writer.into_inner().map_err(|_| error())
+    encode_csv(&headers, rows)
 }
 
 #[cfg(test)]
@@ -266,9 +384,8 @@ mod tests {
     use serde_json::json;
     use std::io::Cursor;
 
-    #[test]
-    fn batch_export_routes_three_formats_and_preserves_lookup_columns() {
-        let run = StoredRun {
+    fn lookup_run() -> StoredRun {
+        StoredRun {
             header: RunHeader {
                 id: "fixture".into(), owner: "fixture".into(), tool: Tool::Lookup,
                 source_name: "fixture.csv".into(), source_hash: None, phase: Phase::Finished,
@@ -283,7 +400,12 @@ mod tests {
                 })).unwrap(),
                 state: Mark::Done, message: "=1+1".into(), choice: None,
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn batch_export_routes_three_formats_and_preserves_lookup_columns() {
+        let run = lookup_run();
         for (format, name) in [
             (Format::Csv, "csv"),
             (Format::Xlsx, "xlsx"),
@@ -310,5 +432,64 @@ mod tests {
                 Format::Pdf => assert!(bytes.starts_with(b"%PDF-")),
             }
         }
+    }
+
+    #[test]
+    fn lookup_source_union_preserves_null_column_missing_values_and_formula_safety() {
+        let mut run = lookup_run();
+        run.rows.push(run.rows[0].clone());
+        let first = run.rows[0].record.lookup.as_mut().unwrap();
+        first.fields = [
+            ("=HEADER".to_owned(), "=SUM(1,2)".to_owned()),
+            ("CCCD".to_owned(), "000000000001".to_owned()),
+            ("MaHoSo".to_owned(), "".to_owned()),
+            ("Nguồn: CCCD".to_owned(), "Trùng tên cột".to_owned()),
+        ]
+        .into();
+        first.omitted_fields = 2;
+        run.rows[1].record.lookup.as_mut().unwrap().fields = [
+            ("MaHoSo".to_owned(), "0000042".to_owned()),
+            ("ZCuoi".to_owned(), "Giá trị ô cuối".to_owned()),
+        ]
+        .into();
+        let csv = encode(&run, Format::Csv).unwrap();
+        let mut reader = csv::Reader::from_reader(csv.as_slice());
+        let header = reader.headers().unwrap().clone();
+        assert_eq!(
+            header.iter().skip(10).collect::<Vec<_>>(),
+            [
+                "'=HEADER",
+                "Nguồn: CCCD (2)",
+                "MaHoSo",
+                "Nguồn: CCCD",
+                "ZCuoi"
+            ]
+        );
+        let csv_rows = reader.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(&csv_rows[0][10], "'=SUM(1,2)");
+        assert_eq!(&csv_rows[0][12], "");
+        assert_eq!(&csv_rows[0][14], "");
+        assert!(csv_rows[0][9].contains("2 trường"));
+        assert_eq!(&csv_rows[1][10], "");
+        assert_eq!(&csv_rows[1][12], "0000042");
+        assert_eq!(&csv_rows[1][14], "Giá trị ô cuối");
+
+        let bytes = encode(&run, Format::Xlsx).unwrap();
+        let mut xlsx = Xlsx::new(Cursor::new(bytes)).unwrap();
+        let cells = xlsx.worksheet_range_at(0).unwrap().unwrap();
+        let expected = [
+            "=HEADER",
+            "Nguồn: CCCD (2)",
+            "MaHoSo",
+            "Nguồn: CCCD",
+            "ZCuoi",
+        ];
+        for (offset, value) in expected.iter().enumerate() {
+            assert_eq!(cells.get((2, offset + 10)).unwrap().to_string(), *value);
+        }
+        assert_eq!(cells.get((3, 10)).unwrap().to_string(), "=SUM(1,2)");
+        assert_eq!(cells.get((3, 12)), Some(&calamine::Data::Empty));
+        assert_eq!(cells.get((4, 12)).unwrap().to_string(), "0000042");
+        assert!(xlsx.worksheet_formula("Kết quả").unwrap().is_empty());
     }
 }

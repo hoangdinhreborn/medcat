@@ -152,7 +152,18 @@ async fn lookup_report_aliases_status_and_matching() {
         let mut matched = patient(91, 81, "777", CCCD, 40);
         matched["HoanTat_Display"] = json!("<span class=\"badge-warning\">Chưa hoàn tất</span>");
         matched["HinhThucChiTraKhamSK_ChiTiet"] = json!(5083);
-        Ok(json!({"result":{"items":[matched,patient(92,82,"888",OTHER,40)]}}))
+        matched["SDT"] = json!("0000000123");
+        matched["DiaChiHienTai"] = Value::Null;
+        matched["Ghi chú nghiệp vụ"] = json!("SpO2 < 95%");
+        matched["SoLanKham"] = json!(0);
+        matched["DaXacNhan"] = json!(false);
+        matched["access_token"] = json!("placeholder");
+        matched["Metadata"] = json!({"key":"placeholder"});
+        matched["ThongTin"] = json!("{\"key\":\"placeholder\"}");
+        matched["MoTa"] = json!("x".repeat(1025));
+        let mut other = patient(92, 82, "888", OTHER, 40);
+        other["KhongCungNguoi"] = json!("must not appear");
+        Ok(json!({"result":{"items":[matched,other]}}))
     });
     let mut input = test_input(Tool::Lookup);
     input.list = Some(format!("{CCCD},{CCCD}"));
@@ -166,6 +177,31 @@ async fn lookup_report_aliases_status_and_matching() {
     assert_eq!(report.payment, "Khám theo hợp đồng");
     assert_eq!(report.form_id, "81");
     assert_eq!(report.record_id, "91");
+    assert_eq!(report.fields["SDT"], "0000000123");
+    assert_eq!(report.fields["DiaChiHienTai"], "");
+    assert_eq!(report.fields["Ghi chú nghiệp vụ"], "SpO2 < 95%");
+    assert_eq!(report.fields["SoLanKham"], "0");
+    assert_eq!(report.fields["DaXacNhan"], "false");
+    assert_eq!(report.fields["HoanTat_Display"], "Chưa hoàn tất");
+    for key in [
+        "access_token",
+        "Metadata",
+        "ThongTin",
+        "MoTa",
+        "KhongCungNguoi",
+    ] {
+        assert!(!report.fields.contains_key(key), "{key}");
+    }
+    assert_eq!(report.omitted_fields, 1);
+    let mut old = serde_json::to_value(report).unwrap();
+    let object = old.as_object_mut().unwrap();
+    object.remove("fields");
+    object.remove("omittedFields");
+    assert!(
+        !serde_json::from_value::<LookupResult>(old)
+            .unwrap()
+            .has_details()
+    );
     let calls = gateway.taken();
     assert_eq!(
         calls

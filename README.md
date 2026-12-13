@@ -16,6 +16,10 @@
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
 
+### 01 · Tra cứu
+
+Bấm **Chi tiết** ở dòng khớp CCCD/CMND để xem các trường nghiệp vụ mà báo cáo Medinet trả về. Excel/CSV đưa mỗi trường vào cột riêng, giữ đúng mã cột nguồn; PDF có phụ lục chi tiết. Giá trị `null` hoặc trường không có ở dòng đó để trống. App không truy thêm hồ sơ, tải tệp đính kèm hay xuất dữ liệu phiên. Nếu lô có nhiều cột hoặc trường vượt giới hạn xử lý, app sẽ báo rõ. Lô cũ vẫn xem được bản tóm tắt; chạy tra cứu lại nếu cần lưu các trường mở rộng.
+
 ### Tạo phiếu khám · Bản nháp
 
 Chọn tab **Tạo phiếu**, cạnh **Nơi công tác**. Tải mẫu `.xlsx` có hướng dẫn, rồi nhập Excel hoặc CSV cho mẫu `mauphieudk`. App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Ở cột **Xã/Phường**, nhập tên đầy đủ hoặc ID Medinet nếu đã biết. Ví dụ: **Tỉnh Tuyên Quang** (`5`) và **Xã Yên Cường** (`351`). Bấm **Đối chiếu Xã/Phường** để kiểm tra theo tỉnh; app không gửi thông tin người khám và không tự sửa tệp Excel. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.

@@ -37,6 +37,7 @@ const bridge: DesktopApi = {
   preview: input => call('preview', input), choose: input => call('choose', input), start: input => call('start', input), stop: input => call('stop', input),
   restore: input => call('restore', input), discard: input => call('discard', input), reconcile: input => call('reconcile', input), exportReport: input => call('exportReport', input),
   history: () => call('history'), historyDetails: input => call('historyDetails', input),
+  lookupDetails: input => call('lookupDetails', input),
   downloadTemplate: input => call('downloadTemplate', input),
   onChange(callback) {
     let closed = false;
