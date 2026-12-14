@@ -181,6 +181,12 @@ progress::-moz-progress-bar { background: var(--primary); }
 #history-toggle[aria-expanded='true'] { background: var(--primary-mist); color: var(--primary-dark); }
 #history-alert { margin-bottom: var(--x16); }
 .history-runs { display: grid; gap: var(--x12); }
+.history-section-switch { margin-bottom: var(--x16); }
+.history-section-switch .btn[aria-pressed='true'] { background: var(--primary-mist); border-color: transparent; color: var(--primary-dark); }
+.history-snapshots { padding: var(--x16); }
+.history-snapshot-entry { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--x12); align-items: center; padding: var(--x12); border-bottom: 1px solid var(--quiet); }
+.history-snapshot-entry > div:first-child { display: grid; gap: var(--x4); min-width: 0; overflow-wrap: anywhere; }
+#history-snapshots-retry { justify-self: start; }
 .history-list { display: grid; gap: var(--x8); padding: 0; margin: 0; list-style: none; }
 .history-entry { width: 100%; display: grid; gap: var(--x4); padding: var(--x12); text-align: start; border: 0; border-radius: var(--radius-lg); background: var(--canvas); overflow-wrap: anywhere; }
 .history-entry:hover { background: var(--quiet); }

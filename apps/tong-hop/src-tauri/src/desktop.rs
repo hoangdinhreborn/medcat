@@ -75,6 +75,11 @@ struct JobId {
     job_id: String,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotId {
+    id: String,
+}
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Choice {
     job_id: String,
@@ -350,6 +355,28 @@ async fn medinet(
                 jobs.admin_details(exact_id(&x.job_id)?, exact_id(&x.row_id)?, &x.candidate_id)
                     .await?,
             );
+        }
+        "listAdminSnapshots" => {
+            let owner = jobs.account_key()?;
+            let controller = jobs.clone();
+            let items = tokio::task::spawn_blocking(move || controller.list_admin_snapshots())
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            if jobs.account_key()? != owner {
+                return Err(ApiError::new("cancelled"));
+            }
+            return value(items);
+        }
+        "getAdminSnapshot" => {
+            let x: SnapshotId = decode(payload)?;
+            let item = jobs.get_admin_snapshot(exact_id(&x.id)?)?;
+            return value(json!({"id":item.info.id,"savedAt":item.info.saved_at,
+                "label":item.info.label,"sourceName":item.info.source_name,
+                "groups":item.details.groups}));
+        }
+        "deleteAdminSnapshot" => {
+            let x: SnapshotId = decode(payload)?;
+            jobs.delete_admin_snapshot(exact_id(&x.id)?)?;
         }
         "historyDetails" => {
             let x: JobId = decode(payload)?;

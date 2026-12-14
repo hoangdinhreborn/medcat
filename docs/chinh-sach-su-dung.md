@@ -11,7 +11,7 @@ Từ phiên bản 3.0.12, bản phát hành MedCat đọc thông tin bản mới
 
 Bản thử v3.0.13 không gọi dịch vụ kích hoạt. Chỉ ở các bản có bật cấp phép, app gửi mã kích hoạt hoặc token giấy phép MedCat và một mã thiết bị ngẫu nhiên tới dịch vụ cấp phép. Dịch vụ này không nhận tên, CCCD, hồ sơ khám, mật khẩu hoặc token Medinet.
 
-Trong mục Chỉnh hành chính, phần **Thông tin hành chính** chỉ đọc phiếu đã chọn khi người dùng bấm xem. Phần chi tiết bổ sung không được đưa vào lịch sử lô hoặc tệp xuất. Chỉ đối chiếu hồ sơ thuộc phạm vi được giao.
+Trong mục Chỉnh hành chính, phần **Thông tin hành chính** chỉ đọc phiếu đã chọn khi người dùng bấm xem. Sau khi xác minh, app lưu bản đối chiếu tại thời điểm đọc, mã hóa cục bộ bằng DPAPI và tách theo tài khoản Medinet, kể cả nếu không chạy lô. Chỉ tài khoản đã xem có thể mở hoặc xóa từng bản trong lịch sử. Không gửi bản lưu đi hoặc đưa vào tệp xuất. Chỉ đối chiếu hồ sơ thuộc phạm vi được giao và xóa bản lưu khi hết nhu cầu theo quy định của đơn vị.
 
 Nếu người dùng bật **Giữ đăng nhập trên máy này**, app lưu mã gia hạn phiên và thông tin gắn phiên với tài khoản/thiết bị, mã hóa cục bộ bằng DPAPI theo tài khoản Windows. Không lưu mật khẩu, access token hoặc cookie. Chỉ bật trên tài khoản Windows cá nhân. Đăng xuất sẽ xóa phiên đã lưu; đóng cửa sổ thì không xóa nếu đã bật tùy chọn.
 

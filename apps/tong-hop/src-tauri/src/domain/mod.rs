@@ -101,21 +101,24 @@ pub struct LookupDetails {
     pub omitted_fields: usize,
 }
 
-/// Ephemeral details read from the current administrative form. Not stored in checkpoints.
-#[derive(Serialize)]
+/// Verified administrative fields, separate from the checkpoint and export models.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdminDetails {
     pub groups: Vec<AdminDetailGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct AdminDetailGroup {
-    pub title: &'static str,
+    pub title: String,
     pub fields: Vec<AdminDetailField>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct AdminDetailField {
-    pub label: &'static str,
+    pub label: String,
     pub value: Option<String>,
 }
 

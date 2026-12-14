@@ -1,5 +1,6 @@
-//! Durable per-account workbook and run storage. Only DPAPI ciphertext is bound to
-//! SQLite for workbook bytes, run headers and clinical rows.
+//! Durable per-account workbook, run and administrative snapshot storage. Only DPAPI
+//! ciphertext is bound to SQLite for workbook bytes, run headers, clinical rows and
+//! snapshot labels or details. Snapshot history is independent of the run lifecycle.
 
 use std::{
     fs,
@@ -14,8 +15,9 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
+    domain::AdminDetails,
     medinet::{ApiError, ApiResult},
-    models::{RunHeader, RunRow, StoredRun},
+    models::{AdminSnapshot, AdminSnapshotInfo, RunHeader, RunRow, StoredRun},
 };
 
 const MAX_SOURCE: usize = 12 * 1024 * 1024;
@@ -23,6 +25,10 @@ const MAX_HEADER: usize = 1024 * 1024;
 const MAX_ROW: usize = 2 * 1024 * 1024;
 const MAX_TOTAL_ROWS_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ROWS: usize = 10_000;
+// At most this many distinct selections per account. Never silently evict snapshots.
+const MAX_ADMIN_SNAPSHOTS: i64 = 5_000;
+const MAX_ADMIN_METADATA: usize = 24 * 1024;
+const MAX_ADMIN_DETAILS: usize = 256 * 1024;
 const DPAPI_OVERHEAD: usize = 64 * 1024;
 const SQLITE_APPLICATION_ID: i32 = 0x4d54_4850; // MTHP
 
@@ -94,6 +100,17 @@ impl Store {
                    PRIMARY KEY (owner, id, ordinal),
                    FOREIGN KEY (owner, id) REFERENCES runs(owner, id) ON DELETE CASCADE
                  ) STRICT;
+                 CREATE TABLE IF NOT EXISTS admin_snapshots (
+                   owner TEXT NOT NULL,
+                   id TEXT NOT NULL,
+                   selection TEXT NOT NULL,
+                   saved_us INTEGER NOT NULL CHECK (saved_us >= 0),
+                   metadata BLOB NOT NULL,
+                   body BLOB NOT NULL,
+                   PRIMARY KEY (owner, id),
+                   UNIQUE (owner, selection)
+                 ) STRICT;
+                 CREATE INDEX IF NOT EXISTS admin_snapshots_order ON admin_snapshots(owner, saved_us DESC, id DESC);
                  PRAGMA application_id = {SQLITE_APPLICATION_ID};
                  PRAGMA user_version = 1;
                  COMMIT;"
@@ -325,9 +342,208 @@ impl Store {
         Ok(entries)
     }
 
+    /// Keep only the newest verified copy for this selection. At the per-account
+    /// limit, existing copies may still be refreshed but new ones require deletion first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_admin_snapshot(
+        &self,
+        owner: &str,
+        job_id: &str,
+        row_id: &str,
+        candidate_id: &str,
+        candidate_label: &str,
+        source_name: &str,
+        details: &AdminDetails,
+    ) -> ApiResult<AdminSnapshotInfo> {
+        check_owner(owner)?;
+        check_id(job_id)?;
+        check_id(row_id)?;
+        if candidate_id.is_empty()
+            || candidate_id.len() > 128
+            || !candidate_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_'))
+            || candidate_label.len() > 2048
+            || source_name.len() > 2048
+        {
+            return Err(invalid("Thông tin bản lưu hành chính không hợp lệ."));
+        }
+        let selection = admin_selection(job_id, row_id, candidate_id);
+        let mut connection = self.lock()?;
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| storage())?;
+        let previous: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT id,saved_us FROM admin_snapshots WHERE owner = ?1 AND selection = ?2",
+                params![owner, selection],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| storage())?;
+        let (id, saved_us) = if let Some((id, previous_us)) = previous {
+            check_id(&id).map_err(|_| storage())?;
+            (
+                id,
+                modified_us().max(previous_us.checked_add(1).ok_or_else(storage)?),
+            )
+        } else {
+            let count: i64 = tx
+                .query_row(
+                    "SELECT count(*) FROM admin_snapshots WHERE owner = ?1",
+                    params![owner],
+                    |row| row.get(0),
+                )
+                .map_err(|_| storage())?;
+            if count >= MAX_ADMIN_SNAPSHOTS {
+                return Err(ApiError {
+                    code: "snapshot-limit",
+                    message: "Đã có 5.000 bản lưu hành chính. Hãy xóa một bản lưu trước khi lưu phiếu mới.".into(),
+                });
+            }
+            (Uuid::new_v4().to_string(), modified_us())
+        };
+        let info = AdminSnapshotInfo {
+            id,
+            saved_at: saved_us / 1000,
+            label: candidate_label.into(),
+            source_name: source_name.into(),
+        };
+        let key = admin_snapshot_key(&info.id, &selection, saved_us)?;
+        let metadata = seal(
+            &info,
+            "admin-snapshot-meta",
+            owner,
+            &key,
+            None,
+            MAX_ADMIN_METADATA,
+        )?;
+        let body = seal(
+            &details.groups,
+            "admin-snapshot-details",
+            owner,
+            &key,
+            None,
+            MAX_ADMIN_DETAILS,
+        )?;
+        tx.execute(
+            "INSERT INTO admin_snapshots(owner,id,selection,saved_us,metadata,body)
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(owner,id) DO UPDATE SET saved_us = excluded.saved_us,
+                 metadata = excluded.metadata, body = excluded.body",
+            params![owner, info.id, selection, saved_us, metadata, body],
+        )
+        .map_err(|_| storage())?;
+        tx.commit().map_err(|_| storage())?;
+        Ok(info)
+    }
+
+    /// Open only compact encrypted metadata; never read form payloads for listing.
+    pub fn list_admin_snapshots(&self, owner: &str) -> ApiResult<Vec<AdminSnapshotInfo>> {
+        check_owner(owner)?;
+        let connection = self.lock()?;
+        let mut query = connection
+            .prepare(
+                "SELECT id,selection,saved_us,metadata FROM admin_snapshots
+             WHERE owner = ?1 ORDER BY saved_us DESC,id DESC LIMIT ?2",
+            )
+            .map_err(|_| storage())?;
+        let mut rows = query
+            .query(params![owner, MAX_ADMIN_SNAPSHOTS + 1])
+            .map_err(|_| storage())?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next().map_err(|_| storage())? {
+            if entries.len() >= MAX_ADMIN_SNAPSHOTS as usize {
+                return Err(storage());
+            }
+            entries.push(read_admin_snapshot_info(row, owner)?.0);
+        }
+        Ok(entries)
+    }
+
+    pub fn load_admin_snapshot(&self, owner: &str, id: &str) -> ApiResult<Option<AdminSnapshot>> {
+        check_owner(owner)?;
+        check_id(id)?;
+        let connection = self.lock()?;
+        let mut query = connection.prepare(
+            "SELECT id,selection,saved_us,metadata,body FROM admin_snapshots WHERE owner = ?1 AND id = ?2",
+        ).map_err(|_| storage())?;
+        let mut rows = query.query(params![owner, id]).map_err(|_| storage())?;
+        let Some(row) = rows.next().map_err(|_| storage())? else {
+            return Ok(None);
+        };
+        let (info, key) = read_admin_snapshot_info(row, owner)?;
+        let groups = unseal(
+            blob(row, 4, MAX_ADMIN_DETAILS)?,
+            "admin-snapshot-details",
+            owner,
+            &key,
+            None,
+            MAX_ADMIN_DETAILS,
+        )?;
+        Ok(Some(AdminSnapshot {
+            info,
+            details: AdminDetails {
+                groups,
+                saved_at: None,
+            },
+        }))
+    }
+
+    /// Delete just this local copy. Does not change run history or the source workbook.
+    pub fn delete_admin_snapshot(&self, owner: &str, id: &str) -> ApiResult<bool> {
+        check_owner(owner)?;
+        check_id(id)?;
+        self.lock()?
+            .execute(
+                "DELETE FROM admin_snapshots WHERE owner = ?1 AND id = ?2",
+                params![owner, id],
+            )
+            .map(|changed| changed == 1)
+            .map_err(|_| storage())
+    }
+
     fn lock(&self) -> ApiResult<MutexGuard<'_, Connection>> {
         self.connection.lock().map_err(|_| storage())
     }
+}
+
+fn admin_selection(job_id: &str, row_id: &str, candidate_id: &str) -> String {
+    // The candidate identifier includes Medinet record identifiers; store only a
+    // digest tied to the two random local UUIDs, never the raw candidate key.
+    let mut hash = Sha256::new();
+    for field in ["admin-selection-v1", job_id, row_id, candidate_id] {
+        hash.update(field.as_bytes());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn admin_snapshot_key(id: &str, selection: &str, saved_us: i64) -> ApiResult<String> {
+    check_id(id).map_err(|_| storage())?;
+    if !valid_hash(selection) || saved_us < 0 {
+        return Err(storage());
+    }
+    Ok(format!("{id}:{selection}:{saved_us}"))
+}
+
+fn read_admin_snapshot_info(row: &Row<'_>, owner: &str) -> ApiResult<(AdminSnapshotInfo, String)> {
+    let id: String = row.get(0).map_err(|_| storage())?;
+    let selection: String = row.get(1).map_err(|_| storage())?;
+    let saved_us: i64 = row.get(2).map_err(|_| storage())?;
+    let key = admin_snapshot_key(&id, &selection, saved_us)?;
+    let info: AdminSnapshotInfo = unseal(
+        blob(row, 3, MAX_ADMIN_METADATA)?,
+        "admin-snapshot-meta",
+        owner,
+        &key,
+        None,
+        MAX_ADMIN_METADATA,
+    )?;
+    if info.id != id || info.saved_at != saved_us / 1000 {
+        return Err(storage());
+    }
+    Ok((info, key))
 }
 
 fn update_header(connection: &Connection, owner: &str, id: &str, body: &[u8]) -> ApiResult<()> {
@@ -727,6 +943,191 @@ mod tests {
         assert!(account_history.iter().any(|h| h.id == first));
         assert!(account_history.iter().any(|h| h.id == next));
         check_at_rest(&file, &[PATIENT.as_bytes(), WORKBOOK.as_bytes(), SOURCE]);
+    }
+
+    fn admin_fixture(marker: &str) -> AdminDetails {
+        serde_json::from_value(
+            json!({"groups":[{"title":"Synthetic admin details","fields":[
+                {"label":"Synthetic field","value":marker},{"label":"Absent value","value":null}
+            ]}]}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn snapshots_are_independent_owner_bound_encrypted_and_replace_only_the_exact_selection() {
+        const OLD: &str = "old-secret-administrative-payload";
+        const NEW: &str = "new-secret-administrative-payload";
+        const FIRST: &str = "m4:999999999991:999999999992";
+        const SECOND: &str = "m4:999999999991:999999999993";
+        let temp = tempdir().unwrap();
+        let file = temp.path().join("jobs.sqlite3");
+        let a = fingerprint(b"account-a");
+        let b = fingerprint(b"account-b");
+        let job = Uuid::new_v4().to_string();
+        let row = Uuid::new_v4().to_string();
+        let (saved, sibling) = {
+            let store = Store::open(&file).unwrap();
+            let first = store
+                .save_admin_snapshot(
+                    &a,
+                    &job,
+                    &row,
+                    FIRST,
+                    PATIENT,
+                    WORKBOOK,
+                    &admin_fixture(OLD),
+                )
+                .unwrap();
+            let sibling = store
+                .save_admin_snapshot(
+                    &a,
+                    &job,
+                    &row,
+                    SECOND,
+                    "Other synthetic form",
+                    "",
+                    &admin_fixture(OLD),
+                )
+                .unwrap();
+            let saved = store
+                .save_admin_snapshot(
+                    &a,
+                    &job,
+                    &row,
+                    FIRST,
+                    PATIENT,
+                    WORKBOOK,
+                    &admin_fixture(NEW),
+                )
+                .unwrap();
+            let foreign = store
+                .save_admin_snapshot(
+                    &b,
+                    &job,
+                    &row,
+                    FIRST,
+                    PATIENT,
+                    WORKBOOK,
+                    &admin_fixture(OLD),
+                )
+                .unwrap();
+            assert_eq!(saved.id, first.id);
+            assert!(saved.saved_at >= first.saved_at);
+            assert_ne!(saved.id, sibling.id);
+            assert_ne!(saved.id, foreign.id);
+            assert!(store.load_run(&a, &job).unwrap().is_none());
+            assert!(store.load_admin_snapshot(&b, &saved.id).unwrap().is_none());
+            assert!(!store.delete_admin_snapshot(&b, &saved.id).unwrap());
+            assert_eq!(store.list_admin_snapshots(&b).unwrap().len(), 1);
+            check_at_rest(
+                &file,
+                &[
+                    OLD.as_bytes(),
+                    NEW.as_bytes(),
+                    PATIENT.as_bytes(),
+                    WORKBOOK.as_bytes(),
+                    FIRST.as_bytes(),
+                ],
+            );
+            (saved, sibling)
+        };
+        let store = Store::open(&file).unwrap();
+        let listed = store.list_admin_snapshots(&a).unwrap();
+        assert_eq!(listed.len(), 2);
+        let listed = listed.iter().find(|item| item.id == saved.id).unwrap();
+        assert_eq!(listed.label, PATIENT);
+        assert_eq!(listed.source_name, WORKBOOK);
+        assert_eq!(listed.saved_at, saved.saved_at);
+        let metadata = serde_json::to_value(listed).unwrap();
+        assert_eq!(metadata["label"], PATIENT);
+        assert!(metadata.get("groups").is_none());
+        let opened = store.load_admin_snapshot(&a, &saved.id).unwrap().unwrap();
+        assert_eq!(
+            opened.details.groups[0].fields[0].value.as_deref(),
+            Some(NEW)
+        );
+        assert_eq!(opened.details.groups[0].fields[1].value, None);
+        // Simulate a damaged form payload: metadata listing must not read or decrypt it.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE admin_snapshots SET body = X'00' WHERE owner = ?1 AND id = ?2",
+                params![a, saved.id],
+            )
+            .unwrap();
+        assert_eq!(store.list_admin_snapshots(&a).unwrap().len(), 2);
+        assert!(store.load_admin_snapshot(&a, &saved.id).is_err());
+        let run = make_run(&a, &job);
+        store.create_run(&run.header, &run.rows).unwrap();
+        assert!(store.delete_admin_snapshot(&a, &saved.id).unwrap());
+        assert!(!store.delete_admin_snapshot(&a, &saved.id).unwrap());
+        assert!(store.load_run(&a, &job).unwrap().is_some());
+        assert!(
+            store
+                .load_admin_snapshot(&a, &sibling.id)
+                .unwrap()
+                .is_some()
+        );
+        check_at_rest(
+            &file,
+            &[
+                OLD.as_bytes(),
+                NEW.as_bytes(),
+                PATIENT.as_bytes(),
+                WORKBOOK.as_bytes(),
+                FIRST.as_bytes(),
+            ],
+        );
+    }
+
+    #[test]
+    fn snapshot_limit_rejects_new_entries_without_evicting_and_permits_replacement() {
+        let temp = tempdir().unwrap();
+        let store = Store::open(&temp.path().join("jobs.sqlite3")).unwrap();
+        let owner = fingerprint(b"account-a");
+        let other = fingerprint(b"account-b");
+        let job = Uuid::new_v4().to_string();
+        let row = Uuid::new_v4().to_string();
+        let details = admin_fixture("fixture");
+        let first = store
+            .save_admin_snapshot(&owner, &job, &row, "m3:1:2", "Form", "", &details)
+            .unwrap();
+        // Fill capacity without thousands of DPAPI requests. These placeholder
+        // records are not valid to load; only the count is being exercised here.
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n < ?2)
+             INSERT INTO admin_snapshots(owner,id,selection,saved_us,metadata,body)
+             SELECT ?1, 'fixture-'||n, 'fixture-'||n, 0, X'01', X'01' FROM nums",
+                params![owner, MAX_ADMIN_SNAPSHOTS - 1],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .save_admin_snapshot(&owner, &job, &row, "m3:1:3", "Form", "", &details)
+                .unwrap_err()
+                .code,
+            "snapshot-limit"
+        );
+        let refreshed = store
+            .save_admin_snapshot(&owner, &job, &row, "m3:1:2", "Refreshed", "", &details)
+            .unwrap();
+        assert_eq!(refreshed.id, first.id);
+        assert!(
+            store
+                .save_admin_snapshot(&other, &job, &row, "m3:1:2", "Form", "", &details)
+                .is_ok()
+        );
+        assert!(store.delete_admin_snapshot(&owner, &first.id).unwrap());
+        assert!(
+            store
+                .save_admin_snapshot(&owner, &job, &row, "m3:1:3", "Form", "", &details)
+                .is_ok()
+        );
     }
 
     #[test]

@@ -47,6 +47,8 @@ const bridge: DesktopApi = {
   restore: input => call('restore', input), discard: input => call('discard', input), reconcile: input => call('reconcile', input), exportReport: input => call('exportReport', input),
   history: () => call('history'), historyDetails: input => call('historyDetails', input),
   lookupDetails: input => call('lookupDetails', input), adminDetails: input => call('adminDetails', input),
+  listAdminSnapshots: () => call('listAdminSnapshots'), getAdminSnapshot: input => call('getAdminSnapshot', input),
+  deleteAdminSnapshot: input => call('deleteAdminSnapshot', input),
   downloadTemplate: input => call('downloadTemplate', input),
   onChange(callback) {
     let closed = false;

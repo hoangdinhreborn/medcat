@@ -220,6 +220,25 @@ pub struct HistoryInfo {
     pub count: Counts,
     pub resumable: bool,
 }
+/// Compact history entry. Supplemental form fields are not loaded with this list.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdminSnapshotInfo {
+    pub id: String,
+    pub saved_at: i64,
+    pub label: String,
+    pub source_name: String,
+}
+
+/// Explicitly opened local copy of one verified administrative form.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminSnapshot {
+    #[serde(flatten)]
+    pub info: AdminSnapshotInfo,
+    pub details: crate::domain::AdminDetails,
+}
+
 #[derive(Serialize)]
 pub struct Snapshot {
     pub session: SessionStatus,

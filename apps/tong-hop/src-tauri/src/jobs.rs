@@ -1192,7 +1192,63 @@ impl Controller {
         {
             return Err(ApiError::new("cancelled"));
         }
-        outcome
+        let mut details = outcome?;
+        let run = state
+            .live
+            .get(&Tool::Workplace)
+            .ok_or_else(|| ApiError::new("cancelled"))?;
+        let label = row
+            .candidates
+            .iter()
+            .find(|c| c.id == candidate_id)
+            .map(|c| c.label.as_str())
+            .ok_or_else(|| ApiError::new("cancelled"))?;
+        let saved = self.store.save_admin_snapshot(
+            &owner,
+            job_id,
+            row_id,
+            candidate_id,
+            label,
+            &run.header.source_name,
+            &details,
+        )?;
+        details.saved_at = Some(saved.saved_at);
+        Ok(details)
+    }
+
+    pub fn list_admin_snapshots(&self) -> ApiResult<Vec<AdminSnapshotInfo>> {
+        let (owner, epoch) = {
+            let state = self.state();
+            (
+                self.owner(&state)?,
+                self.account_epoch.load(Ordering::Acquire),
+            )
+        };
+        let items = self.store.list_admin_snapshots(&owner)?;
+        let state = self.state();
+        if self.account_epoch.load(Ordering::Acquire) != epoch
+            || self.owner(&state).as_ref().ok() != Some(&owner)
+        {
+            return Err(ApiError::new("cancelled"));
+        }
+        Ok(items)
+    }
+
+    pub fn get_admin_snapshot(&self, id: &str) -> ApiResult<AdminSnapshot> {
+        let state = self.state();
+        let owner = self.owner(&state)?;
+        self.store
+            .load_admin_snapshot(&owner, id)?
+            .ok_or_else(|| bad("Không tìm thấy bản đối chiếu của tài khoản này."))
+    }
+
+    pub fn delete_admin_snapshot(&self, id: &str) -> ApiResult<()> {
+        let state = self.state();
+        let owner = self.owner(&state)?;
+        if !self.store.delete_admin_snapshot(&owner, id)? {
+            return Err(bad("Không tìm thấy bản đối chiếu của tài khoản này."));
+        }
+        Ok(())
     }
 
     pub fn lookup_details(
@@ -1246,6 +1302,7 @@ mod admin_detail_tests {
     const CCCD: &str = "001201012345";
     const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const JOB: &str = "f8d495c5-b4bb-49d1-8d4c-cf115356502b";
+    const ROW: &str = "f9d495c5-b4bb-49d1-8d4c-cf115356502b";
     const FIRST: &str = "m3:91:81";
     const SECOND: &str = "m3:92:82";
 
@@ -1313,7 +1370,7 @@ mod admin_detail_tests {
         let mut state = jobs.state();
         state.owner = Some(OWNER.into());
         let record: domain::PreparedRow = serde_json::from_value(json!({
-            "id":"row", "label":"Hồ sơ giả", "detail":"", "state":"ready", "message":"",
+            "id":ROW, "label":"Hồ sơ giả", "detail":"", "state":"ready", "message":"",
             "candidates":[{"id":FIRST,"label":"Phiếu giả"}],
             "operation":{"type":"workplace","workplace":2648},
             "targets":[{"sample":"m3","record_id":91,"form_id":81,"cd_id":"777", "name":"Hồ sơ giả",
@@ -1347,7 +1404,7 @@ mod admin_detail_tests {
         let licensed = Arc::new(AtomicBool::new(false));
         let (_base, jobs) = controller(api.clone(), licensed.clone());
         assert_eq!(
-            jobs.admin_details(JOB, "row", FIRST)
+            jobs.admin_details(JOB, ROW, FIRST)
                 .await
                 .err()
                 .unwrap()
@@ -1355,21 +1412,21 @@ mod admin_detail_tests {
             "license-required"
         );
         licensed.store(true, Ordering::Release);
-        assert!(jobs.admin_details("wrong", "row", FIRST).await.is_err());
+        assert!(jobs.admin_details("wrong", ROW, FIRST).await.is_err());
         assert!(jobs.admin_details(JOB, "wrong", FIRST).await.is_err());
-        assert!(jobs.admin_details(JOB, "row", SECOND).await.is_err());
+        assert!(jobs.admin_details(JOB, ROW, SECOND).await.is_err());
         {
             let mut state = jobs.state();
             state.live.get_mut(&Tool::Workplace).unwrap().header.phase = Phase::Finished;
         }
-        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_err());
+        assert!(jobs.admin_details(JOB, ROW, FIRST).await.is_err());
         {
             let mut state = jobs.state();
             let run = state.live.get_mut(&Tool::Workplace).unwrap();
             run.header.phase = Phase::Review;
             run.header.owner = "not-owner".into();
         }
-        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_err());
+        assert!(jobs.admin_details(JOB, ROW, FIRST).await.is_err());
         {
             let mut state = jobs.state();
             let run = state.live.get_mut(&Tool::Workplace).unwrap();
@@ -1379,13 +1436,28 @@ mod admin_detail_tests {
                 label: "Phiếu khác".into(),
             });
         }
-        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_err());
+        assert!(jobs.admin_details(JOB, ROW, FIRST).await.is_err());
         assert_eq!(api.requests.load(Ordering::Acquire), 0);
-        jobs.choose(JOB, "row", FIRST).unwrap();
-        assert!(jobs.admin_details(JOB, "row", SECOND).await.is_err());
-        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_ok());
+        jobs.choose(JOB, ROW, FIRST).unwrap();
+        assert!(jobs.admin_details(JOB, ROW, SECOND).await.is_err());
+        let read = jobs.admin_details(JOB, ROW, FIRST).await.unwrap();
         assert_eq!(api.requests.load(Ordering::Acquire), 1);
         assert!(jobs.store.load_run(OWNER, JOB).unwrap().is_none());
+        let items = jobs.list_admin_snapshots().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(read.saved_at, Some(items[0].saved_at));
+        let id = &items[0].id;
+        assert!(
+            !jobs
+                .get_admin_snapshot(id)
+                .unwrap()
+                .details
+                .groups
+                .is_empty()
+        );
+        jobs.delete_admin_snapshot(id).unwrap();
+        assert!(jobs.list_admin_snapshots().unwrap().is_empty());
+        assert_eq!(api.requests.load(Ordering::Acquire), 1);
     }
 
     #[tokio::test]
@@ -1395,13 +1467,12 @@ mod admin_detail_tests {
             api.hold.store(true, Ordering::Release);
             let (_base, jobs) = controller(api.clone(), Arc::new(AtomicBool::new(true)));
             let calling = jobs.clone();
-            let request =
-                tokio::spawn(async move { calling.admin_details(JOB, "row", FIRST).await });
+            let request = tokio::spawn(async move { calling.admin_details(JOB, ROW, FIRST).await });
             tokio::time::timeout(Duration::from_secs(3), api.reading.notified())
                 .await
                 .unwrap();
             assert_eq!(
-                jobs.admin_details(JOB, "row", FIRST)
+                jobs.admin_details(JOB, ROW, FIRST)
                     .await
                     .err()
                     .unwrap()
@@ -1427,6 +1498,7 @@ mod admin_detail_tests {
                 .unwrap();
             assert_eq!(outcome.err().unwrap().code, "cancelled");
             assert_eq!(api.requests.load(Ordering::Acquire), 1);
+            assert!(jobs.list_admin_snapshots().unwrap().is_empty());
         }
     }
 }

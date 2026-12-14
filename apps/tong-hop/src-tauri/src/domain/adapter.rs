@@ -1300,8 +1300,14 @@ fn admin_detail_view(
             .and_then(|value| date(&value))
             .map(|date| date.format("%d/%m/%Y").to_string())
     };
-    let field = |label, value| AdminDetailField { label, value };
-    let group = |title, fields| AdminDetailGroup { title, fields };
+    let field = |label: &str, value| AdminDetailField {
+        label: label.into(),
+        value,
+    };
+    let group = |title: &str, fields| AdminDetailGroup {
+        title: title.into(),
+        fields,
+    };
     let payment = if sample == Sample::M4 {
         catalogs::PAYMENT_M4
     } else {
@@ -1321,6 +1327,7 @@ fn admin_detail_view(
         .map(|has_card| if has_card { "Có" } else { "Không" }.to_owned())
         .or_else(|| value(&["TheBHYT"]));
     AdminDetails {
+        saved_at: None,
         groups: vec![
             group(
                 "Định danh",

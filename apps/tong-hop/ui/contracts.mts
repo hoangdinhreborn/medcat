@@ -6,7 +6,9 @@ export type CandidateComparison = {candidateId: string; changes: {field: string;
 export type PreflightIssue = {line: number | null; severity: 'error' | 'warning'; message: string; source: 'file' | 'list'};
 export type Preflight = {totalRows: number; validRows: number; skippedRows: number; errorCount: number; warningCount: number; issues: PreflightIssue[]; valid: boolean; issuesTruncated: boolean};
 export type LookupDetails = { fields: Record<string, string>; omittedFields: number };
-export type AdminDetails = { groups: {title: string; fields: {label: string; value: string | null}[]}[] };
+export type AdminDetails = { groups: {title: string; fields: {label: string; value: string | null}[]}[]; savedAt?: number };
+export type AdminSnapshotInfo = { id: string; savedAt: number; label: string; sourceName: string };
+export type AdminSnapshot = AdminSnapshotInfo & Pick<AdminDetails, 'groups'>;
 export type AdminDetailsInput = { jobId: string; rowId: string; candidateId: string };
 export type RowView = {
   id: string; label: string; detail: string;
@@ -73,6 +75,9 @@ export type DesktopApi = {
   historyDetails(input: { jobId: string }): Promise<Result<JobView>>;
   lookupDetails(input: { jobId: string; rowId: string }): Promise<Result<LookupDetails>>;
   adminDetails(input: AdminDetailsInput): Promise<Result<AdminDetails>>;
+  listAdminSnapshots(): Promise<Result<AdminSnapshotInfo[]>>;
+  getAdminSnapshot(input: {id: string}): Promise<Result<AdminSnapshot>>;
+  deleteAdminSnapshot(input: {id: string}): Promise<Result<void>>;
   onChange(callback: (snapshot: Snapshot) => void): () => void;
 };
 export type Action = Exclude<keyof DesktopApi, 'onChange' | 'onUpdateProgress' | 'onLicenseChange'>;

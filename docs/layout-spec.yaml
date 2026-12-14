@@ -101,6 +101,22 @@ regions:
           - { el: data-table, columns: [line, record, status, note], max_columns: 4 }
           - { el: button, shape: ghost, intent: neutral, action: open(lookup_details), when: row.has_lookup_details, placement: row_note }
           - { el: button, shape: filled, intent: primary, action: open_saved_run_for_review }
+      admin_snapshot_history:
+        direction: stack
+        gap: 12
+        data_source: account.local_admin_snapshots
+        placement: run_history_section_switch
+        states:
+          loading: { type: status, message: Đang tải các bản đối chiếu trên máy }
+          empty: { message: Chưa có bản đối chiếu }
+          error: { message: Chưa tải được bản đối chiếu trên máy }
+        children:
+          - { el: button, shape: outline, intent: neutral, action: switch_history_section, selected: aria_pressed }
+          - { el: text, role: body-m, bind: snapshot.before_write_local_no_export }
+          - { el: field, shape: outline, intent: neutral, action: filter_snapshots }
+          - { el: list, shape: ghost, intent: neutral, bind: snapshot.label_time_source, page_size: 20 }
+          - { el: button, shape: outline, intent: neutral, action: open(saved_admin_snapshot) }
+          - { el: button, shape: ghost, intent: destroy, action: open(delete_admin_snapshot) }
       intake_draft:
         direction: grid
         columns: 'minmax(280px, 340px) minmax(0, 1fr)'
@@ -149,15 +165,36 @@ overlays:
     scroll_owner: body
     triggers: [selected_live_workplace_review_row]
     data_source: admin_details_by_job_row_and_candidate
-    persistence: none
+    persistence: local_snapshot_on_success
     states:
       loading: { type: skeleton, mirror: true, delay_ms: 200, animation: pulse }
       empty: { message: Không có trường thông tin hành chính để hiển thị }
       error: { message: Không đọc được thông tin hành chính }
     children:
       - { el: text, role: body-m, bind: admin_details.selected_candidate }
-      - { el: data-table, columns: [field, value], max_columns: 2, group_by: section, empty_value: blank }
+      - { el: text, role: body-m, bind: admin_details.saved_at_and_history_location }
+      - { el: data-table, columns: [field, value], max_columns: 2, group_by: section, empty_value: Chưa có dữ liệu }
       - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
+  saved_admin_snapshot:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [view_admin_snapshot]
+    data_source: owner_local_admin_snapshot
+    children:
+      - { el: text, role: body-m, bind: snapshot.label_time_source }
+      - { el: text, role: body-m, bind: snapshot.before_write_local_no_export }
+      - { el: data-table, columns: [field, saved_value], max_columns: 2, group_by: section, empty_value: Chưa có dữ liệu }
+      - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
+  delete_admin_snapshot:
+    type: dialog
+    layer: 3
+    placement: center
+    triggers: [delete_admin_snapshot]
+    children:
+      - { el: text, role: body-m, bind: snapshot.delete_local_only_irreversible }
+      - { el: button, shape: ghost, intent: neutral, action: cancel, autofocus: true }
+      - { el: button, shape: ghost, intent: destroy, action: delete_saved_copy }
   comparison:
     type: dialog
     layer: 3

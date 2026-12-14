@@ -26,7 +26,7 @@ Dán danh sách CCCD/CMND và chọn **Nơi công tác**, **Hình thức khám**
 
 Mặc định xử lý phiếu mới nhất. App dùng danh mục chi trả theo mẫu của phiếu: các lựa chọn chung được quy đổi sang mã riêng của M4 (`5052`, `5053`, `5054`). **Người sử dụng lao động chi trả** chỉ có ở M2/M3; phiếu M4 yêu cầu mục này sẽ bị bỏ qua. Chỉ đổi sang **Nguồn khác** khi phiếu đã có diễn giải. Kiểm tra trước khi xác nhận ghi; nếu lần đọc lại không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại.
 
-Trong lô **Xem trước**, chọn đúng phiếu rồi bấm **Thông tin hành chính** để xem các trường hành chính Medinet trả về cho phiếu đó. Phần này chỉ đọc, không mở thêm trường chỉnh sửa và không lưu hay xuất kèm dữ liệu chi tiết này. **Chưa có dữ liệu** nghĩa là phiếu không trả giá trị có thể hiển thị cho mục đó.
+Trong lô **Xem trước**, chọn đúng phiếu rồi bấm **Thông tin hành chính** để đối chiếu. Khi đọc và xác minh thành công, MedCat lưu bản đối chiếu cùng thời điểm xem, kể cả khi chưa chạy lô. Vào **Lịch sử chạy → Đối chiếu hành chính** để tìm theo tên phiếu hoặc nguồn, xem thời điểm lưu và xóa từng bản. Đây là dữ liệu tại thời điểm đọc, không phải kết quả ghi hay dữ liệu hiện tại trên Medinet. **Chưa có dữ liệu** nghĩa là phiếu không trả giá trị có thể hiển thị cho mục đó. Bản lưu được mã hóa trên máy, tách theo tài khoản Medinet, không xuất kèm báo cáo. Tối đa 5.000 bản lưu mỗi tài khoản; đọc lại cùng phiếu trong cùng dòng/lô cập nhật bản lưu hiện có.
 
 ### Tạo phiếu khám · Bản nháp
 

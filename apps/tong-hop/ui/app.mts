@@ -1,4 +1,5 @@
 import './bridge.mjs';
+import { adminSavedTime, clearAdminFields, initAdminSnapshots, renderAdminFields } from './admin-snapshots.mjs';
 import { setIntakeAccount, setIntakeLicense } from './intake.mjs';
 import { bootLicense, isLicenseError, licenseAllowsRemote, reportLicenseGuard } from './license.mjs';
 import type { AdminDetailsInput, DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
@@ -68,6 +69,7 @@ const signIn = dom<HTMLButtonElement>('signin');
 const passwordField = dom<HTMLInputElement>('password');
 const alerts = { login: dom('login-alert'), work: dom('work-alert') };
 const api = window.medinet;
+const syncAdminSnapshots = initAdminSnapshots(api);
 
 type FormState = { step: 1 | 2; from: string; to: string; list: string; sample: string; workplace: string; examMethod: string; payment: string; all: boolean; refuseBlanks: boolean; file?: PickedFile; filter: string; page: number };
 function createForms() {
@@ -92,6 +94,7 @@ const stoppedJobs = new Set<string>();
 const pageSize = 40;
 const historyPageSize = 12;
 let historyOpen = false;
+let historySection: 'runs' | 'snapshots' = 'runs';
 let intakeOpen = false;
 const tabs = [...toolIds, 'intake'] as const;
 let historyItems: HistoryInfo[] = [];
@@ -842,8 +845,7 @@ function adminStatus(message: string) {
   status.hidden = !message;
 }
 function clearAdminRows() {
-  for (const body of Array.from(adminTable.tBodies)) body.remove();
-  adminTable.hidden = true;
+  clearAdminFields(adminTable);
 }
 function closeAdminDetails(restoreFocus = true) {
   const opener = activeAdmin?.opener;
@@ -904,31 +906,14 @@ async function showAdminDetails(jobId: string, rowId: string, opener: HTMLButton
     if (!current()) return;
     clearAdminRows();
     if (!result.ok) {
-      adminStatus('Không đọc được thông tin hành chính. Hãy đóng cửa sổ và thử lại.');
+      adminStatus(result.error.code === 'snapshot-limit'
+        ? 'Đã đủ 5.000 bản lưu trên máy. Vào Lịch sử chạy → Đối chiếu hành chính và xóa bản không còn cần trước khi xem lại phiếu.'
+        : 'Không đọc được thông tin hành chính. Hãy đóng cửa sổ và thử lại.');
       return;
     }
-    let hasFields = false;
-    for (const group of result.value.groups) {
-      if (!group.fields.length) continue;
-      hasFields = true;
-      const body = adminTable.createTBody();
-      const heading = document.createElement('th');
-      heading.scope = 'rowgroup';
-      heading.colSpan = 2;
-      heading.className = 'admin-details-group';
-      text(heading, group.title);
-      body.insertRow().append(heading);
-      for (const field of group.fields) {
-        const line = body.insertRow();
-        const label = document.createElement('th');
-        label.scope = 'row';
-        text(label, field.label);
-        line.append(label);
-        text(line.insertCell(), field.value ?? 'Chưa có dữ liệu');
-      }
-    }
-    adminTable.hidden = !hasFields;
-    adminStatus(hasFields ? '' : 'Không có trường thông tin hành chính để hiển thị.');
+    const hasFields = renderAdminFields(adminTable, result.value.groups);
+    const saved = result.value.savedAt ? `Đã lưu lúc ${adminSavedTime(result.value.savedAt)} · Lịch sử chạy → Đối chiếu hành chính.` : '';
+    adminStatus([saved, hasFields ? '' : 'Không có trường thông tin hành chính để hiển thị.'].filter(Boolean).join(' '));
   } catch {
     if (!current()) return;
     clearAdminRows();
@@ -1151,7 +1136,7 @@ function canExportReport(job?: JobView) {
   return Boolean(job?.rows.length && job.phase !== 'preparing' && job.phase !== 'running');
 }
 function currentExport() {
-  if (historyOpen) return !historyDetailFetching && !historyDetailError && historyJob?.id === historySelected ? historyJob : undefined;
+  if (historyOpen) return historySection === 'runs' && !historyDetailFetching && !historyDetailError && historyJob?.id === historySelected ? historyJob : undefined;
   return snapshot?.jobs[tool];
 }
 for (const id of ['export', 'history-export']) dom(id).addEventListener('click', () => {
@@ -1190,6 +1175,8 @@ dom('page-next').addEventListener('click', () => { forms[tool].page++; updateRes
 
 function clearHistory() {
   historyOpen = false;
+  historySection = 'runs';
+  syncAdminSnapshots();
   historyItems = [];
   historySelected = '';
   historyJob = undefined;
@@ -1220,7 +1207,7 @@ function historySignal(value: Snapshot | undefined): string {
   }));
 }
 function syncHistory() {
-  if (!historyOpen || historySignal(snapshot) === historyMarker || historyTimer !== undefined) return;
+  if (!historyOpen || historySection !== 'runs' || historySignal(snapshot) === historyMarker || historyTimer !== undefined) return;
   historyTimer = window.setTimeout(() => {
     historyTimer = undefined;
     if (!historyFetching && historySignal(snapshot) !== historyMarker) void loadHistory();
@@ -1229,7 +1216,7 @@ function syncHistory() {
 function historyError(value: string) {
   const alert = dom('history-alert');
   text(alert, value);
-  alert.hidden = !value;
+  alert.hidden = !value || historySection !== 'runs';
 }
 function historyDate(entry: HistoryInfo): string {
   return Number.isFinite(entry.updatedAt) ? time.format(entry.updatedAt) : '';
@@ -1437,7 +1424,7 @@ async function openHistoryDetails(jobId: string, refresh = false) {
   }
 }
 async function loadHistory(force = false) {
-  if (!historyOpen || historyFetching) return;
+  if (!historyOpen || historySection !== 'runs' || historyFetching) return;
   const version = ++historyVersion;
   historyMarker = historySignal(snapshot);
   historyFetching = true;
@@ -1485,9 +1472,17 @@ dom('history-toggle').addEventListener('click', () => {
   dom('history-title').focus();
   void loadHistory();
 });
+function showHistorySection(section: typeof historySection) {
+  if (!historyOpen || historySection === section) return;
+  historySection = section;
+  render();
+}
+dom('history-show-runs').addEventListener('click', () => showHistorySection('runs'));
+dom('history-show-snapshots').addEventListener('click', () => showHistorySection('snapshots'));
 dom('history-back').addEventListener('click', () => changeTab(intakeOpen ? 'intake' : tool, true));
 dom('history-refresh').addEventListener('click', () => { void loadHistory(true); });
 dom('history-resume').addEventListener('click', () => {
+  if (!historyOpen || historySection !== 'runs') return;
   const item = historyItems.find(entry => entry.id === historySelected);
   if (!item?.resumable) return;
   changeTool(item.tool, true);
@@ -1529,6 +1524,14 @@ function render() {
   dom('workbench-view').hidden = !showWork || historyOpen || intakeOpen;
   dom('intake-view').hidden = !showWork || historyOpen || !intakeOpen;
   dom('history-view').hidden = !showWork || !historyOpen;
+  const showSnapshots = historySection === 'snapshots';
+  dom('history-run-panels').hidden = showSnapshots;
+  dom('history-snapshots').hidden = !showSnapshots;
+  dom('history-show-runs').setAttribute('aria-pressed', String(!showSnapshots));
+  dom('history-show-snapshots').setAttribute('aria-pressed', String(showSnapshots));
+  const historyAlert = dom('history-alert');
+  historyAlert.hidden = showSnapshots || !historyAlert.textContent;
+  syncAdminSnapshots(showWork && historyOpen && showSnapshots && busy !== 'logout' ? session.account : undefined);
   dom('history-toggle').setAttribute('aria-expanded', String(historyOpen));
   dom('account').hidden = !showWork;
   dom('tabs').hidden = !showWork;

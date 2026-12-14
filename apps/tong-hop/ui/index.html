@@ -145,8 +145,12 @@
         <div><p class="eyebrow">THEO DÕI LÔ</p><h1 id="history-title" tabindex="-1">Lịch sử chạy</h1><p class="lede">Mở lô đã lưu để xem từng dòng đã xử lý hoặc tiếp tục phần còn lại.</p></div>
         <button type="button" class="btn btn--outline" id="history-back">Về công cụ</button>
       </div>
+      <div class="actions history-section-switch" role="group" aria-label="Mục lịch sử">
+        <button type="button" class="btn btn--outline" id="history-show-runs" aria-pressed="true" aria-controls="history-run-panels">Lô đã chạy</button>
+        <button type="button" class="btn btn--outline" id="history-show-snapshots" aria-pressed="false" aria-controls="history-snapshots">Đối chiếu hành chính</button>
+      </div>
       <p class="notice" role="alert" id="history-alert" hidden></p>
-      <div class="workbench">
+      <div class="workbench" id="history-run-panels">
         <section class="panel history-runs" aria-labelledby="history-list-title" aria-busy="false" id="history-runs">
           <div class="section-title"><h2 id="history-list-title">Các lô đã lưu</h2><button type="button" class="btn btn--ghost" id="history-refresh">Làm mới</button></div>
           <label class="field"><span>Tìm theo tên tệp hoặc công cụ</span><input type="search" class="input" id="history-search" placeholder="Tên tệp, tên công cụ" autocomplete="off"></label>
@@ -166,6 +170,15 @@
           </div>
         </section>
       </div>
+      <section class="panel stack history-snapshots" id="history-snapshots" aria-labelledby="history-snapshots-title" aria-describedby="history-snapshots-hint" aria-busy="false" hidden>
+        <h2 id="history-snapshots-title">Đối chiếu hành chính</h2>
+        <p class="muted" id="history-snapshots-hint">Chỉ tài khoản đã xem phiếu mới mở được bản lưu trên máy này. Đây là thông tin tại thời điểm xem trước, trước khi ghi; không phải kết quả xử lý. Mở bản lưu không đọc lại Medinet và không có chức năng xuất tệp.</p>
+        <label class="field" id="history-snapshot-search-field" hidden><span>Tìm theo hồ sơ hoặc nguồn</span><input type="search" class="input" id="history-snapshot-search" autocomplete="off"></label>
+        <p class="muted" role="status" id="history-snapshots-state"></p>
+        <button type="button" class="btn btn--outline" id="history-snapshots-retry" hidden>Thử tải bản lưu lại</button>
+        <ul class="history-list" id="history-snapshot-list"></ul>
+        <div class="pagination history-run-pages" id="history-snapshot-pagination" hidden><p class="muted" id="history-snapshot-count" aria-live="polite"></p><div class="actions"><button type="button" class="btn btn--outline" id="history-snapshot-prev">Trang trước</button><button type="button" class="btn btn--outline" id="history-snapshot-next">Trang sau</button></div></div>
+      </section>
     </div>
     <section class="page" id="intake-view" role="tabpanel" aria-labelledby="tab-intake" hidden>
       <div class="page-heading"><div><h1>Tạo phiếu khám</h1><p class="lede">Nhập danh sách người khám từ Excel hoặc CSV. Bản này chỉ kiểm tra và xuất bản nháp, chưa ghi lên Medinet.</p></div><p class="mode-tag">Bản nháp</p></div>
@@ -263,7 +276,7 @@
     <h2 id="admin-details-title">Thông tin hành chính</h2>
     <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Thông tin hành chính của phiếu" tabindex="0">
       <p id="admin-details-record"></p>
-      <p class="muted" id="admin-details-hint">Chỉ đọc từ phiếu đã chọn, không lưu hoặc xuất thông tin tại đây. Ô trống nghĩa là không có giá trị để hiển thị.</p>
+      <p class="muted" id="admin-details-hint">Chỉ đọc từ phiếu đã chọn, không thay đổi Medinet. Bản đối chiếu được lưu trên máy sau khi đọc thành công, không đưa vào tệp xuất.</p>
       <p class="muted" id="admin-details-status" role="status" hidden></p>
       <div id="admin-details-content" aria-busy="false">
         <table class="results-table lookup-details-table" id="admin-details-table" hidden>
@@ -272,6 +285,28 @@
       </div>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="admin-details-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="snapshot-dialog" class="modal-panel lookup-details-panel" aria-labelledby="snapshot-title" aria-describedby="snapshot-record snapshot-hint">
+    <h2 id="snapshot-title">Bản đối chiếu hành chính đã lưu</h2>
+    <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Thông tin của bản lưu" tabindex="0">
+      <p id="snapshot-record"></p>
+      <p id="snapshot-meta" class="muted"></p>
+      <p class="muted" id="snapshot-hint">Thông tin lưu trước khi ghi, không phải kết quả xử lý. Không đọc lại Medinet hoặc xuất tệp.</p>
+      <p class="muted" id="snapshot-status" role="status" hidden></p>
+      <div id="snapshot-content" aria-busy="false">
+        <table class="results-table lookup-details-table" id="snapshot-table" hidden><thead><tr><th scope="col">Trường</th><th scope="col">Giá trị tại lúc lưu</th></tr></thead></table>
+      </div>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="snapshot-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="snapshot-delete-dialog" class="modal-panel" aria-labelledby="snapshot-delete-title" aria-describedby="snapshot-delete-copy">
+    <h2 id="snapshot-delete-title">Xóa bản đối chiếu đã lưu?</h2>
+    <div class="modal-panel__body stack">
+      <p id="snapshot-delete-record"></p>
+      <p id="snapshot-delete-copy" class="muted">Chỉ xóa bản lưu trên máy này, không xóa phiếu Medinet hoặc thay đổi lô. Không thể hoàn tác.</p>
+      <p id="snapshot-delete-error" class="notice" role="alert" hidden></p>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="snapshot-delete-cancel" autofocus>Hủy</button><button type="button" class="btn btn--ghost btn--risk" id="snapshot-delete-confirm">Xóa bản lưu</button></div>
   </dialog>
   <dialog id="compare-dialog" class="modal-panel compare-panel" aria-labelledby="compare-title">
     <h2 id="compare-title">Trước và sau khi ghi</h2>
