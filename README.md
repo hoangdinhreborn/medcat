@@ -90,7 +90,7 @@ npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 
 - Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medcat/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
 - Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
-- Mã nguồn do dự án sở hữu theo [Apache-2.0](<LICENSE>); xem [NOTICE](<NOTICE>) về ngoại lệ và thành phần bên thứ ba. Giấy phép mã nguồn không cấp quyền truy cập hệ thống Medinet hay hồ sơ người bệnh. Hiện tại MedCat miễn phí và không bật kích hoạt (kể cả các bản phát hành hiện tại); vẫn cần tài khoản Medinet được cấp. Các bản bật lại kiểm tra giấy phép sau này mới dùng mã thử một máy hoặc mã dùng chung theo hạn quản trị; không chia sẻ mã công khai. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
+- Mã nguồn do dự án sở hữu theo [Apache-2.0](<LICENSE>); xem [NOTICE](<NOTICE>) về ngoại lệ và thành phần bên thứ ba. Giấy phép mã nguồn không cấp quyền truy cập hệ thống Medinet hay hồ sơ người bệnh. Bản `v3.0.15` hiện tại không bật kích hoạt; các bản phát hành sau cho phép quản trị bật/tắt chế độ kích hoạt từ trang quản trị và yêu cầu kết nối mạng để xác minh chế độ khi mở app (vẫn cần tài khoản Medinet được cấp). Khi bật kích hoạt, dùng mã thử một máy hoặc mã dùng chung theo hạn quản trị; không chia sẻ mã công khai. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
 
 ## Buy me a coffee
 

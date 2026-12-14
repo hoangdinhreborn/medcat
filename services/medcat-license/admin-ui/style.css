@@ -50,6 +50,12 @@ p { color: var(--muted); }
 .intro p { margin-block-start: 8px; }
 .intro-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 .surface { background: var(--paper); border-radius: var(--r-xl); padding: 24px; }
+.mode-card { margin-block-end: 24px; }
+.mode-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.mode-info { display: grid; gap: 6px; min-width: 0; }
+.mode-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.flag[data-state="mode-free"] { color: var(--ink); background: var(--soft); }
+.flag[data-state="mode-required"] { color: var(--warning); background: var(--warning-bg); }
 .list-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; justify-content: space-between; }
 #count { font-variant-numeric: tabular-nums; }
 .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 220px) auto; gap: 12px; align-items: end; margin-block: 16px; }
@@ -101,6 +107,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--ink) 44%, transparent); 
   .topbar-inner { padding-inline: 12px; }
   .main { padding: 24px 12px 32px; }
   .surface { padding: 12px; }
+  .mode-card { margin-block-end: 16px; }
+  .mode-row { flex-direction: column; align-items: flex-start; }
   .intro { align-items: flex-start; flex-direction: column; gap: 12px; }
   .toolbar { grid-template-columns: minmax(0, 1fr) auto; }
   .toolbar .field:first-child { grid-column: 1 / -1; }

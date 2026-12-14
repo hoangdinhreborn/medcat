@@ -75,7 +75,7 @@ test('valid owner reaches static assets and API, with security headers on both',
     assert.equal(mode,'first-primary');
     return {prepare(sql) {
       assert.match(sql,/SELECT/);
-      return {bind() {return this;}, async all() {return {success:true,results:[]};}};
+      return {bind() {return this;}, async first() {return null;}, async all() {return {success:true,results:[]};}};
     }};
   }};
   globalThis.fetch = async (url, options) => {
@@ -103,7 +103,7 @@ test('valid owner reaches static assets and API, with security headers on both',
     assert.deepEqual(openedAssets,['/index.html','/app.js','/style.css']);
     const response = await get('/admin/api/licenses');
     assert.equal(response.status,200);
-    assert.deepEqual(await response.json(),{licenses:[]});
+    assert.deepEqual(await response.json(),{activationRequired:false,licenses:[]});
   } finally {
     globalThis.fetch = previousFetch;
   }

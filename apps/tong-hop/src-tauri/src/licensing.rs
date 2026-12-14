@@ -55,6 +55,17 @@ struct CheckRequest<'a> {
     device_id: &'a str,
 }
 
+#[derive(Serialize)]
+struct EmptyRequest {}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ModeResponse {
+    activation_required: bool,
+    server_time: u64,
+    valid_until: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Grant {
@@ -121,12 +132,36 @@ impl Lease {
         })
     }
 
+    fn new_mode(
+        server_time: u64,
+        valid_until: u64,
+        started: Instant,
+        now: Instant,
+    ) -> Option<Self> {
+        if server_time == 0 || valid_until > MAX_TIMESTAMP {
+            return None;
+        }
+        let ttl = valid_until.checked_sub(server_time)?;
+        if !(1..=MAX_LEASE_MS).contains(&ttl) {
+            return None;
+        }
+        let deadline = started.checked_add(Duration::from_millis(ttl))?;
+        (now >= started && now < deadline).then_some(Self {
+            started,
+            expires: deadline,
+            deadline,
+            expires_at: valid_until,
+            valid_until,
+        })
+    }
+
     fn permits(&self, now: Instant) -> bool {
         now >= self.started && now < self.deadline && now < self.expires
     }
 }
 
 struct State {
+    static_free: bool,
     last: LicenseState,
     stored: Option<StoredGrant>,
     lease: Option<Lease>,
@@ -134,38 +169,89 @@ struct State {
 
 impl State {
     fn allowed(&self, now: Instant) -> bool {
-        self.last == LicenseState::OpenPreview
-            || (self.last == LicenseState::Active
+        self.static_free
+            || ((self.last == LicenseState::OpenPreview || self.last == LicenseState::Active)
                 && self.lease.is_some_and(|lease| lease.permits(now)))
     }
 
     fn view(&self, now: Instant) -> LicenseStatus {
         let active = self.allowed(now);
-        let expired = self.lease.is_some_and(|lease| now >= lease.expires);
-        let state = if self.last == LicenseState::OpenPreview {
+        let expired = !self.static_free
+            && self.last != LicenseState::OpenPreview
+            && self.lease.is_some_and(|lease| now >= lease.expires);
+        let state = if self.static_free || (self.last == LicenseState::OpenPreview && active) {
             LicenseState::OpenPreview
         } else if active {
             LicenseState::Active
         } else if expired {
             LicenseState::Expired
-        } else if self.last == LicenseState::Active {
+        } else if matches!(self.last, LicenseState::Active | LicenseState::OpenPreview) {
             LicenseState::Unavailable
         } else {
             self.last
         };
+        let show_grant = state != LicenseState::OpenPreview;
         LicenseStatus {
             state,
-            license_id: self.stored.as_ref().map(|stored| stored.license_id.clone()),
-            expires_at: self.lease.map(|lease| lease.expires_at),
+            license_id: show_grant
+                .then(|| self.stored.as_ref().map(|stored| stored.license_id.clone()))
+                .flatten(),
+            expires_at: show_grant
+                .then(|| self.lease.map(|lease| lease.expires_at))
+                .flatten(),
             valid_until: self
                 .lease
                 .filter(|lease| active && lease.permits(now))
                 .map(|lease| lease.valid_until),
-            remaining_days: self.lease.map(|lease| {
-                u64::try_from(lease.expires.saturating_duration_since(now).as_millis())
-                    .unwrap_or(0)
-                    .div_ceil(MILLIS_PER_DAY)
-            }),
+            remaining_days: show_grant
+                .then(|| {
+                    self.lease.map(|lease| {
+                        u64::try_from(lease.expires.saturating_duration_since(now).as_millis())
+                            .unwrap_or(0)
+                            .div_ceil(MILLIS_PER_DAY)
+                    })
+                })
+                .flatten(),
+        }
+    }
+
+    fn apply_mode(
+        &mut self,
+        mode: Result<ModeResponse, RemoteFailure>,
+        started: Instant,
+        now: Instant,
+    ) -> Option<(String, String)> {
+        match mode {
+            Ok(mode) if !mode.activation_required => {
+                match Lease::new_mode(mode.server_time, mode.valid_until, started, now) {
+                    Some(lease) => {
+                        self.lease = Some(lease);
+                        self.last = LicenseState::OpenPreview;
+                    }
+                    None => self.unavailable(now),
+                }
+                None
+            }
+            Ok(_) => {
+                if self.stored.is_none() {
+                    self.lease = None;
+                    if self.last != LicenseState::Revoked {
+                        self.last = LicenseState::NeedsActivation;
+                    }
+                    return None;
+                }
+                if self.last == LicenseState::OpenPreview {
+                    self.lease = None;
+                    self.last = LicenseState::Unavailable;
+                }
+                self.stored
+                    .as_ref()
+                    .map(|stored| (stored.license_id.clone(), stored.license_token.clone()))
+            }
+            Err(_) => {
+                self.unavailable(now);
+                None
+            }
         }
     }
 
@@ -264,6 +350,7 @@ impl Endpoint {
         let url = self
             .origin
             .join(match method {
+                Method::Mode => "/v1/mode",
                 Method::Activate => "/v1/activate",
                 Method::Check => "/v1/check",
             })
@@ -315,6 +402,7 @@ impl Endpoint {
 
 #[derive(Clone, Copy)]
 enum Method {
+    Mode,
     Activate,
     Check,
 }
@@ -427,21 +515,23 @@ fn same_license_service(stored: &str, configured: &str) -> bool {
             && configured == "https://medcat.maintaindev.id.vn/")
 }
 
-fn licensing_required() -> bool {
-    option_env!("MEDCAT_REQUIRE_LICENSE") == Some("1")
+fn static_free_build() -> bool {
+    option_env!("MEDCAT_OPEN_PREVIEW") == Some("1")
+        || (option_env!("MEDCAT_LICENSE_URL").is_none()
+            && option_env!("MEDCAT_REQUIRE_LICENSE") != Some("1"))
 }
 
 impl License {
     pub fn new(base: &Path, device_id: impl FnOnce() -> String) -> Self {
-        if !licensing_required() {
-            // Activation is disabled by default unless MEDCAT_REQUIRE_LICENSE=1 is set at build time.
-            // This build does not open the activation vault, get a license device ID,
-            // contact the license service, or fabricate a time-limited lease.
+        if static_free_build() {
+            // Local builds without a configured service URL run without activation.
+            // Official builds set MEDCAT_LICENSE_URL and follow the admin toggle via /v1/mode.
             return Self {
                 endpoint: None,
                 device_id: String::new(),
                 vault: None,
                 state: Mutex::new(State {
+                    static_free: true,
                     last: LicenseState::OpenPreview,
                     stored: None,
                     lease: None,
@@ -450,6 +540,10 @@ impl License {
             };
         }
         Self::with_origin(base, device_id(), option_env!("MEDCAT_LICENSE_URL"))
+    }
+
+    pub fn uses_remote(&self) -> bool {
+        self.endpoint.is_some()
     }
 
     fn with_origin(base: &Path, device_id: String, configured: Option<&str>) -> Self {
@@ -469,7 +563,7 @@ impl License {
                 {
                     (LicenseState::Unavailable, Some(stored))
                 }
-                Ok(_) => (LicenseState::NeedsActivation, None),
+                Ok(_) => (LicenseState::Unavailable, None),
                 Err(_) => (LicenseState::Unavailable, None),
             },
             (Some(_), None) => (LicenseState::Unavailable, None),
@@ -480,6 +574,7 @@ impl License {
             device_id,
             vault,
             state: Mutex::new(State {
+                static_free: false,
                 last,
                 stored,
                 lease: None,
@@ -498,6 +593,7 @@ impl License {
         self.state.lock().map_or_else(
             |_| {
                 State {
+                    static_free: false,
                     last: LicenseState::Unavailable,
                     stored: None,
                     lease: None,
@@ -566,15 +662,21 @@ impl License {
             return self.status();
         };
         let _serial = self.serial.lock().await;
-        let stored = self.state.lock().ok().and_then(|state| {
-            state
-                .stored
-                .as_ref()
-                .map(|stored| (stored.license_id.clone(), stored.license_token.clone()))
-        });
-        let Some((id, token)) = stored else {
-            return self.status();
+        let started = Instant::now();
+        let mode: Result<ModeResponse, RemoteFailure> =
+            endpoint.post(Method::Mode, &EmptyRequest {}).await;
+        let stored = match self.state.lock() {
+            Ok(mut state) => {
+                let now = Instant::now();
+                let next = state.apply_mode(mode, started, now);
+                let Some(pair) = next else {
+                    return state.view(now);
+                };
+                pair
+            }
+            Err(_) => return self.status(),
         };
+        let (id, token) = stored;
         let started = Instant::now();
         let response: Result<Grant, RemoteFailure> = endpoint
             .post(
@@ -669,6 +771,7 @@ mod tests {
         let started = Instant::now();
         let lease = Lease::new(&grant(), ID, started, started).unwrap();
         let mut state = State {
+            static_free: false,
             last: LicenseState::Active,
             stored: None,
             lease: Some(lease),
@@ -726,7 +829,7 @@ mod tests {
             device_requested = true;
             String::new()
         });
-        if !licensing_required() {
+        if static_free_build() {
             assert!(!device_requested);
             assert!(service.allowed());
             let status = service.refresh().await;
@@ -768,7 +871,8 @@ mod tests {
         let endpoint = "https://license.maintaindev.id.vn/";
         let stored_token = format!("mct_{}", "B".repeat(43));
         let service = License::with_origin(base.path(), device.into(), Some(endpoint));
-        assert_eq!(service.status().state, LicenseState::NeedsActivation);
+        assert_eq!(service.status().state, LicenseState::Unavailable);
+        assert!(!service.allowed());
         service
             .vault
             .as_ref()
@@ -812,5 +916,114 @@ mod tests {
                 .license_id
                 .is_none()
         );
+    }
+
+    #[test]
+    fn admin_mode_toggle_fails_closed_offline_and_expires_free_lease() {
+        let started = Instant::now();
+        let mut state = State {
+            static_free: false,
+            last: LicenseState::Unavailable,
+            stored: None,
+            lease: None,
+        };
+        // Option (1): offline at startup stays Unavailable and blocked.
+        assert!(
+            state
+                .apply_mode(Err(RemoteFailure::Unavailable), started, started)
+                .is_none()
+        );
+        assert!(!state.allowed(started));
+        assert_eq!(state.view(started).state, LicenseState::Unavailable);
+
+        // Admin turns activation OFF -> short 5-minute free lease.
+        assert!(
+            state
+                .apply_mode(
+                    Ok(ModeResponse {
+                        activation_required: false,
+                        server_time: SERVER,
+                        valid_until: SERVER + MAX_LEASE_MS,
+                    }),
+                    started,
+                    started,
+                )
+                .is_none()
+        );
+        assert!(state.allowed(started));
+        let free_view = state.view(started);
+        assert_eq!(free_view.state, LicenseState::OpenPreview);
+        assert!(free_view.license_id.is_none());
+        assert!(free_view.expires_at.is_none());
+
+        // Offline beyond 5 minutes expires the free lease fail-closed.
+        let expired = started + Duration::from_millis(MAX_LEASE_MS);
+        assert!(!state.allowed(expired));
+        assert_eq!(state.view(expired).state, LicenseState::Unavailable);
+
+        // Renew free mode, then Admin turns activation ON -> drops free lease immediately.
+        assert!(
+            state
+                .apply_mode(
+                    Ok(ModeResponse {
+                        activation_required: false,
+                        server_time: SERVER,
+                        valid_until: SERVER + MAX_LEASE_MS,
+                    }),
+                    expired,
+                    expired,
+                )
+                .is_none()
+        );
+        assert!(state.allowed(expired));
+        assert!(
+            state
+                .apply_mode(
+                    Ok(ModeResponse {
+                        activation_required: true,
+                        server_time: SERVER,
+                        valid_until: SERVER + MAX_LEASE_MS,
+                    }),
+                    expired,
+                    expired,
+                )
+                .is_none()
+        );
+        assert!(!state.allowed(expired));
+        assert_eq!(state.view(expired).state, LicenseState::NeedsActivation);
+
+        // If a stored grant exists, turning activation ON requests /v1/check without keeping free lease.
+        state.stored = Some(StoredGrant {
+            version: 1,
+            origin: "https://medcat.maintaindev.id.vn/".into(),
+            device_id: "A1234567890_fake_id".into(),
+            license_id: ID.into(),
+            license_token: format!("mct_{}", "B".repeat(43)),
+        });
+        assert!(
+            state
+                .apply_mode(
+                    Ok(ModeResponse {
+                        activation_required: false,
+                        server_time: SERVER,
+                        valid_until: SERVER + MAX_LEASE_MS,
+                    }),
+                    expired,
+                    expired,
+                )
+                .is_none()
+        );
+        let check_pair = state.apply_mode(
+            Ok(ModeResponse {
+                activation_required: true,
+                server_time: SERVER,
+                valid_until: SERVER + MAX_LEASE_MS,
+            }),
+            expired,
+            expired,
+        );
+        assert!(check_pair.is_some());
+        assert!(!state.allowed(expired));
+        assert_eq!(state.view(expired).state, LicenseState::Unavailable);
     }
 }

@@ -78,7 +78,7 @@ const activate = (f, code, deviceId = deviceA) => f.publicApi('activate', {code,
 // the API additionally rejects non-origin-matching/cross-site POSTs before D1.
 test('list is read-only, protects invite data, and creates a 14-day invite compatible with public checkout', async t => {
   const f = fixture(t);
-  assert.deepEqual(await expect(f.admin(), 200), {licenses: []});
+  assert.deepEqual(await expect(f.admin(), 200), {activationRequired: false, licenses: []});
   const invite = await expect(f.admin({action: 'create'}), 201);
   assert.deepEqual(Object.keys(invite).sort(), ['code', 'licenseId', 'status']);
   assert.match(invite.licenseId, /^mcl_[A-Za-z0-9_-]{22}$/u);
@@ -87,12 +87,12 @@ test('list is read-only, protects invite data, and creates a 14-day invite compa
   const row = f.db.prepare('SELECT * FROM licenses').get();
   assert.equal(row.invite_hash, createHash('sha256').update(invite.code).digest('hex'));
   const record = {licenseId: invite.licenseId, createdAt: f.time(), days: 14, activatedAt: null, expiresAt: null, bound: false, status: 'unactivated', mode: 'trial', deviceCount: 0, revealable: false};
-  assert.deepEqual(await expect(f.admin(), 200), {licenses: [record]});
+  assert.deepEqual(await expect(f.admin(), 200), {activationRequired: false, licenses: [record]});
   f.shift(day * 20);
   const active = await expect(activate(f, invite.code), 200);
   assert.equal(active.expiresAt, f.time() + day * 14);
   await expect(activate(f, invite.code, deviceB), 403);
-  assert.deepEqual(await expect(f.admin(), 200), {licenses: [{...record,
+  assert.deepEqual(await expect(f.admin(), 200), {activationRequired: false, licenses: [{...record,
     activatedAt: f.time(), expiresAt: active.expiresAt, bound: true, deviceCount: 1, status: 'active'}]});
   assert.ok(f.sessions.every(mode => mode === 'first-primary'));
 });
@@ -285,4 +285,37 @@ test('database errors and ineligible mutations expose only safe errors', async t
   f.env.DB.withSession = () => { throw new Error('provider detail: mci_do_not_expose'); };
   assert.deepEqual(await expect(f.admin(), 503), {error: 'unavailable'});
   assert.deepEqual(await expect(f.admin({action: 'create'}), 503), {error: 'unavailable'});
+});
+
+test('admin can toggle global activation mode and public /v1/mode reflects it fail-closed', async t => {
+  const f = fixture(t);
+  assert.deepEqual(await expect(f.publicApi('mode', {}), 200), {
+    activationRequired: false,
+    serverTime: f.time(),
+    validUntil: f.time() + 300_000,
+  });
+  for (const bad of [
+    {action: 'setActivationMode'},
+    {action: 'setActivationMode', activationRequired: '1'},
+    {action: 'setActivationMode', activationRequired: true, days: 1},
+    {action: 'create', activationRequired: true},
+  ]) {
+    await expect(f.admin(bad), 400);
+  }
+  assert.deepEqual(await expect(f.admin({action: 'setActivationMode', activationRequired: true}), 200), {activationRequired: true});
+  assert.deepEqual(await expect(f.admin(), 200), {activationRequired: true, licenses: []});
+  assert.deepEqual(await expect(f.publicApi('mode', {}), 200), {
+    activationRequired: true,
+    serverTime: f.time(),
+    validUntil: f.time() + 300_000,
+  });
+  assert.deepEqual(await expect(f.admin({action: 'setActivationMode', activationRequired: false}), 200), {activationRequired: false});
+  assert.deepEqual(await expect(f.publicApi('mode', {}), 200), {
+    activationRequired: false,
+    serverTime: f.time(),
+    validUntil: f.time() + 300_000,
+  });
+  f.db.prepare("UPDATE settings SET value = 'corrupt' WHERE key = 'activation_required'").run();
+  assert.deepEqual(await expect(f.publicApi('mode', {}), 503), {error: 'unavailable'});
+  assert.deepEqual(await expect(f.admin(), 503), {error: 'unavailable'});
 });

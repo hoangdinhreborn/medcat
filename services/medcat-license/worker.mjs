@@ -46,7 +46,9 @@ async function readRequest(request, field) {
     }
     if (limit !== null && Number(limit) !== length) return [400];
     const body = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(data.subarray(0, length)));
-    if (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 2
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) return [400];
+    if (field === null) return Object.keys(body).length === 0 ? [0, body] : [400];
+    if (Object.keys(body).length !== 2
       || !Object.hasOwn(body, 'deviceId') || !Object.hasOwn(body, field) || !match(devicePattern, body.deviceId)
       || !(field === 'code' ? isActivationCode(body.code) : match(tokenPattern, body.licenseToken))) return [400];
     return [0, body];
@@ -55,6 +57,14 @@ async function readRequest(request, field) {
   } finally {
     reader.releaseLock();
   }
+}
+
+async function readActivationRequired(db) {
+  const row = await db.prepare(`SELECT value FROM settings WHERE key = ?1`).bind('activation_required').first();
+  if (!row) return false;
+  if (row.value === '1') return true;
+  if (row.value === '0') return false;
+  throw new Error('setting');
 }
 
 function lease(row, now) {
@@ -129,11 +139,19 @@ export function createHandler(time = Date.now) {
     const url = new URL(request.url);
     if (url.protocol !== 'https:') return json(400, {error: 'invalid_request'});
     const isActivate = url.pathname === '/v1/activate';
-    if (url.search || (!isActivate && url.pathname !== '/v1/check')) return json(404, {error: 'not_found'});
+    const isMode = url.pathname === '/v1/mode';
+    if (url.search || (!isActivate && !isMode && url.pathname !== '/v1/check')) return json(404, {error: 'not_found'});
     if (request.method !== 'POST') return json(405, {error: 'invalid_request'});
-    const [error, input] = await readRequest(request, isActivate ? 'code' : 'licenseToken');
+    const [error, input] = await readRequest(request, isMode ? null : isActivate ? 'code' : 'licenseToken');
     if (error) return json(error, {error: 'invalid_request'});
     try {
+      // Each check starts on the primary. Never accept a stale replica grant after revocation.
+      const db = env.DB.withSession('first-primary');
+      if (isMode) {
+        const now = time();
+        const activationRequired = await readActivationRequired(db);
+        return json(200, {activationRequired, serverTime: now, validUntil: now + LEASE_MS});
+      }
       const trial = isActivate && isTrialCode(input.code);
       if (isActivate && !trial) {
         // Human-selected codes need strict rate limiting. Fail closed if this
@@ -144,8 +162,6 @@ export function createHandler(time = Date.now) {
         if (!success) return json(429, {error: 'rate_limited'});
       }
       const key = await rootKey(env.MEDCAT_LICENSE_SECRET);
-      // Each check starts on the primary. Never accept a stale replica grant after revocation.
-      const db = env.DB.withSession('first-primary');
       const grant = await (isActivate ? (trial ? activateTrial : activateShared) : check)(db, key, input, time);
       return grant === null ? json(403, {error: 'denied'}) : json(200, grant);
     } catch {

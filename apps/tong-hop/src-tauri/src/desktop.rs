@@ -691,7 +691,7 @@ pub fn run() {
                 }
             }, move || gate.allowed()));
             app.manage(license.clone());
-            if license.status().state != crate::licensing::LicenseState::OpenPreview {
+            if license.uses_remote() {
                 let license_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let mut check = tokio::time::interval(Duration::from_secs(60));

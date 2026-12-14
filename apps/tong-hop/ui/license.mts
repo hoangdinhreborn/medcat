@@ -18,6 +18,7 @@ let closed = false;
 let resync = false;
 let closingRevision = 0;
 let wasAllowed = false;
+let startupChecked = false;
 
 // This only guides the UI. The native license guard decides whether work may run.
 export const licenseAllowsRemote = () => current?.state === 'active' || current?.state === 'openPreview';
@@ -122,6 +123,14 @@ async function run(mode: NonNullable<typeof pending>, invoke: () => Promise<Resu
     pending = undefined;
     if (!closed) {
       draw();
+      if (mode === 'status' && !startupChecked) {
+        startupChecked = true;
+        if (current?.state === 'unavailable' && typeof api?.licenseRefresh === 'function') {
+          resync = false;
+          void run('refresh', () => api!.licenseRefresh());
+          return;
+        }
+      }
       // Read native state again after an event received during a manual operation. Do not
       // paint an older event payload over a newer activation/refresh response.
       if (resync) { resync = false; sync(); }

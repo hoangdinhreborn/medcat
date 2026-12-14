@@ -8,8 +8,11 @@ Chỉ nhận **HTTPS POST** với `Content-Type: application/json`, tối đa **
 
 | Đường dẫn | JSON gửi | JSON thành công (`200`) |
 | --- | --- | --- |
+| `/v1/mode` | `{}` | `{"activationRequired":…, "serverTime":…, "validUntil":…}` |
 | `/v1/activate` | `{"code":…, "deviceId":…}` | `{"licenseToken":…, "licenseId":…, "serverTime":…, "expiresAt":…, "validUntil":…}` |
 | `/v1/check` | `{"licenseToken":…, "deviceId":…}` | `{"licenseId":…, "serverTime":…, "expiresAt":…, "validUntil":…}` |
+
+Mục **Chế độ kích hoạt MedCat** trên trang quản trị cho phép bật hoặc tắt yêu cầu mã (mặc định tắt / miễn phí). Client fail-closed khi mất mạng lúc khởi động hoặc khi lease tối đa 5 phút hết hạn mà chưa kiểm tra lại được.
 
 Mọi timestamp là số nguyên UNIX **mili giây UTC**; `validUntil=min(serverTime+300000, expiresAt)`. Client giữ lease trong RAM, dựa vào đồng hồ đơn điệu tính từ lúc bắt đầu request, không dựa vào giờ Windows. Không lưu lease cho lần mở app sau; mất mạng không cấp thêm lease. Khi lease hết hạn, không gửi lệnh ghi mới; hoàn tất checkpoint của việc đã gửi. Thu hồi ngay ở lần kiểm tra tới, song lease đã cấp vẫn có thể dùng đến hết hạn (tối đa 5 phút).
 

@@ -7,7 +7,7 @@ const MAX_DAYS = 3650;
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 14;
 const FULL_ID = /^mcl_[A-Za-z0-9_-]{22}$/u;
-const ALLOWED_KEYS = new Set(['action', 'licenseId', 'days', 'code', 'expiresAt']);
+const ALLOWED_KEYS = new Set(['action', 'licenseId', 'days', 'code', 'expiresAt', 'activationRequired']);
 const STATUS_SQL = `CASE
   WHEN revoked_at IS NOT NULL THEN 'revoked'
   WHEN expires_at IS NULL THEN 'unactivated'
@@ -65,8 +65,13 @@ function validInput(input) {
   const hasDays = Object.hasOwn(input, 'days');
   const hasCode = Object.hasOwn(input, 'code');
   const hasExpiry = Object.hasOwn(input, 'expiresAt');
+  const hasMode = Object.hasOwn(input, 'activationRequired');
   const validDays = Number.isSafeInteger(input.days) && input.days >= 1 && input.days <= MAX_DAYS;
   const validExpiry = Number.isSafeInteger(input.expiresAt) && input.expiresAt > 0;
+  if (input.action === 'setActivationMode') {
+    return !hasId && !hasDays && !hasCode && !hasExpiry && typeof input.activationRequired === 'boolean';
+  }
+  if (hasMode) return false;
   if (input.action === 'createShared') return !hasId && !hasDays && validExpiry && (!hasCode || isSharedCode(input.code));
   if (hasCode) return false;
   if (input.action === 'create') return !hasId && !hasExpiry && (!hasDays || validDays);
@@ -87,7 +92,16 @@ async function inviteHash(code) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function readActivationRequired(db) {
+  const row = await db.prepare(`SELECT value FROM settings WHERE key = ?1`).bind('activation_required').first();
+  if (!row) return false;
+  if (row.value === '1') return true;
+  if (row.value === '0') return false;
+  throw new Error('setting');
+}
+
 async function listLicenses(db, now) {
+  const activationRequired = await readActivationRequired(db);
   const {results} = await db.prepare(`WITH listed AS (
     SELECT id AS licenseId, ${STATUS_SQL} AS status, 'trial' AS mode,
       trial_days AS days, created_at AS createdAt, activated_at AS activatedAt, expires_at AS expiresAt,
@@ -102,12 +116,20 @@ async function listLicenses(db, now) {
     CASE WHEN mode = 'trial' THEN trialBound ELSE
       (SELECT count(*) FROM shared_license_devices WHERE license_id = licenseId) END AS deviceCount
     FROM listed ORDER BY createdAt DESC, licenseId`).bind(now).all();
-  return {licenses: results.map(row => ({...row, bound: row.deviceCount > 0, revealable: row.revealable === 1}))};
+  return {activationRequired, licenses: results.map(row => ({...row, bound: row.deviceCount > 0, revealable: row.revealable === 1}))};
 }
 
 async function mutate(db, input, now, secret, time) {
   const {action, licenseId, days, expiresAt} = input;
   switch (action) {
+    case 'setActivationMode': {
+      const row = await db.prepare(`INSERT INTO settings(key, value, updated_at) VALUES(?1, ?2, ?3)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+        RETURNING value`)
+        .bind('activation_required', input.activationRequired ? '1' : '0', now).first();
+      if (!row) throw new Error('mode');
+      return {activationRequired: row.value === '1'};
+    }
     case 'createShared': {
       const code = input.code ?? issue('mcs_', 32);
       const id = issue('mcl_', 16);

@@ -157,6 +157,10 @@ test('public routes reject malformed, oversized, non-TLS, and admin requests', a
   const stream = new ReadableStream({start(c) {c.enqueue(new Uint8Array(900)); c.enqueue(new Uint8Array(126)); c.close();}});
   await outcome(f.call('/v1/activate', stream), 413);
   await outcome(f.call('/v1/check', {licenseToken:'x',deviceId:deviceA,password:'must-not-pass'}), 400);
+  await outcome(f.call('/v1/mode', undefined, {method:'GET'}), 405);
+  await outcome(f.call('/v1/mode?extra=1', {}), 404);
+  await outcome(f.call('/v1/mode', {deviceId: deviceA}), 400);
+  await outcome(f.call('/v1/mode', {}, {url:'http://medcat.test'}), 400);
   assert.equal(f.cli('list').length, 0);
 });
 

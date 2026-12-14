@@ -1,7 +1,7 @@
 'use strict';
 
 const ui = Object.fromEntries([
-  'signout', 'create', 'create-shared', 'count', 'search', 'filter', 'reload', 'feedback', 'results', 'rows', 'empty', 'paging', 'prev', 'page', 'next',
+  'signout', 'create', 'create-shared', 'mode-flag', 'mode-copy', 'toggle-mode', 'count', 'search', 'filter', 'reload', 'feedback', 'results', 'rows', 'empty', 'paging', 'prev', 'page', 'next',
   'dialog', 'dialog-title', 'dialog-copy', 'dialog-license', 'dialog-details', 'editor', 'day-label', 'days-text', 'days',
   'custom-label', 'custom-code', 'date-label', 'expiry-date', 'invite-label', 'manage', 'extend', 'unbind', 'reveal', 'setExpiry', 'revoke',
   'invite-field', 'invite-code', 'dialog-feedback', 'commit', 'dismiss', 'main-title',
@@ -16,6 +16,8 @@ const operations = Object.freeze({
   extend: {title: 'Gia hạn giấy phép', text: 'Cộng thêm ngày từ hạn hiện tại, hoặc từ hôm nay nếu giấy phép đã hết hạn. Người dùng chỉ cần bấm Kiểm tra lại trong MedCat.', confirm: 'Xác nhận gia hạn', done: 'Đã gia hạn giấy phép.'},
   unbind: {title: 'Đổi máy sử dụng', text: 'Hủy quyền trên máy cũ và tạo mã mời mới. Ngày hết hạn không đổi; nếu đã hết hạn, hãy gia hạn trước khi kích hoạt máy mới.', confirm: 'Xác nhận đổi máy', done: 'Đã cấp mã cho máy mới.'},
   revoke: {title: 'Thu hồi giấy phép', text: 'Người dùng sẽ mất quyền sử dụng theo giấy phép này. Không thể hoàn tác. Nếu cần cấp lại, hãy tạo giấy phép mới.', confirm: 'Thu hồi giấy phép', done: 'Đã thu hồi giấy phép.'},
+  enableMode: {title: 'Bật yêu cầu kích hoạt?', text: 'Các máy chạy bản MedCat có nối kiểm tra từ trang này sẽ yêu cầu mã mời còn hạn trong vòng tối đa 5 phút. Có hiệu lực từ bản phát hành tiếp theo sau v3.0.15.', confirm: 'Bật kích hoạt', done: 'Đã bật yêu cầu kích hoạt.'},
+  disableMode: {title: 'Tắt yêu cầu kích hoạt?', text: 'Người dùng bản MedCat có nối kiểm tra từ trang này sẽ dùng miễn phí mà không cần mã kích hoạt trong vòng tối đa 5 phút.', confirm: 'Tắt kích hoạt', done: 'Đã tắt kích hoạt — đang ở chế độ miễn phí.'},
   signout: {title: 'Đăng xuất quản trị?', text: 'Bạn sẽ cần xác thực lại để quản lý giấy phép.', confirm: 'Đăng xuất'},
 });
 const dayLimit = 3650;
@@ -28,6 +30,7 @@ const idPattern = /^mcl_[A-Za-z0-9_-]{22}$/u;
 const codePattern = /^mci_[A-Za-z0-9_-]{43}$/u;
 const sharedPattern = /^(?!mci_[A-Za-z0-9_-]{43}$)[A-Za-z0-9_-]{12,64}(?![\s\S])/u;
 let licenses = [];
+let activationRequired = null;
 let loaded = false;
 let loading = false;
 let page = 1;
@@ -142,6 +145,28 @@ function filterRows() {
   const status = ui.filter.value;
   return licenses.filter(row => (!status || row.status === status) && (!term || row.licenseId.toLowerCase().includes(term)));
 }
+function drawMode() {
+  if (!loaded || typeof activationRequired !== 'boolean') {
+    ui['mode-flag'].dataset.state = 'loading';
+    text(ui['mode-flag'], 'Đang kiểm tra…');
+    text(ui['mode-copy'], 'Chưa tải được trạng thái chế độ kích hoạt.');
+    ui['toggle-mode'].disabled = true;
+    text(ui['toggle-mode'], 'Chỉnh chế độ');
+    return;
+  }
+  if (activationRequired) {
+    ui['mode-flag'].dataset.state = 'mode-required';
+    text(ui['mode-flag'], 'Đang bật · Yêu cầu mã');
+    text(ui['mode-copy'], 'Người dùng bản có nối kiểm tra chế độ phải có mã mời còn hạn để đối chiếu và ghi hồ sơ trên Medinet.');
+    text(ui['toggle-mode'], 'Tắt kích hoạt (Miễn phí)');
+  } else {
+    ui['mode-flag'].dataset.state = 'mode-free';
+    text(ui['mode-flag'], 'Đang tắt · Miễn phí');
+    text(ui['mode-copy'], 'Người dùng bản có nối kiểm tra chế độ được dùng thẳng, không cần mã kích hoạt.');
+    text(ui['toggle-mode'], 'Bật yêu cầu kích hoạt');
+  }
+  ui['toggle-mode'].disabled = false;
+}
 function draw() {
   if (!loaded) return;
   const filtered = filterRows();
@@ -165,13 +190,16 @@ async function refresh(announce = false) {
   const timer = setTimeout(() => { if (!loaded) ui.rows.replaceChildren(...skeleton()); }, 200);
   try {
     const data = await request();
-    if (!Array.isArray(data?.licenses) || !data.licenses.every(validLicense)) throw requestError('service');
+    if (typeof data?.activationRequired !== 'boolean' || !Array.isArray(data?.licenses) || !data.licenses.every(validLicense)) throw requestError('service');
+    activationRequired = data.activationRequired;
     licenses = data.licenses.map(summaryOnly);
     loaded = true;
     ui.create.disabled = ui['create-shared'].disabled = false;
     notice(ui.feedback, announce ? 'Đã làm mới danh sách.' : '');
+    drawMode();
     draw();
   } catch (error) {
+    activationRequired = null;
     licenses = [];
     loaded = false;
     ui.create.disabled = ui['create-shared'].disabled = true;
@@ -179,6 +207,7 @@ async function refresh(announce = false) {
     ui.empty.hidden = true;
     ui.paging.hidden = true;
     text(ui.count, '');
+    drawMode();
     notice(ui.feedback, explain(error), 'error');
   } finally {
     clearTimeout(timer);
@@ -256,7 +285,7 @@ function setDialog(mode, row = null, from = null, code = '') {
       text(ui['days-text'], mode === 'create' ? 'Số ngày dùng thử' : 'Số ngày gia hạn');
       ui.days.value = mode === 'create' ? '14' : '30';
     }
-    if (mode === 'create' || mode === 'createShared') {
+    if (mode === 'create' || mode === 'createShared' || mode === 'enableMode' || mode === 'disableMode') {
       ui.commit.className = 'btn primary';
       ui.dismiss.className = 'btn ghost';
     }
@@ -314,10 +343,13 @@ async function mutate() {
   if (mode === 'invite') return copyCode();
   if (mode === 'signout') return location.assign('/cdn-cgi/access/logout');
   if (mode === 'manage') return;
+  const modeSwitch = mode === 'enableMode' || mode === 'disableMode';
   const sharedCode = mode === 'createShared' || mode === 'reveal';
   const expectsCode = sharedCode || mode === 'create' || mode === 'unbind';
-  const payload = {action: mode};
-  if (mode !== 'create' && mode !== 'createShared') payload.licenseId = row.licenseId;
+  const payload = modeSwitch
+    ? {action: 'setActivationMode', activationRequired: mode === 'enableMode'}
+    : {action: mode};
+  if (!modeSwitch && mode !== 'create' && mode !== 'createShared') payload.licenseId = row.licenseId;
   if (mode === 'createShared') {
     const custom = ui['custom-code'];
     const code = custom.value;
@@ -357,7 +389,9 @@ async function mutate() {
   let response;
   try {
     response = await request(payload);
-    if (typeof response?.licenseId !== 'string' || !idPattern.test(response.licenseId) || (row && row.licenseId !== response.licenseId)
+    if (modeSwitch) {
+      if (typeof response?.activationRequired !== 'boolean' || response.activationRequired !== payload.activationRequired) throw requestError('service');
+    } else if (typeof response?.licenseId !== 'string' || !idPattern.test(response.licenseId) || (row && row.licenseId !== response.licenseId)
       || (expectsCode && (typeof response.code !== 'string' || !(sharedCode ? sharedPattern : codePattern).test(response.code)))
       || (sharedCode && !instant(response.expiresAt))
       || ((mode === 'createShared' || mode === 'setExpiry') && response.expiresAt !== payload.expiresAt)) throw requestError('service');
@@ -384,6 +418,10 @@ async function mutate() {
 
 ui.create.addEventListener('click', () => setDialog('create', null, ui.create));
 ui['create-shared'].addEventListener('click', () => setDialog('createShared', null, ui['create-shared']));
+ui['toggle-mode'].addEventListener('click', () => {
+  if (typeof activationRequired !== 'boolean') return;
+  setDialog(activationRequired ? 'disableMode' : 'enableMode', null, ui['toggle-mode']);
+});
 ui.signout.addEventListener('click', () => setDialog('signout', null, ui.signout));
 ui.reload.addEventListener('click', () => refresh(true));
 ui.search.addEventListener('input', () => { page = 1; draw(); });

@@ -35,3 +35,9 @@ CREATE TABLE IF NOT EXISTS shared_license_devices (
     activated_at INTEGER NOT NULL,
     PRIMARY KEY (license_id, device_hash)
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
