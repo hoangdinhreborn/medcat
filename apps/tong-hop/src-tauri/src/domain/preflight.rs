@@ -395,7 +395,7 @@ fn inspect_exams(input: &Input, checked: &mut Preflight) {
                     file,
                     Some(line),
                     Severity::Error,
-                    "Thiếu hoặc sai mã Đề nghị; dùng 1–4 hoặc 5172–5175.",
+                    "Thiếu hoặc sai Đề nghị; chọn tên đầy đủ hoặc dùng mã 1–4, 5172–5175.",
                 );
             }
         } else {

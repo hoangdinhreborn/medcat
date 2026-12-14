@@ -29,7 +29,7 @@ const LOOKUP_NOTES: &[&str] = &[
 ];
 const WORKPLACE_NOTES: &[&str] = &[
     "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Tệp chỉ có cột CCCD vẫn được hỗ trợ.",
-    "Hình thức khám và Hình thức chi trả: nhập mã hoặc tên đầy đủ trong danh mục dưới đây. Bỏ trống từng ô để giữ nguyên giá trị trên phiếu.",
+    "Hình thức khám và Hình thức chi trả: chọn tên trong danh sách thả xuống. Vẫn nhận mã cũ. Bỏ trống từng ô để giữ nguyên giá trị trên phiếu.",
     "Không dùng giá trị khám/chi trả chung để điền ô trống trong tệp; các lựa chọn chung đó chỉ áp dụng cho danh sách CCCD nhập tay.",
     "Nếu cần đổi Nơi công tác, chọn giá trị chung trong ứng dụng. Lựa chọn này áp dụng cho cả tệp và danh sách nhập tay; không điền nơi công tác vào Excel.",
     "Mã chi trả trong tệp là mã lựa chọn tương đương. Ứng dụng dùng mã theo mẫu của phiếu đã chọn; không ghi mã của mẫu khác lên phiếu.",
@@ -74,7 +74,7 @@ const COMMON_NOTES: &[&str] = &[
 ];
 const CONCLUSION_NOTES: &[&str] = &[
     "Bắt buộc điền CCCD, Đề nghị và ít nhất một trong hai cột Tuổi / Ngày sinh (dd/mm/yyyy).",
-    "Đề nghị nhập mã đã được xác nhận: 1–4 hoặc 5172–5175. Không tự chọn mã khi chưa đối chiếu kết luận.",
+    "Chọn tên đề nghị đã xác nhận trong danh sách thả xuống. Vẫn nhận mã 1–4 hoặc 5172–5175 từ tệp cũ.",
 ];
 const CLS_NOTES: &[&str] = &[
     "Bắt buộc điền Họ tên và ít nhất một trong hai cột Tuổi / Ngày sinh (dd/mm/yyyy). Nên điền CCCD để đối chiếu.",
@@ -189,7 +189,61 @@ fn inline_cell(sheet: &mut String, reference: &str, style: u8, text: &str) {
     sheet.push_str("</t></is></c>");
 }
 
-fn data_sheet(kind: TemplateKind) -> String {
+struct Dropdown {
+    target: &'static str,
+    name: &'static str,
+    labels: Vec<&'static str>,
+}
+
+fn dropdowns(kind: TemplateKind) -> Vec<Dropdown> {
+    let catalog_labels =
+        |entries: &'static [(u32, &'static str)]| entries.iter().map(|&(_, label)| label).collect();
+    match kind {
+        TemplateKind::Conclusion => vec![Dropdown {
+            target: "E2:E5001",
+            name: "MedCatDeNghi",
+            labels: (5172..=5175)
+                .map(|id| suggestion_label(id).unwrap())
+                .collect(),
+        }],
+        TemplateKind::Workplace => vec![
+            Dropdown {
+                target: "B2:B5001",
+                name: "MedCatHinhThucKham",
+                labels: catalog_labels(catalogs::METHOD),
+            },
+            // Shared labels appear once; the importer chooses the wire ID for M2/M3 or M4.
+            Dropdown {
+                target: "C2:C5001",
+                name: "MedCatHinhThucChiTra",
+                labels: catalog_labels(catalogs::PAYMENT),
+            },
+        ],
+        _ => vec![],
+    }
+}
+
+fn workbook_xml(lists: &[Dropdown]) -> String {
+    let mut xml = WORKBOOK.trim_end_matches("</workbook>").to_owned();
+    if !lists.is_empty() {
+        xml.push_str("<definedNames>");
+        for (index, list) in lists.iter().enumerate() {
+            let col = column_name(index + 1);
+            write!(
+                xml,
+                r#"<definedName name="{}">'Hướng dẫn'!${col}$2:${col}${}</definedName>"#,
+                list.name,
+                list.labels.len() + 1
+            )
+            .unwrap();
+        }
+        xml.push_str("</definedNames>");
+    }
+    xml.push_str("</workbook>");
+    xml
+}
+
+fn data_sheet(kind: TemplateKind, lists: &[Dropdown]) -> String {
     let headers = kind.headers();
     let mut sheet = format!(
         r#"<worksheet xmlns="{SHEET_NS}"><dimension ref="A1:{}1"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" style="2" customWidth="1"/>"#,
@@ -215,6 +269,9 @@ fn data_sheet(kind: TemplateKind) -> String {
     } else if headers.len() > 1 {
         sheet.push_str(r#"<col min="2" max="2" width="27" customWidth="1"/><col min="3" max="3" width="16" customWidth="1"/>"#);
     }
+    if matches!(kind, TemplateKind::Conclusion) {
+        sheet.push_str(r#"<col min="5" max="5" width="62" customWidth="1"/>"#);
+    }
     if let TemplateKind::Cls = kind {
         // Text cells for HCT let a typed percentage be preserved as entered, not as an Excel fraction.
         let hct = headers.iter().position(|&header| header == "HCT").unwrap() + 1;
@@ -229,23 +286,16 @@ fn data_sheet(kind: TemplateKind) -> String {
         inline_cell(&mut sheet, &format!("{}1", column_name(index)), 1, header);
     }
     sheet.push_str("</row></sheetData>");
-    if matches!(kind, TemplateKind::Conclusion) {
-        sheet.push_str(r#"<dataValidations count="1"><dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="Mã đề nghị" prompt="Xem bảng mã trên trang Hướng dẫn." errorTitle="Mã không hợp lệ" error="Chọn mã 1–4 hoặc 5172–5175." sqref="E2:E5001"><formula1>"1,2,3,4,5172,5173,5174,5175"</formula1></dataValidation></dataValidations>"#);
-    } else if matches!(kind, TemplateKind::Workplace) {
-        sheet.push_str(r#"<dataValidations count="2">"#);
-        for (column, groups) in [
-            ("B", [catalogs::METHOD, &[]]),
-            ("C", [catalogs::PAYMENT, catalogs::PAYMENT_M4]),
-        ] {
-            let codes = groups
-                .into_iter()
-                .flatten()
-                .map(|(id, _)| id.to_string())
-                .collect::<Vec<_>>()
-                .join(",");
-            // Unlike arbitrary user strings, catalog codes are numeric and XML-safe.
-            // Do not reject full catalog labels typed instead of selecting an ID.
-            write!(sheet, r#"<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="0" promptTitle="Giữ nguyên nếu để trống" prompt="Chọn mã hoặc nhập tên đầy đủ từ trang Hướng dẫn." sqref="{column}2:{column}5001"><formula1>"{codes}"</formula1></dataValidation>"#).unwrap();
+    if !lists.is_empty() {
+        write!(sheet, r#"<dataValidations count="{}">"#, lists.len()).unwrap();
+        let prompt = if matches!(kind, TemplateKind::Workplace) {
+            "Chọn tên trong danh sách. Để trống nếu muốn giữ nguyên."
+        } else {
+            "Chọn tên đề nghị đã xác nhận."
+        };
+        for list in lists {
+            // Keep legacy IDs pasteable; the importer still validates every non-blank value.
+            write!(sheet, r#"<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="0" promptTitle="Chọn theo tên" prompt="{prompt}" sqref="{}"><formula1>{}</formula1></dataValidation>"#, list.target, list.name).unwrap();
         }
         sheet.push_str("</dataValidations>");
     }
@@ -253,10 +303,19 @@ fn data_sheet(kind: TemplateKind) -> String {
     sheet
 }
 
-fn instructions_sheet(kind: TemplateKind) -> String {
+fn instructions_sheet(kind: TemplateKind, lists: &[Dropdown]) -> String {
     let mut sheet = format!(
-        r#"<worksheet xmlns="{SHEET_NS}"><cols><col min="1" max="1" width="104" customWidth="1"/></cols><sheetData><row r="1" ht="23" customHeight="1">"#
+        r#"<worksheet xmlns="{SHEET_NS}"><cols><col min="1" max="1" width="104" customWidth="1"/>"#
     );
+    if !lists.is_empty() {
+        write!(
+            sheet,
+            r#"<col min="2" max="{}" hidden="1"/>"#,
+            lists.len() + 1
+        )
+        .unwrap();
+    }
+    sheet.push_str(r#"</cols><sheetData><row r="1" ht="23" customHeight="1">"#);
     inline_cell(&mut sheet, "A1", 1, "Hướng dẫn sử dụng mẫu Medinet");
     sheet.push_str("</row>");
     let codes = (1..=4)
@@ -284,15 +343,33 @@ fn instructions_sheet(kind: TemplateKind) -> String {
         .collect(),
         _ => Vec::new(),
     };
-    let notes = COMMON_NOTES
+    let notes: Vec<_> = COMMON_NOTES
         .iter()
         .chain(kind.notes())
         .copied()
-        .chain(codes.iter().chain(&reference).map(String::as_str));
-    for (index, note) in notes.enumerate() {
+        .chain(codes.iter().chain(&reference).map(String::as_str))
+        .collect();
+    let list_rows = lists
+        .iter()
+        .map(|list| list.labels.len())
+        .max()
+        .unwrap_or(0);
+    for index in 0..notes.len().max(list_rows) {
         let row = index + 2;
         write!(sheet, r#"<row r="{row}" ht="32" customHeight="1">"#).unwrap();
-        inline_cell(&mut sheet, &format!("A{row}"), 3, note);
+        if let Some(note) = notes.get(index) {
+            inline_cell(&mut sheet, &format!("A{row}"), 3, note);
+        }
+        for (col, list) in lists.iter().enumerate() {
+            if let Some(label) = list.labels.get(index) {
+                inline_cell(
+                    &mut sheet,
+                    &format!("{}{row}", column_name(col + 1)),
+                    0,
+                    label,
+                );
+            }
+        }
         sheet.push_str("</row>");
     }
     sheet.push_str("</sheetData></worksheet>");
@@ -300,14 +377,16 @@ fn instructions_sheet(kind: TemplateKind) -> String {
 }
 
 pub fn workbook(kind: TemplateKind) -> ZipResult<Vec<u8>> {
-    let data = data_sheet(kind);
-    let instructions = instructions_sheet(kind);
+    let lists = dropdowns(kind);
+    let data = data_sheet(kind, &lists);
+    let instructions = instructions_sheet(kind, &lists);
+    let workbook = workbook_xml(&lists);
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     for (path, xml) in [
         ("[Content_Types].xml", CONTENT_TYPES),
         ("_rels/.rels", ROOT_RELS),
-        ("xl/workbook.xml", WORKBOOK),
+        ("xl/workbook.xml", &workbook),
         ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
         ("xl/styles.xml", STYLES),
         ("xl/worksheets/sheet1.xml", &data),
@@ -445,15 +524,25 @@ mod tests {
         ] {
             let expected = Data::String(format!("{short} (hoặc {wire}): {label}"));
             assert!(notes.rows().flatten().any(|cell| *cell == expected));
+            assert_eq!(
+                notes.get_value((short, 1)),
+                Some(&Data::String(label.into()))
+            );
+            assert_eq!(domain::import::suggestion(label), Some(wire));
         }
-        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        assert!(
+            book.defined_names()
+                .iter()
+                .any(|(name, range)| name == "MedCatDeNghi" && range == "'Hướng dẫn'!$B$2:$B$5")
+        );
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
         let mut sheet = String::new();
         zip.by_name("xl/worksheets/sheet1.xml")
             .unwrap()
             .read_to_string(&mut sheet)
             .unwrap();
         assert!(sheet.contains(r#"sqref="E2:E5001""#));
-        assert!(sheet.contains("1,2,3,4,5172,5173,5174,5175"));
+        assert!(sheet.contains("<formula1>MedCatDeNghi</formula1>"));
     }
 
     #[test]
@@ -482,7 +571,7 @@ mod tests {
                 assert!(notes.rows().flatten().any(|cell| *cell == expected));
             }
         }
-        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
         let mut sheet = String::new();
         zip.by_name("xl/worksheets/sheet1.xml")
             .unwrap()
@@ -490,8 +579,31 @@ mod tests {
             .unwrap();
         assert!(sheet.contains(r#"sqref="B2:B5001""#));
         assert!(sheet.contains(r#"sqref="C2:C5001""#));
-        assert!(sheet.contains("5083,5084,5133"));
-        assert!(sheet.contains("4039,4040,4041,4042,5052,5053,5054"));
+        assert!(sheet.contains("<formula1>MedCatHinhThucKham</formula1>"));
+        assert!(sheet.contains("<formula1>MedCatHinhThucChiTra</formula1>"));
+        assert_eq!(
+            book.defined_names(),
+            [
+                ("MedCatHinhThucKham".into(), "'Hướng dẫn'!$B$2:$B$4".into()),
+                (
+                    "MedCatHinhThucChiTra".into(),
+                    "'Hướng dẫn'!$C$2:$C$5".into()
+                ),
+            ]
+        );
+        for (index, &(_, label)) in catalogs::METHOD.iter().enumerate() {
+            assert_eq!(
+                notes.get_value((index as u32 + 1, 1)),
+                Some(&Data::String(label.into()))
+            );
+        }
+        for (index, &(id, label)) in catalogs::PAYMENT.iter().enumerate() {
+            assert_eq!(
+                notes.get_value((index as u32 + 1, 2)),
+                Some(&Data::String(label.into()))
+            );
+            assert_eq!(catalogs::admin_payment_input(label), Some(id));
+        }
     }
 
     #[test]

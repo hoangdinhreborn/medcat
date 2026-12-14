@@ -910,7 +910,7 @@ async fn prepare_exam(
             (sample, entry.suggestion, entry.cccd.as_deref())
         else {
             return out.push(skipped(
-                "Cần định danh, tuổi đúng mẫu và đề nghị hợp lệ (1–4).",
+                "Cần định danh, tuổi đúng mẫu và đề nghị hợp lệ theo tên hoặc mã.",
             ));
         };
         let Some(label) = suggestion_label(suggestion) else {

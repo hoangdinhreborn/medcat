@@ -13,7 +13,7 @@
 
 1. Tải và mở `MedCat-Windows-x64.exe` từ mục **Assets** của bản MedCat. Cần **Microsoft Edge WebView2 Runtime**; thường đã có sẵn trên Windows 11. Với bản thử, nhận bộ cài trực tiếp từ người quản lý, chạy bộ cài rồi mở **MedCat** từ Start Menu. Windows vẫn có thể cảnh báo nếu bộ cài không có chữ ký Authenticode.
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy MedCat.
-3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** có danh sách chọn mã đề nghị và bảng giải nghĩa trong trang **Hướng dẫn**; mẫu **Tra cứu** và **Nơi công tác** chỉ cần một cột CCCD/CMND.
+3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** và **Chỉnh hành chính** có danh sách thả xuống theo tên; vẫn nhận mã số từ tệp cũ. Mẫu **Tra cứu** chỉ cần cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
 
 ### 01 · Tra cứu

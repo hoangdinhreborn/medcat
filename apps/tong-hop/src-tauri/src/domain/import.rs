@@ -192,13 +192,30 @@ pub(crate) fn suggestion_label(id: u32) -> Option<&'static str> {
         _ => return None,
     })
 }
-fn suggestion(s: &str) -> Option<u32> {
-    let code = match s.parse::<f64>().ok()? {
-        n if (1.0..=4.0).contains(&n) && n.fract() == 0.0 => 5171 + n as u32,
-        n if (5172.0..=5175.0).contains(&n) && n.fract() == 0.0 => n as u32,
-        _ => return None,
-    };
-    Some(code)
+pub(crate) fn suggestion(s: &str) -> Option<u32> {
+    let s = s.trim();
+    if let Ok(number) = s.parse::<f64>() {
+        return match number {
+            n if (1.0..=4.0).contains(&n) && n.fract() == 0.0 => Some(5171 + n as u32),
+            n if (5172.0..=5175.0).contains(&n) && n.fract() == 0.0 => Some(n as u32),
+            _ => None,
+        };
+    }
+    let label = norm(s);
+    (5172..=5175).find(|&id| suggestion_label(id).is_some_and(|name| norm(name) == label))
+}
+
+#[cfg(test)]
+#[test]
+fn conclusion_suggestion_accepts_complete_labels_and_legacy_ids() {
+    for id in 5172..=5175 {
+        assert_eq!(suggestion(suggestion_label(id).unwrap()), Some(id));
+        assert_eq!(suggestion(&(id - 5171).to_string()), Some(id));
+        assert_eq!(suggestion(&id.to_string()), Some(id));
+    }
+    assert_eq!(suggestion("  CHUYEN TUYEN, KHAM CHUYEN KHOA "), Some(5175));
+    assert_eq!(suggestion("Chuyển tuyến"), None);
+    assert_eq!(suggestion(""), None);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
