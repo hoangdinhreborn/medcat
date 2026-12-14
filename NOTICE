@@ -1,0 +1,15 @@
+MedCat
+Copyright 2026 MedCat contributors
+
+Project-owned source files and assets in this revision are licensed under the
+Apache License, Version 2.0, unless an accompanying notice states otherwise.
+
+Noto Sans is distributed under the SIL Open Font License 1.1; see
+apps/tong-hop/src-tauri/fonts/OFL-NotoSans.txt and the adjacent provenance README.
+Third-party dependencies remain under their own licenses. The Node and Rust
+lockfiles identify dependency versions used for builds. Microsoft Windows and
+WebView2 are separate third-party system components.
+
+Apache License 2.0 does not grant rights in the Medinet service or its branding,
+or permission to use a Medinet account, API or patient data. MedCat is not an
+official distribution of the Medinet service.

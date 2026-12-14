@@ -2,6 +2,7 @@
   "name": "medcat",
   "version": "3.0.13",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Hai ứng dụng Medinet desktop độc lập cho Windows",
   "scripts": {
     "build:ui": "node apps/tong-hop/build-ui.mjs",

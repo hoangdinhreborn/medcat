@@ -76,7 +76,7 @@ jobs:
         if: matrix.app == 'tong-hop'
         env:
           MEDCAT_LICENSE_URL: https://medcat.maintaindev.id.vn
-          MEDCAT_OPEN_PREVIEW: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && github.event.repository.private == true && startsWith(github.ref, 'refs/tags/medcat-v') && '1' || '0' }}
+          MEDCAT_OPEN_PREVIEW: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && vars.MEDCAT_OPEN_PREVIEW != '0' && '1' || '0' }}
           # Only trusted version tags may embed the Cloudflare updater and public key.
           MEDINET_PUBLISH_UPDATER: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && '1' || '0' }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && vars.TAURI_UPDATER_PUBLIC_KEY || '' }}
