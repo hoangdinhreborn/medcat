@@ -44,9 +44,9 @@ else if (mode === 'run') {
   const version = JSON.parse(readFileSync(join(base, 'tauri.conf.json'), 'utf8')).version;
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw Error('Phiên bản bộ cài không hợp lệ.');
   const args = [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--ci', '--no-sign', '--bundles', 'nsis', '--target', triple];
-  const openPreview = env.MEDCAT_OPEN_PREVIEW === '1';
+  const requireLicense = env.MEDCAT_REQUIRE_LICENSE === '1';
   for (const key of Object.keys(env)) {
-    if (/^MEDCAT_(?:ENABLE_UPDATER|OPEN_PREVIEW)$/i.test(key)) delete env[key];
+    if (/^MEDCAT_(?:ENABLE_UPDATER|OPEN_PREVIEW|REQUIRE_LICENSE)$/i.test(key)) delete env[key];
   }
   let pubkey;
   if (env.MEDINET_PUBLISH_UPDATER === '1') {
@@ -59,7 +59,7 @@ else if (mode === 'run') {
     }
     if (env.GITHUB_REF_NAME !== `medcat-v${version}`) throw Error('Tag phát hành không khớp tauri.conf.json.');
     env.MEDCAT_ENABLE_UPDATER = '1';
-    if (openPreview) env.MEDCAT_OPEN_PREVIEW = '1';
+    if (requireLicense) env.MEDCAT_REQUIRE_LICENSE = '1';
   }
   // Only a trusted tagged build embeds the cloud channel and public verification key.
   const updater = pubkey ? { pubkey, endpoints: [feed], requireSignedVersion: true, windows: { installMode: 'passive' } } : null;

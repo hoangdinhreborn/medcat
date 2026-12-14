@@ -427,9 +427,14 @@ fn same_license_service(stored: &str, configured: &str) -> bool {
             && configured == "https://medcat.maintaindev.id.vn/")
 }
 
+fn licensing_required() -> bool {
+    option_env!("MEDCAT_REQUIRE_LICENSE") == Some("1")
+}
+
 impl License {
     pub fn new(base: &Path, device_id: impl FnOnce() -> String) -> Self {
-        if option_env!("MEDCAT_OPEN_PREVIEW") == Some("1") {
+        if !licensing_required() {
+            // Activation is disabled by default unless MEDCAT_REQUIRE_LICENSE=1 is set at build time.
             // This build does not open the activation vault, get a license device ID,
             // contact the license service, or fabricate a time-limited lease.
             return Self {
@@ -721,7 +726,7 @@ mod tests {
             device_requested = true;
             String::new()
         });
-        if option_env!("MEDCAT_OPEN_PREVIEW") == Some("1") {
+        if !licensing_required() {
             assert!(!device_requested);
             assert!(service.allowed());
             let status = service.refresh().await;

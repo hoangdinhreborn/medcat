@@ -9,7 +9,7 @@ Chỉ dành cho người được đơn vị cấp quyền xử lý hồ sơ tr�
 
 Từ phiên bản 3.0.12, bản phát hành MedCat đọc thông tin bản mới từ kênh Cloudflare của dự án. Yêu cầu cập nhật không gửi hồ sơ, tài khoản, mã kích hoạt hay token Medinet. Người dùng tự chọn tải và cài bản mới. Các bản cũ có thể kiểm tra thông tin phát hành từ GitHub hoặc chỉ cập nhật thủ công.
 
-Bản thử v3.0.13 không gọi dịch vụ kích hoạt. Chỉ ở các bản có bật cấp phép, app gửi mã kích hoạt hoặc token giấy phép MedCat và một mã thiết bị ngẫu nhiên tới dịch vụ cấp phép. Dịch vụ này không nhận tên, CCCD, hồ sơ khám, mật khẩu hoặc token Medinet.
+Hiện tại các bản MedCat miễn phí không bật kích hoạt và không gọi dịch vụ cấp phép. Chỉ ở các bản có bật cấp phép, app gửi mã kích hoạt hoặc token giấy phép MedCat và một mã thiết bị ngẫu nhiên tới dịch vụ cấp phép. Dịch vụ này không nhận tên, CCCD, hồ sơ khám, mật khẩu hoặc token Medinet.
 
 Trong mục Chỉnh hành chính, phần **Thông tin hành chính** chỉ đọc phiếu đã chọn khi người dùng bấm xem. Sau khi xác minh, app lưu bản đối chiếu tại thời điểm đọc, mã hóa cục bộ bằng DPAPI và tách theo tài khoản Medinet, kể cả nếu không chạy lô. Chỉ tài khoản đã xem có thể mở hoặc xóa từng bản trong lịch sử. Không gửi bản lưu đi hoặc đưa vào tệp xuất. Chỉ đối chiếu hồ sơ thuộc phạm vi được giao và xóa bản lưu khi hết nhu cầu theo quy định của đơn vị.
 
