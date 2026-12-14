@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Medinet Điền nhanh",
+  "version": "0.1.0",
+  "description": "Điền giá trị đã đối chiếu vào ô được chọn trên phiếu Medinet, không tự gửi hoặc lưu phiếu.",
+  "content_scripts": [
+    {
+      "matches": ["https://quanlyskcd.medinet.org.vn/*"],
+      "js": ["core.js", "presets.js", "panel.js"],
+      "run_at": "document_idle",
+      "all_frames": false,
+      "world": "ISOLATED"
+    }
+  ]
+}

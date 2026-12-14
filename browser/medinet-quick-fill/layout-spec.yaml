@@ -1,0 +1,42 @@
+# Medinet Điền nhanh — embedded browser panel
+screen: medinet_quick_fill
+palette: indigo-trust
+neutral_mode: pure
+tokens: ../../docs/design-token.json
+rendering:
+  mount: top_frame_supported_current_record
+  isolation: closed_shadow_root
+  position: fixed_inline_end_block_end
+  surface: floating_filled
+  max_width: 352px
+  motion: none
+layout:
+  launcher: {el: button, shape: filled, intent: primary, label: Điền nhanh}
+  panel:
+    role: region
+    actions:
+      close: {el: button, shape: ghost, label: Đóng}
+    steps:
+      choose:
+        instruction: Bấm vào đúng ô cần điền trên phiếu.
+        interaction: intercept_only_successfully_captured_trusted_unmodified_click
+      edit:
+        target: selected_field_label
+        value: {el: field, shape: outline, default: empty, label: Giá trị đã đối chiếu}
+        suggestion: {el: button, shape: outline, action: copy_explicit_suggestion_to_editor, optional: true}
+        next: {el: button, shape: filled, intent: primary, label: Xem trước}
+      preview:
+        rows: [Trường, Hiện tại, Sẽ điền]
+        description: Chỉ thay đổi ô này; tiện ích không bấm Lưu.
+        back: {el: button, shape: outline, label: Chỉnh lại}
+        confirm: {el: button, shape: filled, intent: primary, label: Xác nhận điền}
+        default_focus: back
+      result:
+        clears_value_and_preview: true
+        next: {el: button, shape: filled, intent: primary, label: Chọn ô khác}
+interaction:
+  escape: close_active_panel_and_return_focus
+  stale: clear_ephemeral_target_value_and_preview_on_route_or_field_change
+  status: aria_live_polite
+  successful_focus: selected_page_field_when_still_connected
+  permission: no_submit_no_network_no_storage
