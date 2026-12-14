@@ -1,6 +1,6 @@
 # Phát hành MedCat với cập nhật trong app
 
-Ở bản mới, repo là `hoangdinhreborn/medcat` và tệp tải là `MedCat-Windows-x64.exe`. Giữ `productName` nội bộ của NSIS, `identifier` và tên executable để cài đè vào đúng vị trí và giữ dữ liệu. Bản v3.0.11 trở về trước cần cài thủ công một lần để chuyển sang kênh Cloudflare từ v3.0.12. Không đổi hay xóa tag lịch sử.
+Ở bản mới, repo là `hoangdinhreborn/medcat` và tệp tải là `MedCat-Windows-x64.exe`. Giữ `productName` nội bộ của NSIS, `identifier` và tên executable để nhận ra bản đã cài và giữ dữ liệu. Từ v3.0.15, vị trí mặc định là `%LOCALAPPDATA%\MedCat`; xem [quy trình kiểm thử chuyển thư mục](<windows-install-migration.md>). Bản v3.0.11 trở về trước cần cài thủ công một lần để chuyển sang kênh Cloudflare từ v3.0.12. Không đổi hay xóa tag lịch sử.
 
 ## Phát beta khi repo là Private
 

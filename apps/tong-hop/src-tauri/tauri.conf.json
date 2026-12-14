@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Medinet Tổng hợp",
-  "version": "3.0.14",
+  "version": "3.0.15",
   "identifier": "vn.medinet.tonghop",
   "build": { "frontendDist": "../ui-build" },
   "app": {
@@ -14,6 +14,6 @@
     "targets": ["nsis"],
     "createUpdaterArtifacts": false,
     "icon": ["icons/icon.ico"],
-    "windows": { "allowDowngrades": false, "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "installerHooks": "medcat-install.nsh" } }
+    "windows": { "allowDowngrades": false, "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "installerHooks": "medcat-install.nsh", "template": "medcat-installer.nsi" } }
   }
 }

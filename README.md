@@ -2,11 +2,11 @@
 
 Ứng dụng cho **Windows x64**, hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Có hai ứng dụng tải riêng: MedCat dùng bộ cài `.exe` ở các bản hỗ trợ cập nhật có ký; Điền nhanh chạy trực tiếp.
 
-[**Bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.14.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.15.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.14 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.14) |
+| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.15 · bản thử](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.15) |
 | **Medinet Điền nhanh** | Ứng dụng điền nhanh riêng; không cần cài MedCat. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với MedCat
@@ -89,7 +89,7 @@ npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 
 - Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medcat/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
 - Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
-- Mã nguồn do dự án sở hữu theo [Apache-2.0](<LICENSE>); xem [NOTICE](<NOTICE>) về ngoại lệ và thành phần bên thứ ba. Giấy phép mã nguồn không cấp quyền truy cập hệ thống Medinet hay hồ sơ người bệnh. Bản thử v3.0.14 không yêu cầu mã kích hoạt; vẫn cần tài khoản Medinet được cấp. Các bản có kiểm tra giấy phép vẫn dùng mã thử một máy hoặc mã dùng chung theo hạn quản trị; không chia sẻ mã công khai. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
+- Mã nguồn do dự án sở hữu theo [Apache-2.0](<LICENSE>); xem [NOTICE](<NOTICE>) về ngoại lệ và thành phần bên thứ ba. Giấy phép mã nguồn không cấp quyền truy cập hệ thống Medinet hay hồ sơ người bệnh. Bản thử v3.0.15 không yêu cầu mã kích hoạt; vẫn cần tài khoản Medinet được cấp. Các bản có kiểm tra giấy phép vẫn dùng mã thử một máy hoặc mã dùng chung theo hạn quản trị; không chia sẻ mã công khai. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
 
 ## Buy me a coffee
 
