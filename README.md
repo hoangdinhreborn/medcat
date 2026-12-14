@@ -1,8 +1,17 @@
+<div align="center">
+
+<img src="apps/tong-hop/src-tauri/icons/icon.png" alt="MedCat" width="96" height="96">
+
 # MedCat
 
-Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. **MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** có bản tiện ích Chrome/Edge thử nghiệm dùng ngay trên phiếu Medinet.
+Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet.<br>**MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** có bản tiện ích Chrome/Edge thử nghiệm dùng ngay trên phiếu Medinet.
 
-[**Bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.16.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
+[![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.16)
+
+[**Tải MedCat v3.0.16**](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.16) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.16.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+
+</div>
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
