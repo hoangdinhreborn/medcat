@@ -6,6 +6,8 @@ export type CandidateComparison = {candidateId: string; changes: {field: string;
 export type PreflightIssue = {line: number | null; severity: 'error' | 'warning'; message: string; source: 'file' | 'list'};
 export type Preflight = {totalRows: number; validRows: number; skippedRows: number; errorCount: number; warningCount: number; issues: PreflightIssue[]; valid: boolean; issuesTruncated: boolean};
 export type LookupDetails = { fields: Record<string, string>; omittedFields: number };
+export type AdminDetails = { groups: {title: string; fields: {label: string; value: string | null}[]}[] };
+export type AdminDetailsInput = { jobId: string; rowId: string; candidateId: string };
 export type RowView = {
   id: string; label: string; detail: string;
   candidates: { id: string; label: string }[];
@@ -70,6 +72,7 @@ export type DesktopApi = {
   history(): Promise<Result<HistoryInfo[]>>;
   historyDetails(input: { jobId: string }): Promise<Result<JobView>>;
   lookupDetails(input: { jobId: string; rowId: string }): Promise<Result<LookupDetails>>;
+  adminDetails(input: AdminDetailsInput): Promise<Result<AdminDetails>>;
   onChange(callback: (snapshot: Snapshot) => void): () => void;
 };
 export type Action = Exclude<keyof DesktopApi, 'onChange' | 'onUpdateProgress' | 'onLicenseChange'>;

@@ -59,6 +59,150 @@ fn workbook_sheet_selection_keeps_strings_and_rejects_cached_formulas() {
     );
 }
 const OTHER: &str = "001201098765";
+
+fn admin_details_target(sample: Sample) -> Target {
+    Target {
+        sample,
+        record_id: 91,
+        form_id: 81,
+        cd_id: Some("777".into()),
+        name: "Hồ sơ giả".into(),
+        date: "2025-06-07".into(),
+        male: None,
+        cccd: Some(CCCD.into()),
+        age: None,
+    }
+}
+
+fn detail_field<'a>(details: &'a AdminDetails, label: &str) -> Option<&'a str> {
+    details
+        .groups
+        .iter()
+        .flat_map(|group| &group.fields)
+        .find(|field| field.label == label)
+        .expect("all projected fields are always present")
+        .value
+        .as_deref()
+}
+
+#[tokio::test]
+async fn admin_detail_reads_verified_legacy_without_returning_arbitrary_form_values() {
+    let target = admin_details_target(Sample::M3);
+    let api = Fake::new(|request: &RequestSpec| {
+        assert_eq!(request.path, adapter::FORM_READ);
+        assert_eq!(request.kind, RequestKind::Read);
+        assert_eq!(request.query["form_id"], "1000092");
+        Ok(json!({"result":{"data":{"formData":[{
+            "Id":777,"phieukhamId":81,"DinhDanhCaNhan":CCCD,"HoTen":"<b>Hồ sơ giả</b>",
+            "NgaySinh":"1964-10-02T00:00:00Z","SDT":"0000000000","TheBHYT":null,
+            "NoiCongTac":2648,"DiaChiHienTai_Tinh":5,"HinhThucChiTraKhamSK":4039,
+            "DiaChiHienTai":"Bearer synthetic-hidden","NgheNghiep":["do-not-project"],
+            "AttachmentFile":"do-not-project","accessToken":"do-not-project"
+        }]}}}))
+    });
+    let details = adapter::read_admin_details(&api, &target).await.unwrap();
+    assert_eq!(detail_field(&details, "Họ và tên"), Some("Hồ sơ giả"));
+    assert_eq!(detail_field(&details, "CCCD/CMND"), Some(CCCD));
+    assert_eq!(detail_field(&details, "Ngày sinh"), Some("02/10/1964"));
+    assert_eq!(detail_field(&details, "Số điện thoại"), Some("0000000000"));
+    assert_eq!(
+        detail_field(&details, "Tỉnh/thành hiện tại"),
+        Some("Tỉnh Tuyên Quang")
+    );
+    assert_eq!(
+        detail_field(&details, "Hình thức chi trả"),
+        Some("Ngân sách thành phố hỗ trợ")
+    );
+    for label in ["Thẻ BHYT", "Địa chỉ hiện tại", "Nghề nghiệp"] {
+        assert_eq!(detail_field(&details, label), None);
+    }
+    let json = serde_json::to_value(&details).unwrap();
+    assert!(
+        json["groups"]
+            .as_array()
+            .is_some_and(|groups| groups.len() == 4)
+    );
+    let wire = json.to_string();
+    for extra in [
+        "do-not-project",
+        "synthetic-hidden",
+        "accessToken",
+        "AttachmentFile",
+    ] {
+        assert!(!wire.contains(extra));
+    }
+    assert_eq!(api.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn admin_detail_legacy_identity_fails_closed_unless_both_other_ids_agree() {
+    let target = admin_details_target(Sample::M2);
+    for form in [
+        json!({"Id":777,"HoTen":"Hồ sơ giả"}),
+        json!({"Id":777,"HoTen":"Hồ sơ giả","phieukhamId":81,"DinhDanhCaNhan":"***"}),
+        json!({"Id":777,"HoTen":"Hồ sơ giả","phieukhamId":81,"DinhDanhCaNhan":OTHER}),
+        json!({"Id":777,"HoTen":"Hồ sơ giả","phieukhamId":82,"DinhDanhCaNhan":CCCD}),
+    ] {
+        let api = Fake::new(|request: &RequestSpec| {
+            assert_eq!(request.kind, RequestKind::Read);
+            Ok(json!({"result":{"data":{"formData":[form.clone()]}}}))
+        });
+        assert_eq!(
+            adapter::read_admin_details(&api, &target)
+                .await
+                .err()
+                .unwrap()
+                .code,
+            "form-unverified"
+        );
+    }
+    let api = Fake::new(|request: &RequestSpec| {
+        assert_eq!(request.kind, RequestKind::Read);
+        Ok(
+            json!({"result":{"data":{"formData":[{"Id":777,"phieukhamId":81,"HoTen":"Hồ sơ giả"}]}}}),
+        )
+    });
+    let details = adapter::read_admin_details(&api, &target).await.unwrap();
+    assert_eq!(detail_field(&details, "CCCD/CMND"), None);
+}
+
+#[tokio::test]
+async fn admin_detail_m4_requires_exact_cccd_and_uses_m4_payment_catalog() {
+    let target = admin_details_target(Sample::M4);
+    for cccd in [CCCD, OTHER] {
+        let api = Fake::new(|request: &RequestSpec| {
+            assert_eq!(request.path, adapter::FORM_READ);
+            assert_eq!(request.kind, RequestKind::Read);
+            assert_eq!(request.query["form_id"], "1000156");
+            Ok(
+                json!({"success":true,"unAuthorizedRequest":false,"result":{"isSucceeded":true,
+                "data":{"id":1000156,"code":"KNCT_TTHC","datasourceId":97,"readDatasourceId":97,
+                    "storeSetData":"KNCT_TTHC_Set","formData":[{"DinhDanhCaNhan":cccd,
+                        "HinhThucChiTraKhamSK":5053,"HinhThucChiTraKhamSK_ChiTiet":5083,
+                        "HoTen":"Hồ sơ giả","TheBHYT":false,"NoiCongTac":99999999,
+                        "DiaChiHienTai_XaPhuong":351,"DiaChiHienTai_XaPhuong_Display":"Xã giả"}]}}}),
+            )
+        });
+        let result = adapter::read_admin_details(&api, &target).await;
+        if cccd == CCCD {
+            let details = result.unwrap();
+            assert_eq!(detail_field(&details, "CCCD/CMND"), Some(CCCD));
+            assert_eq!(
+                detail_field(&details, "Hình thức chi trả"),
+                Some("Người dân tự chi trả")
+            );
+            assert_eq!(
+                detail_field(&details, "Hình thức khám"),
+                Some("Khám theo hợp đồng")
+            );
+            assert_eq!(detail_field(&details, "Thẻ BHYT"), Some("Không"));
+            assert_eq!(detail_field(&details, "Nơi công tác"), Some("Mã 99999999"));
+            assert_eq!(detail_field(&details, "Xã/phường hiện tại"), Some("Xã giả"));
+        } else {
+            assert_eq!(result.err().unwrap().code, "form-unverified");
+        }
+    }
+}
 fn test_input(tool: Tool) -> Input {
     Input {
         tool,

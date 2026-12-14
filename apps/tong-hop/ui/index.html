@@ -259,6 +259,20 @@
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="lookup-details-close" autofocus>Đóng</button></div>
   </dialog>
+  <dialog id="admin-details-dialog" class="modal-panel lookup-details-panel" aria-labelledby="admin-details-title" aria-describedby="admin-details-record admin-details-hint">
+    <h2 id="admin-details-title">Thông tin hành chính</h2>
+    <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Thông tin hành chính của phiếu" tabindex="0">
+      <p id="admin-details-record"></p>
+      <p class="muted" id="admin-details-hint">Chỉ đọc từ phiếu đã chọn, không lưu hoặc xuất thông tin tại đây. Ô trống nghĩa là không có giá trị để hiển thị.</p>
+      <p class="muted" id="admin-details-status" role="status" hidden></p>
+      <div id="admin-details-content" aria-busy="false">
+        <table class="results-table lookup-details-table" id="admin-details-table" hidden>
+          <thead><tr><th scope="col">Trường</th><th scope="col">Giá trị</th></tr></thead>
+        </table>
+      </div>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="admin-details-close" autofocus>Đóng</button></div>
+  </dialog>
   <dialog id="compare-dialog" class="modal-panel compare-panel" aria-labelledby="compare-title">
     <h2 id="compare-title">Trước và sau khi ghi</h2>
     <div class="modal-panel__body stack">

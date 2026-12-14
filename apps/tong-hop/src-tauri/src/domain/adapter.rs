@@ -1,5 +1,8 @@
 use super::import::{clean, date, identity, lab_wire, norm, patient_age, plain, suggestion_label};
-use super::{AdminEdits, LookupResult, LookupStatus, Sample, Target, api_error, auth_failure};
+use super::{
+    AdminDetailField, AdminDetailGroup, AdminDetails, AdminEdits, LookupResult, LookupStatus,
+    Sample, Target, api_error, auth_failure,
+};
 use crate::medinet::{ApiResult, Medinet, RequestKind, RequestSpec};
 use chrono::NaiveDate;
 use regex::Regex;
@@ -1183,6 +1186,256 @@ async fn verified_m4_tthc(api: &dyn Medinet, target: &Target) -> ApiResult<Verif
         guid: form_guid,
         nav_guid,
     })
+}
+
+fn admin_detail_unverified() -> crate::medinet::ApiError {
+    api_error(
+        "form-unverified",
+        "Không xác minh được đúng phiếu hành chính để hiển thị chi tiết.",
+    )
+}
+
+fn legacy_detail_identity(
+    target: &Target,
+    verified: &VerifiedTthc,
+    expected_cccd: &str,
+) -> ApiResult<Option<String>> {
+    let form = &verified.form;
+    let mut saw_identity = false;
+    for (key, value) in form {
+        if !ID_KEYS.iter().any(|alias| key.eq_ignore_ascii_case(alias)) || value.is_null() {
+            continue;
+        }
+        let value = scalar(value).ok_or_else(admin_detail_unverified)?;
+        if value.is_empty() {
+            continue;
+        }
+        // A present value must be the exact canonical identifier, not a masked, malformed,
+        // or prefix match, even when the legacy write proof can rely on the citizen ID.
+        if value != expected_cccd {
+            return Err(admin_detail_unverified());
+        }
+        saw_identity = true;
+    }
+    if saw_identity && exact_id(form, expected_cccd) {
+        return Ok(Some(expected_cccd.into()));
+    }
+    // Older forms may omit CCCD entirely. In that case use *both* report-bound
+    // citizen identity and an explicit form ID, never the requested URL alone.
+    if !saw_identity
+        && target
+            .cd_id
+            .as_deref()
+            .is_some_and(|cd| cd.eq_ignore_ascii_case(&verified.real_cd))
+        && equal_aliases(form, FORM_KEYS, safe_number) == Some(Some(target.form_id))
+    {
+        return Ok(None);
+    }
+    Err(admin_detail_unverified())
+}
+
+fn detail_value(form: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    static TOKEN_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\bbearer\s+\S+|\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}",
+        )
+        .unwrap()
+    });
+    keys.iter()
+        .filter_map(|key| form.get(*key))
+        .find_map(|raw| {
+            let value = match raw {
+                Value::String(s) if s.len() <= 2048 && !TOKEN_VALUE.is_match(s) => plain(s),
+                Value::Number(n) => n.to_string(),
+                _ => return None,
+            };
+            if value.is_empty()
+                || value.starts_with(['{', '['])
+                || matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "null" | "undefined" | "nan"
+                )
+                || TOKEN_VALUE.is_match(&value)
+            {
+                return None;
+            }
+            Some(value)
+        })
+}
+
+fn detail_named_id(value: String) -> String {
+    if value.bytes().all(|byte| byte.is_ascii_digit()) {
+        format!("Mã {value}")
+    } else {
+        value
+    }
+}
+
+fn detail_catalog(
+    form: &Map<String, Value>,
+    key: &str,
+    display_keys: &[&str],
+    catalog: crate::intake::catalogs::Catalog,
+) -> Option<String> {
+    let raw = detail_value(form, &[key]);
+    if let Some(id) = raw.as_ref().and_then(|raw| raw.parse::<u32>().ok())
+        && let Some((_, label)) = catalog.iter().find(|(code, _)| *code == id)
+    {
+        return Some((*label).into());
+    }
+    detail_value(form, display_keys)
+        .or(raw)
+        .map(detail_named_id)
+}
+
+fn admin_detail_view(
+    form: &Map<String, Value>,
+    sample: Sample,
+    cccd: Option<String>,
+) -> AdminDetails {
+    use crate::intake::catalogs;
+    let value = |keys: &[&str]| detail_value(form, keys);
+    let formatted_date = |key| {
+        value(&[key])
+            .and_then(|value| date(&value))
+            .map(|date| date.format("%d/%m/%Y").to_string())
+    };
+    let field = |label, value| AdminDetailField { label, value };
+    let group = |title, fields| AdminDetailGroup { title, fields };
+    let payment = if sample == Sample::M4 {
+        catalogs::PAYMENT_M4
+    } else {
+        catalogs::PAYMENT
+    };
+    let workplace = value(&["NoiCongTac"]).and_then(|text| {
+        if let Ok(id) = text.parse() {
+            Some(super::workplace_name(id).map_or_else(|| detail_named_id(text), str::to_owned))
+        } else {
+            Some(text)
+        }
+    });
+    let named = |keys: &[&str]| value(keys).map(detail_named_id);
+    let insurance = form
+        .get("TheBHYT")
+        .and_then(Value::as_bool)
+        .map(|has_card| if has_card { "Có" } else { "Không" }.to_owned())
+        .or_else(|| value(&["TheBHYT"]));
+    AdminDetails {
+        groups: vec![
+            group(
+                "Định danh",
+                vec![
+                    field("Họ và tên", value(&["HoTen"])),
+                    field("CCCD/CMND", cccd),
+                    field("Ngày sinh", formatted_date("NgaySinh")),
+                    field(
+                        "Giới tính",
+                        detail_catalog(
+                            form,
+                            "GioiTinh",
+                            &["GioiTinh-Display", "GioiTinh_Display"],
+                            &[(263, "Nam"), (264, "Nữ")],
+                        ),
+                    ),
+                    field("Dân tộc", named(&["DanTocId_Display", "DanTocId"])),
+                    field("Ngày cấp CCCD/CMND", formatted_date("NgayCap")),
+                    field("Nơi cấp CCCD/CMND", value(&["NoiCap"])),
+                ],
+            ),
+            group("Liên hệ", vec![field("Số điện thoại", value(&["SDT"]))]),
+            group(
+                "Nơi ở và công tác",
+                vec![
+                    field("Địa chỉ hiện tại", value(&["DiaChiHienTai"])),
+                    field(
+                        "Tỉnh/thành hiện tại",
+                        detail_catalog(
+                            form,
+                            "DiaChiHienTai_Tinh",
+                            &["DiaChiHienTai_Tinh_Display"],
+                            catalogs::PROVINCES,
+                        ),
+                    ),
+                    field(
+                        "Xã/phường hiện tại",
+                        named(&["DiaChiHienTai_XaPhuong_Display", "DiaChiHienTai_XaPhuong"]),
+                    ),
+                    field(
+                        "Nơi công tác",
+                        value(&["NoiCongTac_Display", "NoiCongTac-Display"]).or(workplace),
+                    ),
+                    field(
+                        "Xã/phường nơi công tác",
+                        named(&["NoiCongTac_XaPhuong_Display", "NoiCongTac_XaPhuong"]),
+                    ),
+                    field("Nghề nghiệp", named(&["NgheNghiep", "NgheNghiepId"])),
+                    field("Ngày bắt đầu làm", formatted_date("NgayBatDauLam")),
+                ],
+            ),
+            group(
+                "Khám, chi trả và BHYT",
+                vec![
+                    field("Ngày khám", formatted_date("NgayKham")),
+                    field(
+                        "Đối tượng khám",
+                        named(&["DoiTuongKham_Display", "DoiTuongKham"]),
+                    ),
+                    field("Lý do khám", value(&["LyDoKham", "LyDoKhamSK"])),
+                    field(
+                        "Hình thức khám",
+                        detail_catalog(form, METHOD_FIELD, METHOD_DISPLAYS, catalogs::METHOD),
+                    ),
+                    field(
+                        "Hình thức chi trả",
+                        detail_catalog(form, PAY_FIELD, PAY_DISPLAYS, payment),
+                    ),
+                    field("Nguồn khác — ghi rõ", value(&["NguonKhac_GhiRo"])),
+                    field("Thẻ BHYT", insurance),
+                    field(
+                        "Tình trạng xét nghiệm",
+                        detail_catalog(
+                            form,
+                            "TinhTrangThucHienXetNghiem",
+                            &[
+                                "TinhTrangThucHienXetNghiem-Display",
+                                "TinhTrangThucHienXetNghiem_Display",
+                            ],
+                            catalogs::LAB,
+                        ),
+                    ),
+                ],
+            ),
+        ],
+    }
+}
+
+pub(super) async fn read_admin_details(
+    api: &dyn Medinet,
+    target: &Target,
+) -> ApiResult<AdminDetails> {
+    let expected_cccd = target
+        .cccd
+        .as_deref()
+        .filter(|&id| identity(id).as_deref() == Some(id))
+        .ok_or_else(admin_detail_unverified)?;
+    let read_error = |error: crate::medinet::ApiError| {
+        if auth_failure(&error) {
+            error
+        } else {
+            admin_detail_unverified()
+        }
+    };
+    if target.sample == Sample::M4 {
+        let verified = verified_m4_tthc(api, target).await.map_err(read_error)?;
+        return Ok(admin_detail_view(
+            &verified.form,
+            target.sample,
+            Some(expected_cccd.into()),
+        ));
+    }
+    let verified = verified_tthc(api, target).await.map_err(read_error)?;
+    let cccd = legacy_detail_identity(target, &verified, expected_cccd)?;
+    Ok(admin_detail_view(&verified.form, target.sample, cccd))
 }
 
 fn m4_wire_value(value: &Value) -> Option<Value> {

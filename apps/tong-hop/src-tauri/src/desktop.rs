@@ -341,6 +341,16 @@ async fn medinet(
             }
             return value(details);
         }
+        "adminDetails" => {
+            let x: Choice = decode(payload)?;
+            if x.candidate_id.len() > 256 || x.candidate_id.is_empty() {
+                return Err(ApiError::new("invalid-input"));
+            }
+            return value(
+                jobs.admin_details(exact_id(&x.job_id)?, exact_id(&x.row_id)?, &x.candidate_id)
+                    .await?,
+            );
+        }
         "historyDetails" => {
             let x: JobId = decode(payload)?;
             return value(jobs.history_details(exact_id(&x.job_id)?)?);

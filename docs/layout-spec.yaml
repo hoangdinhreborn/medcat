@@ -82,6 +82,7 @@ regions:
           - { el: field, shape: outline, intent: neutral, action: filter_results }
           - { el: data-table, columns: [item, record, status, action], max_columns: 4 }
           - { el: button, shape: ghost, intent: neutral, action: open(lookup_details), when: row.has_lookup_details, placement: row_action }
+          - { el: button, shape: ghost, intent: neutral, action: open(admin_details), label: Thông tin hành chính, when: workplace_review.ready_row_with_selected_candidate, placement: row_action }
       run_history:
         direction: grid
         columns: 'minmax(280px, 340px) minmax(0, 1fr)'
@@ -140,6 +141,22 @@ overlays:
       - { el: text, role: body-m, bind: lookup.selected_record }
       - { el: text, role: body-m, bind: lookup.omitted_field_count, when: lookup.has_omitted_fields }
       - { el: data-table, columns: [source_field, value], max_columns: 2, empty_value: blank }
+      - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
+  admin_details:
+    type: dialog
+    layer: 3
+    placement: center
+    scroll_owner: body
+    triggers: [selected_live_workplace_review_row]
+    data_source: admin_details_by_job_row_and_candidate
+    persistence: none
+    states:
+      loading: { type: skeleton, mirror: true, delay_ms: 200, animation: pulse }
+      empty: { message: Không có trường thông tin hành chính để hiển thị }
+      error: { message: Không đọc được thông tin hành chính }
+    children:
+      - { el: text, role: body-m, bind: admin_details.selected_candidate }
+      - { el: data-table, columns: [field, value], max_columns: 2, group_by: section, empty_value: blank }
       - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
   comparison:
     type: dialog

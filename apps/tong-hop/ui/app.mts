@@ -1,7 +1,7 @@
 import './bridge.mjs';
 import { setIntakeAccount, setIntakeLicense } from './intake.mjs';
 import { bootLicense, isLicenseError, licenseAllowsRemote, reportLicenseGuard } from './license.mjs';
-import type { DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
+import type { AdminDetailsInput, DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
 
 declare global { interface Window { medinet: DesktopApi } }
 
@@ -802,6 +802,146 @@ function makeLookupButton(getRow: () => RowView | undefined, jobId: string): HTM
   });
   return button;
 }
+const adminDialog = dom<HTMLDialogElement>('admin-details-dialog');
+const adminTable = dom<HTMLTableElement>('admin-details-table');
+const adminContent = dom('admin-details-content');
+let adminRequest = 0;
+let adminSkeleton: number | undefined;
+let activeAdmin: { request: AdminDetailsInput; account: string; opener: HTMLButtonElement } | undefined;
+
+function administrativeCandidate(job: JobView, row: RowView) {
+  if (job.tool !== 'workplace' || job.phase !== 'review' || row.state !== 'ready') return undefined;
+  if (row.choice) return row.candidates.find(candidate => candidate.id === row.choice);
+  return row.candidates.length === 1 ? row.candidates[0] : undefined;
+}
+function administrativeAccount() {
+  if (tool !== 'workplace' || historyOpen || intakeOpen || busy || !licenseAllowsRemote() || typeof api?.adminDetails !== 'function') return undefined;
+  const session = snapshot?.session;
+  if (!session?.account || (session.state !== 'active' && session.state !== 'refreshing')) return undefined;
+  if (Object.values(snapshot?.jobs ?? {}).some(job => job?.phase === 'preparing' || job?.phase === 'running')) return undefined;
+  return session.account;
+}
+function currentAdminTarget(jobId: string, rowId: string) {
+  const account = administrativeAccount();
+  if (!account) return undefined;
+  const job = snapshot?.jobs.workplace;
+  if (!job || job.id !== jobId) return undefined;
+  const row = job.rows.find(item => item.id === rowId);
+  const candidate = row && administrativeCandidate(job, row);
+  if (candidate) return {candidate, account};
+}
+function syncAdminDetails() {
+  if (!activeAdmin) return;
+  const {request, account} = activeAdmin;
+  const target = currentAdminTarget(request.jobId, request.rowId);
+  if (target?.account !== account || target.candidate.id !== request.candidateId) closeAdminDetails(false);
+}
+function adminStatus(message: string) {
+  const status = dom('admin-details-status');
+  text(status, message);
+  status.hidden = !message;
+}
+function clearAdminRows() {
+  for (const body of Array.from(adminTable.tBodies)) body.remove();
+  adminTable.hidden = true;
+}
+function closeAdminDetails(restoreFocus = true) {
+  const opener = activeAdmin?.opener;
+  activeAdmin = undefined;
+  adminRequest++;
+  window.clearTimeout(adminSkeleton);
+  adminSkeleton = undefined;
+  adminContent.setAttribute('aria-busy', 'false');
+  text(dom('admin-details-record'), '');
+  adminStatus('');
+  clearAdminRows();
+  if (!adminDialog.open) return;
+  adminDialog.close();
+  if (restoreFocus) {
+    if (opener?.isConnected && !opener.hidden && !opener.disabled) opener.focus();
+    else if (!historyOpen && !intakeOpen && tool === 'workplace') dom('tab-workplace').focus();
+  }
+}
+
+dom('admin-details-close').addEventListener('click', () => closeAdminDetails());
+adminDialog.addEventListener('cancel', event => { event.preventDefault(); closeAdminDetails(); });
+adminDialog.addEventListener('close', () => { if (!adminDialog.open && activeAdmin) closeAdminDetails(false); });
+window.addEventListener('pagehide', () => closeAdminDetails(false), {once: true});
+
+async function showAdminDetails(jobId: string, rowId: string, opener: HTMLButtonElement) {
+  if (adminDialog.open || lookupDialog.open || compareDialog.open) return;
+  const target = currentAdminTarget(jobId, rowId);
+  if (!target) return;
+  closeAdminDetails(false);
+  const request = {jobId, rowId, candidateId: target.candidate.id};
+  const requestId = adminRequest;
+  activeAdmin = {request, account: target.account, opener};
+  text(dom('admin-details-record'), target.candidate.label);
+  adminContent.setAttribute('aria-busy', 'true');
+  adminStatus('Đang đọc thông tin hành chính…');
+  adminDialog.showModal();
+  const current = () => {
+    syncAdminDetails();
+    return requestId === adminRequest && adminDialog.open;
+  };
+  adminSkeleton = window.setTimeout(() => {
+    if (!current()) return;
+    const placeholder = adminTable.createTBody();
+    for (let index = 0; index < 4; index++) {
+      const line = placeholder.insertRow();
+      line.className = 'skeleton-row';
+      line.setAttribute('aria-hidden', 'true');
+      for (let column = 0; column < 2; column++) {
+        const bar = document.createElement('span');
+        bar.className = 'skeleton';
+        line.insertCell().append(bar);
+      }
+    }
+    adminTable.hidden = false;
+  }, 200);
+  try {
+    const result = await api.adminDetails(request);
+    if (!current()) return;
+    clearAdminRows();
+    if (!result.ok) {
+      adminStatus('Không đọc được thông tin hành chính. Hãy đóng cửa sổ và thử lại.');
+      return;
+    }
+    let hasFields = false;
+    for (const group of result.value.groups) {
+      if (!group.fields.length) continue;
+      hasFields = true;
+      const body = adminTable.createTBody();
+      const heading = document.createElement('th');
+      heading.scope = 'rowgroup';
+      heading.colSpan = 2;
+      heading.className = 'admin-details-group';
+      text(heading, group.title);
+      body.insertRow().append(heading);
+      for (const field of group.fields) {
+        const line = body.insertRow();
+        const label = document.createElement('th');
+        label.scope = 'row';
+        text(label, field.label);
+        line.append(label);
+        text(line.insertCell(), field.value ?? 'Chưa có dữ liệu');
+      }
+    }
+    adminTable.hidden = !hasFields;
+    adminStatus(hasFields ? '' : 'Không có trường thông tin hành chính để hiển thị.');
+  } catch {
+    if (!current()) return;
+    clearAdminRows();
+    adminStatus('Không đọc được thông tin hành chính. Hãy đóng cửa sổ và thử lại.');
+  } finally {
+    if (current()) {
+      window.clearTimeout(adminSkeleton);
+      adminSkeleton = undefined;
+      adminContent.setAttribute('aria-busy', 'false');
+    }
+  }
+}
+
 function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   const item = document.createElement('tr');
   item.dataset.rowId = row.id;
@@ -840,6 +980,16 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
     const active = snapshot?.jobs.lookup;
     return active?.id === job.id ? active.rows.find(candidate => candidate.id === row.id) : undefined;
   }, job.id));
+  if (job.tool === 'workplace') {
+    const admin = document.createElement('button');
+    admin.type = 'button';
+    admin.className = 'btn btn--ghost row-admin-details';
+    admin.setAttribute('aria-haspopup', 'dialog');
+    admin.setAttribute('aria-controls', 'admin-details-dialog');
+    text(admin, 'Thông tin hành chính');
+    admin.addEventListener('click', () => void showAdminDetails(job.id, row.id, admin));
+    item.cells[3].append(admin);
+  }
   item.cells[3].append(decisions);
   return item;
 }
@@ -880,6 +1030,12 @@ function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
   if (lookupButton) {
     lookupButton.hidden = !row.hasLookupDetails;
     lookupButton.setAttribute('aria-label', `Chi tiết tra cứu: ${row.label}`);
+  }
+  const adminButton = action.querySelector<HTMLButtonElement>('.row-admin-details');
+  if (adminButton) {
+    adminButton.hidden = !administrativeCandidate(job, row);
+    adminButton.disabled = !administrativeAccount();
+    adminButton.setAttribute('aria-label', `Thông tin hành chính: ${row.label}`);
   }
   const decisions = action.lastElementChild as HTMLElement;
   decisions.hidden = row.state !== 'unknown';
@@ -1359,6 +1515,7 @@ const sessionTimer = window.setInterval(renderSessionClock, 1000);
 window.addEventListener('pagehide', () => window.clearInterval(sessionTimer), { once: true });
 
 function render() {
+  syncAdminDetails();
   renderSessionClock();
   const session = snapshot?.session;
   const showWork = session?.state === 'active' || session?.state === 'refreshing';
@@ -1427,6 +1584,7 @@ function render() {
 function accept(value: Snapshot) {
   if ((owner && value.session.account && owner !== value.session.account) || value.session.state === 'signed-out') {
     if (lookupDialog.open) closeLookupDetails(false);
+    if (adminDialog.open) closeAdminDetails(false);
     clearHistory();
     forms = createForms();
     intakeOpen = false;
@@ -1450,6 +1608,7 @@ async function init() {
   bindForm();
   if (!api) { main.setAttribute('aria-busy', 'false'); alertAt('login', 'Không thể mở phiên làm việc. Hãy khởi động lại ứng dụng MedCat.'); return; }
   bootLicense(api, () => {
+    syncAdminDetails();
     setIntakeLicense(licenseAllowsRemote());
     if (visibleView === 'work' && !historyOpen && !intakeOpen) { updateForm(); updateResults(); }
   });

@@ -101,6 +101,24 @@ pub struct LookupDetails {
     pub omitted_fields: usize,
 }
 
+/// Ephemeral details read from the current administrative form. Not stored in checkpoints.
+#[derive(Serialize)]
+pub struct AdminDetails {
+    pub groups: Vec<AdminDetailGroup>,
+}
+
+#[derive(Serialize)]
+pub struct AdminDetailGroup {
+    pub title: &'static str,
+    pub fields: Vec<AdminDetailField>,
+}
+
+#[derive(Serialize)]
+pub struct AdminDetailField {
+    pub label: &'static str,
+    pub value: Option<String>,
+}
+
 impl LookupResult {
     pub fn has_details(&self) -> bool {
         !self.fields.is_empty() || self.omitted_fields > 0
@@ -1017,6 +1035,42 @@ async fn prepare_exam(
 
 /// Execute one reviewed row. The host must enforce batch and refusal confirmation before calling this function.
 /// Write delivery errors are never retried here; the caller must treat unknown outcomes as terminal pending review.
+fn detail_target<'a>(row: &'a PreparedRow, candidate_id: &str) -> Option<&'a Target> {
+    let operation = row.operation.as_ref()?;
+    if !matches!(operation, Operation::Workplace { .. })
+        || !row
+            .candidates
+            .iter()
+            .any(|candidate| candidate.id == candidate_id)
+    {
+        return None;
+    }
+    let mut targets = row
+        .targets
+        .iter()
+        .filter(|target| target.key() == candidate_id);
+    let target = targets.next()?;
+    (targets.next().is_none() && target.valid_for(operation)).then_some(target)
+}
+
+pub(crate) fn admin_detail_candidate(row: &PreparedRow, candidate_id: &str) -> bool {
+    detail_target(row, candidate_id).is_some()
+}
+
+pub(crate) async fn read_admin_details(
+    api: &dyn Medinet,
+    row: &PreparedRow,
+    candidate_id: &str,
+) -> ApiResult<AdminDetails> {
+    let target = detail_target(row, candidate_id).ok_or_else(|| {
+        api_error(
+            "invalid-input",
+            "Phiếu không thuộc dòng hành chính đã chọn.",
+        )
+    })?;
+    adapter::read_admin_details(api, target).await
+}
+
 pub async fn execute(
     api: &dyn Medinet,
     row: &PreparedRow,

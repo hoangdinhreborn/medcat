@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc, Mutex, MutexGuard,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use uuid::Uuid;
 
@@ -195,9 +195,28 @@ impl Medinet for LicensedRequest<'_> {
     }
 }
 
+/// A supplemental detail lookup may only dispatch a read. The checked session epoch
+/// is atomic because Session may call the guard while holding its own auth lock.
+struct AdminReadRequest<'a> {
+    transport: &'a dyn Auth,
+    check: &'a (dyn Fn() -> ApiResult<()> + Sync),
+}
+
+#[async_trait]
+impl Medinet for AdminReadRequest<'_> {
+    async fn request(&self, spec: RequestSpec) -> ApiResult<serde_json::Value> {
+        if spec.kind != RequestKind::Read {
+            return Err(ApiError::new("permission"));
+        }
+        self.transport.request_guarded(spec, self.check).await
+    }
+}
+
 pub struct Controller {
     session: Arc<dyn Auth>,
     license_allowed: Box<LicenseGate>,
+    account_epoch: AtomicU64,
+    admin_read: tokio::sync::Mutex<()>,
     store: Store,
     state: Mutex<State>,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -220,6 +239,8 @@ impl Controller {
         Self {
             session,
             license_allowed: Box::new(allowed),
+            account_epoch: AtomicU64::new(0),
+            admin_read: tokio::sync::Mutex::new(()),
             store,
             state: Mutex::new(State::default()),
             changed: Box::new(changed),
@@ -383,6 +404,7 @@ impl Controller {
         {
             let mut s = self.state();
             Self::idle(&s)?;
+            self.account_epoch.fetch_add(1, Ordering::AcqRel);
             s.switching = true;
         }
         let _done = ChangeGuard(self);
@@ -416,6 +438,7 @@ impl Controller {
         {
             let mut s = self.state();
             Self::idle(&s)?;
+            self.account_epoch.fetch_add(1, Ordering::AcqRel);
             s.switching = true;
             s.owner = None;
             s.live.clear();
@@ -1093,6 +1116,85 @@ impl Controller {
         crate::retry_export::encode(&run, &self.store)
     }
 
+    fn admin_detail_row<'a>(
+        state: &'a State,
+        owner: &str,
+        job_id: &str,
+        row_id: &str,
+        candidate_id: &str,
+    ) -> ApiResult<&'a domain::PreparedRow> {
+        let missing = || bad("Hãy chọn đúng phiếu trong phần xem trước Chỉnh hành chính.");
+        let run = state
+            .live
+            .get(&Tool::Workplace)
+            .filter(|run| {
+                run.header.tool == Tool::Workplace
+                    && run.header.owner == owner
+                    && run.header.id == job_id
+                    && run.header.phase == Phase::Review
+            })
+            .ok_or_else(missing)?;
+        let mut matches = run.rows.iter().filter(|row| row.record.id == row_id);
+        let row = matches.next().ok_or_else(missing)?;
+        let chosen = row
+            .choice
+            .as_deref()
+            .or_else(|| match row.record.candidates.as_slice() {
+                [only] => Some(only.id.as_str()),
+                _ => None,
+            });
+        if matches.next().is_some()
+            || row.state != Mark::Ready
+            || chosen != Some(candidate_id)
+            || !domain::admin_detail_candidate(&row.record, candidate_id)
+        {
+            return Err(missing());
+        }
+        Ok(&row.record)
+    }
+
+    pub async fn admin_details(
+        &self,
+        job_id: &str,
+        row_id: &str,
+        candidate_id: &str,
+    ) -> ApiResult<domain::AdminDetails> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
+        let _read = self.admin_read.try_lock().map_err(|_| busy())?;
+        let (owner, epoch, row) = {
+            let state = self.state();
+            Self::idle(&state)?;
+            let owner = self.owner(&state)?;
+            let row = Self::admin_detail_row(&state, &owner, job_id, row_id, candidate_id)?.clone();
+            (owner, self.account_epoch.load(Ordering::Acquire), row)
+        };
+        let check = || {
+            if self.account_epoch.load(Ordering::Acquire) != epoch {
+                return Err(ApiError::new("cancelled"));
+            }
+            if !(self.license_allowed)() {
+                return Err(license_required());
+            }
+            Ok(())
+        };
+        let api = AdminReadRequest {
+            transport: self.session.as_ref(),
+            check: &check,
+        };
+        let outcome = domain::read_admin_details(&api, &row, candidate_id).await;
+        let state = self.state();
+        check()?;
+        if Self::idle(&state).is_err()
+            || self.owner(&state).as_ref().ok() != Some(&owner)
+            || Self::admin_detail_row(&state, &owner, job_id, row_id, candidate_id).is_err()
+        {
+            return Err(ApiError::new("cancelled"));
+        }
+        outcome
+    }
+
     pub fn lookup_details(
         &self,
         job_id: &str,
@@ -1131,6 +1233,201 @@ impl Controller {
 
     pub fn history_details(&self, id: &str) -> ApiResult<JobView> {
         Ok((&self.report(id)?).into())
+    }
+}
+
+#[cfg(test)]
+mod admin_detail_tests {
+    use super::*;
+    use serde_json::json;
+    use std::{sync::atomic::AtomicUsize, time::Duration};
+    use tokio::sync::Notify;
+
+    const CCCD: &str = "001201012345";
+    const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const JOB: &str = "f8d495c5-b4bb-49d1-8d4c-cf115356502b";
+    const FIRST: &str = "m3:91:81";
+    const SECOND: &str = "m3:92:82";
+
+    #[derive(Default)]
+    struct Offline {
+        requests: AtomicUsize,
+        hold: AtomicBool,
+        reading: Notify,
+        release: Notify,
+    }
+
+    #[async_trait]
+    impl Medinet for Offline {
+        async fn request(&self, spec: RequestSpec) -> ApiResult<serde_json::Value> {
+            assert_eq!(
+                spec.kind,
+                RequestKind::Read,
+                "details never dispatch a write"
+            );
+            assert!(spec.path.ends_with("/FormViewerDataByRecord"));
+            assert_eq!(spec.query["record_id"], "81");
+            self.requests.fetch_add(1, Ordering::Relaxed);
+            self.reading.notify_one();
+            if self.hold.load(Ordering::Acquire) {
+                self.release.notified().await;
+            }
+            Ok(
+                json!({"result":{"data":{"formData":[{"Id":777,"DinhDanhCaNhan":CCCD,"HoTen":"Hồ sơ giả"}]}}}),
+            )
+        }
+    }
+
+    #[async_trait]
+    impl Auth for Offline {
+        fn status(&self) -> SessionStatus {
+            SessionStatus {
+                state: "active".into(),
+                account: Some("test-account".into()),
+                expires_at: None,
+                key: Some(OWNER.into()),
+            }
+        }
+        async fn login(&self, _: &str, _: &str) -> ApiResult<SessionStatus> {
+            Ok(self.status())
+        }
+        async fn logout(&self) -> ApiResult<()> {
+            Ok(())
+        }
+        async fn focus(&self) -> ApiResult<()> {
+            Ok(())
+        }
+    }
+
+    fn controller(
+        api: Arc<Offline>,
+        licensed: Arc<AtomicBool>,
+    ) -> (tempfile::TempDir, Arc<Controller>) {
+        let base = tempfile::tempdir().unwrap();
+        let jobs = Arc::new(Controller::new_with_license(
+            api,
+            Store::open(&base.path().join("jobs.sqlite3")).unwrap(),
+            || {},
+            move || licensed.load(Ordering::Acquire),
+        ));
+        let mut state = jobs.state();
+        state.owner = Some(OWNER.into());
+        let record: domain::PreparedRow = serde_json::from_value(json!({
+            "id":"row", "label":"Hồ sơ giả", "detail":"", "state":"ready", "message":"",
+            "candidates":[{"id":FIRST,"label":"Phiếu giả"}],
+            "operation":{"type":"workplace","workplace":2648},
+            "targets":[{"sample":"m3","record_id":91,"form_id":81,"cd_id":"777", "name":"Hồ sơ giả",
+                "date":"2025-06-07","cccd":CCCD}]
+        }))
+        .unwrap();
+        state.live.insert(
+            Tool::Workplace,
+            StoredRun {
+                header: RunHeader {
+                    id: JOB.into(),
+                    owner: OWNER.into(),
+                    tool: Tool::Workplace,
+                    source_name: "fixture".into(),
+                    source_hash: None,
+                    phase: Phase::Review,
+                    updated_at: 0,
+                    message: String::new(),
+                    count: Counts::default(),
+                },
+                rows: vec![RunRow::from(record)],
+            },
+        );
+        drop(state);
+        (base, jobs)
+    }
+
+    #[tokio::test]
+    async fn admin_details_requires_license_live_preview_owner_and_resolved_candidate() {
+        let api = Arc::new(Offline::default());
+        let licensed = Arc::new(AtomicBool::new(false));
+        let (_base, jobs) = controller(api.clone(), licensed.clone());
+        assert_eq!(
+            jobs.admin_details(JOB, "row", FIRST)
+                .await
+                .err()
+                .unwrap()
+                .code,
+            "license-required"
+        );
+        licensed.store(true, Ordering::Release);
+        assert!(jobs.admin_details("wrong", "row", FIRST).await.is_err());
+        assert!(jobs.admin_details(JOB, "wrong", FIRST).await.is_err());
+        assert!(jobs.admin_details(JOB, "row", SECOND).await.is_err());
+        {
+            let mut state = jobs.state();
+            state.live.get_mut(&Tool::Workplace).unwrap().header.phase = Phase::Finished;
+        }
+        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_err());
+        {
+            let mut state = jobs.state();
+            let run = state.live.get_mut(&Tool::Workplace).unwrap();
+            run.header.phase = Phase::Review;
+            run.header.owner = "not-owner".into();
+        }
+        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_err());
+        {
+            let mut state = jobs.state();
+            let run = state.live.get_mut(&Tool::Workplace).unwrap();
+            run.header.owner = OWNER.into();
+            run.rows[0].record.candidates.push(domain::Candidate {
+                id: SECOND.into(),
+                label: "Phiếu khác".into(),
+            });
+        }
+        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_err());
+        assert_eq!(api.requests.load(Ordering::Acquire), 0);
+        jobs.choose(JOB, "row", FIRST).unwrap();
+        assert!(jobs.admin_details(JOB, "row", SECOND).await.is_err());
+        assert!(jobs.admin_details(JOB, "row", FIRST).await.is_ok());
+        assert_eq!(api.requests.load(Ordering::Acquire), 1);
+        assert!(jobs.store.load_run(OWNER, JOB).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn admin_details_is_single_flight_and_discards_results_after_choice_or_session_change() {
+        for replace_choice in [true, false] {
+            let api = Arc::new(Offline::default());
+            api.hold.store(true, Ordering::Release);
+            let (_base, jobs) = controller(api.clone(), Arc::new(AtomicBool::new(true)));
+            let calling = jobs.clone();
+            let request =
+                tokio::spawn(async move { calling.admin_details(JOB, "row", FIRST).await });
+            tokio::time::timeout(Duration::from_secs(3), api.reading.notified())
+                .await
+                .unwrap();
+            assert_eq!(
+                jobs.admin_details(JOB, "row", FIRST)
+                    .await
+                    .err()
+                    .unwrap()
+                    .code,
+                "busy"
+            );
+            if replace_choice {
+                let mut state = jobs.state();
+                let row = &mut state.live.get_mut(&Tool::Workplace).unwrap().rows[0];
+                row.record.candidates.push(domain::Candidate {
+                    id: SECOND.into(),
+                    label: "Phiếu khác".into(),
+                });
+                row.choice = Some(SECOND.into());
+            } else {
+                // Same-account reauthentication keeps the same current row but changes the epoch.
+                jobs.login("fixture-only", "fixture-only").await.unwrap();
+            }
+            api.release.notify_one();
+            let outcome = tokio::time::timeout(Duration::from_secs(3), request)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(outcome.err().unwrap().code, "cancelled");
+            assert_eq!(api.requests.load(Ordering::Acquire), 1);
+        }
     }
 }
 

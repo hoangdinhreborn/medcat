@@ -207,6 +207,7 @@ progress::-moz-progress-bar { background: var(--primary); }
 .lookup-details-table th:first-child { width: 38%; }
 .lookup-details-table th:last-child { width: 62%; }
 .lookup-details-table tbody th { width: auto; background: transparent; border-radius: 0; border-bottom: 1px solid var(--quiet); }
+.lookup-details-table tbody th.admin-details-group { color: var(--ink); border-block-start: 1px solid var(--quiet); padding-block-start: var(--x12); }
 .lookup-details-table td { height: auto; vertical-align: top; white-space: pre-wrap; }
 .history-row-table .row-lookup-details { display: block; margin-top: var(--x4); }
 #intake-clear { justify-self: start; }

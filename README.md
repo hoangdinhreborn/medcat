@@ -26,6 +26,8 @@ Dán danh sách CCCD/CMND và chọn **Nơi công tác**, **Hình thức khám**
 
 Mặc định xử lý phiếu mới nhất. App dùng danh mục chi trả theo mẫu của phiếu: các lựa chọn chung được quy đổi sang mã riêng của M4 (`5052`, `5053`, `5054`). **Người sử dụng lao động chi trả** chỉ có ở M2/M3; phiếu M4 yêu cầu mục này sẽ bị bỏ qua. Chỉ đổi sang **Nguồn khác** khi phiếu đã có diễn giải. Kiểm tra trước khi xác nhận ghi; nếu lần đọc lại không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại.
 
+Trong lô **Xem trước**, chọn đúng phiếu rồi bấm **Thông tin hành chính** để xem các trường hành chính Medinet trả về cho phiếu đó. Phần này chỉ đọc, không mở thêm trường chỉnh sửa và không lưu hay xuất kèm dữ liệu chi tiết này. **Chưa có dữ liệu** nghĩa là phiếu không trả giá trị có thể hiển thị cho mục đó.
+
 ### Tạo phiếu khám · Bản nháp
 
 Chọn tab **Tạo phiếu**, cạnh **Nơi công tác**. Tải mẫu `.xlsx` có hướng dẫn, rồi nhập Excel hoặc CSV cho mẫu `mauphieudk`. App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Ở cột **Xã/Phường**, nhập tên đầy đủ hoặc ID Medinet nếu đã biết. Ví dụ: **Tỉnh Tuyên Quang** (`5`) và **Xã Yên Cường** (`351`). Bấm **Đối chiếu Xã/Phường** để kiểm tra theo tỉnh; app không gửi thông tin người khám và không tự sửa tệp Excel. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.
