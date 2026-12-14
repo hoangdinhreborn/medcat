@@ -580,7 +580,9 @@ fn set_taskbar_identity(identifier: &str) {
 #[cfg(windows)]
 fn set_taskbar_icon(window: &WebviewWindow) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, LoadIconW, SendMessageW, WM_SETICON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ICON_BIG, LoadIconW, SendMessageW, WM_SETICON,
+    };
 
     // Tauri's Windows build embeds bundle.icon as resource 32512; the installed
     // shortcut uses that executable icon. Tao's regular set_icon sets ICON_SMALL only.
@@ -637,7 +639,9 @@ pub fn run() {
             }
             let store = Store::open(&base.join("jobs.sqlite3"))?;
             let device = device_id(&base);
-            let license = Arc::new(crate::licensing::License::new(&base, license_device_id(&base).unwrap_or_default()));
+            let license = Arc::new(crate::licensing::License::new(&base, || {
+                license_device_id(&base).unwrap_or_default()
+            }));
             let gate = license.clone();
             let vault = crate::remember_vault::RememberVault::open(&base)?;
             let session = Arc::new(Session::new_with_remember_store(device, Arc::new(vault))?);
@@ -650,16 +654,18 @@ pub fn run() {
                 }
             }, move || gate.allowed()));
             app.manage(license.clone());
-            let license_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let mut check = tokio::time::interval(Duration::from_secs(60));
-                check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    check.tick().await;
-                    let status = license.refresh().await;
-                    let _ = license_handle.emit_to("main", "medcat-license-state", &status);
-                }
-            });
+            if license.status().state != crate::licensing::LicenseState::OpenPreview {
+                let license_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut check = tokio::time::interval(Duration::from_secs(60));
+                    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        check.tick().await;
+                        let status = license.refresh().await;
+                        let _ = license_handle.emit_to("main", "medcat-license-state", &status);
+                    }
+                });
+            }
             app.manage(jobs.clone());
             app.manage(Updates::new(update_enabled));
             app.manage(Installer::default());

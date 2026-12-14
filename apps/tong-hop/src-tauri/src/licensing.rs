@@ -19,6 +19,7 @@ const MAX_TIMESTAMP: u64 = 253_402_300_799_999;
 #[serde(rename_all = "camelCase")]
 pub enum LicenseState {
     Unconfigured,
+    OpenPreview,
     NeedsActivation,
     Active,
     Expired,
@@ -133,13 +134,17 @@ struct State {
 
 impl State {
     fn allowed(&self, now: Instant) -> bool {
-        self.last == LicenseState::Active && self.lease.is_some_and(|lease| lease.permits(now))
+        self.last == LicenseState::OpenPreview
+            || (self.last == LicenseState::Active
+                && self.lease.is_some_and(|lease| lease.permits(now)))
     }
 
     fn view(&self, now: Instant) -> LicenseStatus {
         let active = self.allowed(now);
         let expired = self.lease.is_some_and(|lease| now >= lease.expires);
-        let state = if active {
+        let state = if self.last == LicenseState::OpenPreview {
+            LicenseState::OpenPreview
+        } else if active {
             LicenseState::Active
         } else if expired {
             LicenseState::Expired
@@ -423,8 +428,23 @@ fn same_license_service(stored: &str, configured: &str) -> bool {
 }
 
 impl License {
-    pub fn new(base: &Path, device_id: String) -> Self {
-        Self::with_origin(base, device_id, option_env!("MEDCAT_LICENSE_URL"))
+    pub fn new(base: &Path, device_id: impl FnOnce() -> String) -> Self {
+        if option_env!("MEDCAT_OPEN_PREVIEW") == Some("1") {
+            // This build does not open the activation vault, get a license device ID,
+            // contact the license service, or fabricate a time-limited lease.
+            return Self {
+                endpoint: None,
+                device_id: String::new(),
+                vault: None,
+                state: Mutex::new(State {
+                    last: LicenseState::OpenPreview,
+                    stored: None,
+                    lease: None,
+                }),
+                serial: tokio::sync::Mutex::new(()),
+            };
+        }
+        Self::with_origin(base, device_id(), option_env!("MEDCAT_LICENSE_URL"))
     }
 
     fn with_origin(base: &Path, device_id: String, configured: Option<&str>) -> Self {
@@ -693,11 +713,44 @@ mod tests {
         assert!(!base.path().join("license-v1").exists());
     }
 
+    #[tokio::test]
+    async fn compiled_open_preview_never_requests_device_or_writes_license_data() {
+        let base = tempfile::tempdir().unwrap();
+        let mut device_requested = false;
+        let service = License::new(base.path(), || {
+            device_requested = true;
+            String::new()
+        });
+        if option_env!("MEDCAT_OPEN_PREVIEW") == Some("1") {
+            assert!(!device_requested);
+            assert!(service.allowed());
+            let status = service.refresh().await;
+            assert_eq!(
+                serde_json::to_value(status).unwrap(),
+                serde_json::json!({"state":"openPreview"})
+            );
+            assert!(service.endpoint.is_none());
+            assert!(service.vault.is_none());
+            assert!(service.activate("Company-Beta_2027").await.is_err());
+        } else {
+            assert!(device_requested);
+            assert_ne!(service.status().state, LicenseState::OpenPreview);
+            assert!(!service.allowed());
+        }
+        assert!(base.path().read_dir().unwrap().next().is_none());
+    }
+
     #[test]
     fn activation_accepts_shared_alias_and_preserves_generated_invites() {
         assert!(invite("Company-Beta_2027"));
         assert!(invite(&format!("mci_{}", "a".repeat(43))));
-        for invalid in ["short", "Code with space", "Mật-khẩu-2027", "bad%value-2027", &"A".repeat(65)] {
+        for invalid in [
+            "short",
+            "Code with space",
+            "Mật-khẩu-2027",
+            "bad%value-2027",
+            &"A".repeat(65),
+        ] {
             assert!(!invite(invalid));
         }
     }

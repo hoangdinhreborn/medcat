@@ -20,15 +20,32 @@ let closingRevision = 0;
 let wasAllowed = false;
 
 // This only guides the UI. The native license guard decides whether work may run.
-export const licenseAllowsRemote = () => current?.state === 'active';
+export const licenseAllowsRemote = () => current?.state === 'active' || current?.state === 'openPreview';
 export const isLicenseError = (code: string) => code.startsWith('license-');
 
 function updateText(el: HTMLElement, value: string) {
   if (el.textContent !== value) el.textContent = value;
 }
 
+function notifyAllowance() {
+  const allowed = licenseAllowsRemote();
+  if (allowed !== wasAllowed) { wasAllowed = allowed; changed(); }
+}
+
 function draw() {
   const state = current?.state;
+  trigger.hidden = state === 'openPreview';
+  if (state === 'openPreview') {
+    form.hidden = true;
+    code.value = '';
+    if (dialog.open) {
+      dialog.close();
+      closingRevision += 1;
+      explanation = '';
+    }
+    notifyAllowance();
+    return;
+  }
   const labels = {
     unconfigured: ['Giấy phép', 'Bản cài này chưa được cấu hình dịch vụ giấy phép.'],
     needsActivation: ['Kích hoạt', 'Thiết bị này chưa được kích hoạt.'],
@@ -49,7 +66,7 @@ function draw() {
   const expiry = current?.expiresAt;
   const deadline = (state === 'active' || state === 'expired') && typeof expiry === 'number' && expiry > 0 && expiry <= 8.64e15
     ? `Hạn sử dụng: ${deadlineFormat.format(expiry)} (giờ Việt Nam).` : '';
-  const help: Record<LicenseStatus['state'], string> = {
+  const help: Record<Exclude<LicenseStatus['state'], 'openPreview'>, string> = {
     unconfigured: 'Liên hệ tác giả để nhận bản cài phù hợp.',
     needsActivation: 'Bản dùng thử có hiệu lực 14 ngày kể từ lần kích hoạt đầu tiên. Nếu chưa có mã mời, hãy liên hệ tác giả.',
     active: deadline || 'Giấy phép cho phép đối chiếu và xử lý hồ sơ qua Medinet.',
@@ -73,13 +90,12 @@ function draw() {
   const refresh = get<HTMLButtonElement>('license-refresh');
   refresh.hidden = state === 'unconfigured';
   refresh.disabled = Boolean(pending);
-  const allowed = licenseAllowsRemote();
-  if (allowed !== wasAllowed) { wasAllowed = allowed; changed(); }
+  notifyAllowance();
 }
 
 function normalize(value: LicenseStatus | undefined): LicenseStatus {
   switch (value?.state) {
-    case 'unconfigured': case 'needsActivation': case 'active': case 'expired': case 'unavailable': case 'revoked': return value;
+    case 'unconfigured': case 'openPreview': case 'needsActivation': case 'active': case 'expired': case 'unavailable': case 'revoked': return value;
     default: return {state: 'unavailable'};
   }
 }
@@ -138,6 +154,7 @@ export function bootLicense(bridge: DesktopApi, onChange: () => void) {
 }
 
 trigger.addEventListener('click', () => {
+  if (current?.state === 'openPreview') return;
   if (!dialog.open) dialog.showModal();
   if (!current) sync();
 });
@@ -154,7 +171,7 @@ get('license-close').addEventListener('click', closeDialog);
 dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
 get('license-refresh').addEventListener('click', () => {
   const bridge = api;
-  if (bridge && !pending && current?.state !== 'unconfigured') void run('refresh', () => bridge.licenseRefresh());
+  if (bridge && !pending && current?.state !== 'unconfigured' && current?.state !== 'openPreview') void run('refresh', () => bridge.licenseRefresh());
 });
 get('license-contact').addEventListener('click', async () => {
   const revision = closingRevision;

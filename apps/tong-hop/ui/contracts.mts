@@ -26,7 +26,7 @@ export type PickedFile = { id: string; name: string; size: number };
 export type UpdateInfo = { currentVersion: string; installable: boolean; manualOnly?: boolean; update: {version: string; notes: string} | null };
 export type UpdateProgress = { phase: 'downloading' | 'installing'; received?: number; total?: number };
 export type LicenseStatus = {
-  state: 'unconfigured' | 'needsActivation' | 'active' | 'expired' | 'unavailable' | 'revoked';
+  state: 'unconfigured' | 'openPreview' | 'needsActivation' | 'active' | 'expired' | 'unavailable' | 'revoked';
   licenseId?: string;
   expiresAt?: number;
   validUntil?: number;
