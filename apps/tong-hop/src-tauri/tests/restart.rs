@@ -225,6 +225,7 @@ async fn lookup_details_are_owner_bound_and_survive_restart_without_network() {
         workplace: None,
         exam_method: None,
         payment: None,
+        admin_extra: None,
         all: false,
         refuse_blanks: false,
     })
@@ -274,6 +275,7 @@ async fn prepare(controller: &Arc<Controller>) -> String {
             workplace: None,
             exam_method: None,
             payment: None,
+            admin_extra: None,
             all: false,
             refuse_blanks: false,
         })
@@ -308,6 +310,7 @@ async fn invalid_local_input_never_reaches_medinet_even_without_renderer_check()
         workplace: None,
         exam_method: None,
         payment: None,
+        admin_extra: None,
         all: false,
         refuse_blanks: false,
     })

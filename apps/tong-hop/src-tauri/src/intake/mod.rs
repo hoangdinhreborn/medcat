@@ -5,7 +5,6 @@ mod import;
 pub mod wire;
 
 use crate::domain::Upload;
-#[cfg(any(feature = "desktop", test))]
 use crate::medinet::ApiError;
 use crate::medinet::ApiResult;
 use import::{IntakeImport, IntakeRow};
@@ -107,7 +106,6 @@ pub(crate) struct AddressCheck {
     issues: Vec<Notice>,
 }
 
-#[cfg(any(feature = "desktop", test))]
 async fn read_intake(
     api: &dyn crate::medinet::Medinet,
     request: wire::OfflineRequest,
@@ -200,7 +198,31 @@ pub(crate) async fn verify_addresses(
         .map_err(|_| fail())?
 }
 
-#[cfg(any(feature = "desktop", test))]
+pub(crate) async fn verified_ward_label(
+    api: &dyn crate::medinet::Medinet,
+    province: u32,
+    ward: u32,
+) -> ApiResult<String> {
+    use std::num::NonZeroU32;
+    let fail = || ApiError {
+        code: "write-rejected",
+        message: "Không xác minh được mã phường/xã thuộc tỉnh/thành của phiếu; chưa ghi.".into(),
+    };
+    let guid = uuid::Uuid::new_v4();
+    let blank = read_intake(api, wire::blank_request(guid)).await?;
+    let context =
+        wire::BlankFormContext::from_response(guid, NonZeroU32::new(130).unwrap(), &blank)
+            .map_err(|_| fail())?;
+    let request = wire::Catalog::Wards
+        .request(&context, NonZeroU32::new(province))
+        .map_err(|_| fail())?;
+    let response = read_intake(api, request).await?;
+    ward_entries(&response)
+        .ok_or_else(fail)?
+        .remove(&ward)
+        .ok_or_else(fail)
+}
+
 fn ward_entries(response: &serde_json::Value) -> Option<BTreeMap<u32, String>> {
     let result = &response["result"];
     if response["success"].as_bool() != Some(true)
@@ -220,10 +242,7 @@ fn ward_entries(response: &serde_json::Value) -> Option<BTreeMap<u32, String>> {
             .ok()
             .filter(|id| *id > 0)?;
         let label = item["Name"].as_str()?.trim();
-        if label.is_empty()
-            || label.len() > 200
-            || entries.insert(id, catalogs::key(label)).is_some()
-        {
+        if label.is_empty() || label.len() > 200 || entries.insert(id, label.to_owned()).is_some() {
             return None;
         }
     }
@@ -238,7 +257,7 @@ fn ward_matches(entries: &BTreeMap<u32, String>, raw: &str) -> bool {
     let name = catalogs::key(raw);
     entries
         .values()
-        .filter(|value| **value == name)
+        .filter(|value| catalogs::key(value) == name)
         .take(2)
         .count()
         == 1

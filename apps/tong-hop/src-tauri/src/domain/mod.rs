@@ -38,11 +38,70 @@ pub struct Input {
     pub workplace: Option<u32>,
     pub exam_method: Option<u32>,
     pub payment: Option<u32>,
+    pub admin_extra: Option<AdminExtra>,
     #[serde(default)]
     pub all: bool,
     #[serde(default, alias = "refuse_blanks")]
     pub refuse_blanks: bool,
 }
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdminExtra {
+    pub ward: Option<AdminWard>,
+    pub exam_date: Option<String>,
+    pub subject: Option<u32>,
+    pub location: Option<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdminWard {
+    pub province_id: u32,
+    pub ward_id: u32,
+}
+
+impl AdminExtra {
+    fn any(&self) -> bool {
+        self.ward.is_some()
+            || self.exam_date.is_some()
+            || self.subject.is_some()
+            || self.location.is_some()
+    }
+
+    fn validate(&self) -> ApiResult<()> {
+        use crate::intake::catalogs::{LOCATION, PROVINCES, SUBJECT};
+        if self
+            .ward
+            .as_ref()
+            .is_some_and(|w| w.ward_id == 0 || catalog_label(PROVINCES, w.province_id).is_none())
+        {
+            return Err(bad_input("Tỉnh/thành hoặc mã phường/xã không hợp lệ."));
+        }
+        if self.exam_date.as_deref().is_some_and(|s| {
+            s.len() != 10
+                || NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                    .ok()
+                    .is_none_or(|date| {
+                        date.format("%Y-%m-%d").to_string() != s || s.starts_with("0000")
+                    })
+        }) {
+            return Err(bad_input("Ngày khám không hợp lệ."));
+        }
+        if self
+            .subject
+            .is_some_and(|id| catalog_label(SUBJECT, id).is_none())
+            || self
+                .location
+                .is_some_and(|id| catalog_label(LOCATION, id).is_none())
+        {
+            return Err(bad_input(
+                "Đối tượng hoặc địa điểm khám ngoài danh mục đã biết.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Upload {
     pub name: String,
@@ -207,6 +266,8 @@ enum Operation {
         exam_method: Option<u32>,
         #[serde(default)]
         payment: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<AdminExtra>,
     },
 }
 
@@ -377,10 +438,29 @@ impl PreparedRow {
             Some(Operation::Workplace {
                 exam_method,
                 payment,
+                extra,
                 ..
-            }) => Some((*exam_method, *payment)),
+            }) if extra.as_ref().is_none_or(|extra| !extra.any()) => Some((*exam_method, *payment)),
             _ => None,
         }
+    }
+}
+
+pub fn admin_extra_catalogs() -> crate::models::AdminExtraCatalogs {
+    use crate::intake::catalogs::{Catalog, LOCATION, PROVINCES, SUBJECT};
+    let list = |items: Catalog| {
+        items
+            .iter()
+            .map(|&(id, name)| Workplace {
+                id,
+                name: name.into(),
+            })
+            .collect()
+    };
+    crate::models::AdminExtraCatalogs {
+        provinces: list(PROVINCES),
+        subjects: list(SUBJECT),
+        locations: list(LOCATION),
     }
 }
 
@@ -644,11 +724,20 @@ pub async fn prepare_with(
                 input.workplace,
                 input.exam_method,
                 input.payment,
+                input.admin_extra.as_ref().is_some_and(AdminExtra::any),
             )?;
             drop(input.file);
             for row in rows {
                 check_cancel(is_cancelled)?;
-                prepare_workplace(&search, &mut out, &row, input.all, today).await?;
+                prepare_workplace(
+                    &search,
+                    &mut out,
+                    &row,
+                    input.admin_extra.as_ref().filter(|extra| extra.any()),
+                    input.all,
+                    today,
+                )
+                .await?;
             }
         }
         Tool::Lookup => {
@@ -736,6 +825,7 @@ async fn prepare_workplace(
     search: &Search<'_>,
     out: &mut Collector<'_>,
     row: &import::AdminRow,
+    extra: Option<&AdminExtra>,
     all: bool,
     today: NaiveDate,
 ) -> ApiResult<()> {
@@ -744,9 +834,13 @@ async fn prepare_workplace(
         workplace: row.workplace,
         exam_method: row.exam_method,
         payment: row.payment,
+        extra: extra.cloned(),
     };
+    if let Some(extra) = extra {
+        extra.validate()?;
+    }
     let edits = admin_edits(Sample::M3, row.workplace, row.exam_method, row.payment)?;
-    if !edits.any() {
+    if !edits.any() && extra.is_none() {
         return out.push(base(
             id,
             "Giữ nguyên",
@@ -762,6 +856,20 @@ async fn prepare_workplace(
         edits
             .payment
             .map(|(_, v)| format!("Hình thức chi trả: {v}")),
+        extra
+            .and_then(|e| e.ward.as_ref())
+            .map(|w| format!("Phường/xã: mã {} · tỉnh mã {}", w.ward_id, w.province_id)),
+        extra
+            .and_then(|e| e.exam_date.as_ref())
+            .map(|d| format!("Ngày khám: {d}")),
+        extra
+            .and_then(|e| e.subject)
+            .and_then(|id| catalog_label(crate::intake::catalogs::SUBJECT, id))
+            .map(|v| format!("Đối tượng khám: {v}")),
+        extra
+            .and_then(|e| e.location)
+            .and_then(|id| catalog_label(crate::intake::catalogs::LOCATION, id))
+            .map(|v| format!("Địa điểm khám: {v}")),
         Some(
             if all {
                 "Tất cả phiếu"
@@ -810,7 +918,7 @@ async fn prepare_workplace(
         }
     }
     let mut seen = BTreeSet::new();
-    for matched in matches.into_iter().take(if all { usize::MAX } else { 1 }) {
+    for mut matched in matches.into_iter().take(if all { usize::MAX } else { 1 }) {
         let target = &matched.target;
         if !seen.insert((target.sample.exam(), target.form_id)) {
             continue;
@@ -820,6 +928,15 @@ async fn prepare_workplace(
             target.sample.upper(),
             target.form_id
         );
+        if target.sample == Sample::M4 && extra.is_some() {
+            out.push(base(
+                label,
+                &detail,
+                RowState::Skipped,
+                "Các tùy chọn hành chính mới chưa hỗ trợ Mẫu 4; giữ nguyên cả phiếu.",
+            ))?;
+            continue;
+        }
         if let Err(error) = admin_edits(target.sample, row.workplace, row.exam_method, row.payment)
         {
             out.push(base(label, &detail, RowState::Skipped, error.message))?;
@@ -833,6 +950,17 @@ async fn prepare_workplace(
                 "Thiếu mã mục tiêu đã xác minh; chưa ghi.",
             ))?;
             continue;
+        }
+        if let Some(extra) = extra {
+            check_cancel(out.cancelled)?;
+            let edits = admin_edits(target.sample, row.workplace, row.exam_method, row.payment)?;
+            match adapter::preview_admin_extra(search.api, target, edits, extra).await {
+                Ok(changes) => matched.comparison.changes.extend(changes),
+                Err(error) => {
+                    out.read_failure(error, label, detail.clone())?;
+                    continue;
+                }
+            }
         }
         out.push(ready(
             label,
@@ -1056,6 +1184,49 @@ fn detail_target<'a>(row: &'a PreparedRow, candidate_id: &str) -> Option<&'a Tar
     (targets.next().is_none() && target.valid_for(operation)).then_some(target)
 }
 
+/// Check both the shared exam identity and the actual write route where needed.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum QueueWriteKey {
+    Exam(bool, u64),
+    AdministrativeForm(bool, u64),
+}
+
+pub(crate) fn queue_write_keys(
+    tool: Tool,
+    row: &PreparedRow,
+    candidate_id: &str,
+) -> Option<[Option<QueueWriteKey>; 2]> {
+    let operation = row.operation.as_ref()?;
+    if !matches!(
+        (tool, operation),
+        (Tool::Workplace, Operation::Workplace { .. })
+            | (Tool::Conclusion, Operation::Conclusion { .. })
+            | (Tool::Cls, Operation::Cls { .. } | Operation::Refuse)
+    ) || !row
+        .candidates
+        .iter()
+        .any(|candidate| candidate.id == candidate_id)
+    {
+        return None;
+    }
+    let mut matches = row
+        .targets
+        .iter()
+        .filter(|target| target.key() == candidate_id);
+    let target = matches.next()?;
+    if matches.next().is_some() || !target.valid_for(operation) {
+        return None;
+    }
+    let m4 = target.sample == Sample::M4;
+    // Refusal writes to the legacy administrative route, even on an M4 exam.
+    let secondary = match operation {
+        Operation::Workplace { .. } => Some(QueueWriteKey::AdministrativeForm(m4, target.form_id)),
+        Operation::Refuse => Some(QueueWriteKey::AdministrativeForm(false, target.form_id)),
+        _ => None,
+    };
+    Some([Some(QueueWriteKey::Exam(m4, target.record_id)), secondary])
+}
+
 pub(crate) fn admin_detail_candidate(row: &PreparedRow, candidate_id: &str) -> bool {
     detail_target(row, candidate_id).is_some()
 }
@@ -1121,7 +1292,12 @@ pub async fn execute(
             workplace,
             exam_method,
             payment,
+            extra,
         } => {
+            let edits = admin_edits(target.sample, *workplace, *exam_method, *payment)?;
+            if let Some(extra) = extra.as_ref().filter(|extra| extra.any()) {
+                return adapter::save_admin_extra(api, target, edits, extra).await;
+            }
             return adapter::save_admin(
                 api,
                 target,

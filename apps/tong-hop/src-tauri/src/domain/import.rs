@@ -913,6 +913,7 @@ pub(super) fn admin_report(
     workplace: Option<u32>,
     exam_method: Option<u32>,
     payment: Option<u32>,
+    has_extra: bool,
     mut issue: impl FnMut(AdminSource, Option<usize>, bool, String),
 ) -> AdminReport {
     let mut result = AdminReport::default();
@@ -1040,7 +1041,8 @@ pub(super) fn admin_report(
                 };
                 if let Some((start, id, columns)) = layout {
                     let initial_count = result.total_rows;
-                    let structured = columns.method.is_some() || columns.payment.is_some();
+                    let structured =
+                        !has_extra && (columns.method.is_some() || columns.payment.is_some());
                     for (index, row) in table.rows.iter().enumerate().skip(start) {
                         if row.iter().all(String::is_empty) {
                             continue;
@@ -1189,6 +1191,7 @@ pub(super) fn admin_rows(
     workplace: Option<u32>,
     exam_method: Option<u32>,
     payment: Option<u32>,
+    has_extra: bool,
 ) -> ApiResult<Vec<AdminRow>> {
     let mut first_error = None;
     let report = admin_report(
@@ -1197,6 +1200,7 @@ pub(super) fn admin_rows(
         workplace,
         exam_method,
         payment,
+        has_extra,
         |source, line, blocking, message| {
             if blocking && first_error.is_none() {
                 first_error = Some(if let Some(line) = line {
@@ -1214,7 +1218,7 @@ pub(super) fn admin_rows(
                 .unwrap_or("Danh sách hành chính không hợp lệ."),
         ));
     }
-    if !report.rows.iter().any(AdminRow::has_changes) {
+    if !has_extra && !report.rows.iter().any(AdminRow::has_changes) {
         return Err(bad_input(
             "Không có mục cần đổi. Chọn Nơi công tác chung hoặc nhập Hình thức khám/chi trả theo nguồn.",
         ));
@@ -1232,7 +1236,15 @@ mod admin_input_tests {
             name: "fixture.csv".into(),
             bytes: "CCCD,Hình thức khám,Hình thức chi trả\n000000000001,,5052\n000000000002,,5053\n000000000003,,5054\n000000000004,,4040\n000000000005,5084,\n".as_bytes().into(),
         };
-        let rows = admin_rows(Some("000000000001"), Some(&file), None, None, Some(4039)).unwrap();
+        let rows = admin_rows(
+            Some("000000000001"),
+            Some(&file),
+            None,
+            None,
+            Some(4039),
+            false,
+        )
+        .unwrap();
         assert_eq!(rows.len(), 5, "duplicate aliases describe the same change");
         assert_eq!(
             rows.iter().map(|r| r.payment).collect::<Vec<_>>(),

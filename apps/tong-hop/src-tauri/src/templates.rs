@@ -443,6 +443,7 @@ mod tests {
                     workplace: (tool == Tool::Workplace).then(|| domain::workplaces()[0].id),
                     exam_method: None,
                     payment: None,
+                    admin_extra: None,
                     all: false,
                     refuse_blanks: true,
                 },

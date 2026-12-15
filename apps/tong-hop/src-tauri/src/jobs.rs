@@ -13,6 +13,9 @@ use std::sync::{
 };
 use uuid::Uuid;
 
+mod file_queue;
+use file_queue::Queue;
+
 pub const MAX_FILE: usize = 12 * 1024 * 1024;
 fn err(code: &'static str, message: &str) -> ApiError {
     ApiError {
@@ -129,6 +132,7 @@ struct State {
     drafts: BTreeMap<Tool, RunHeader>,
     missing_sources: BTreeSet<String>,
     files: Vec<Source>,
+    file_queue: Option<Queue>,
     active: Option<Active>,
     switching: bool,
     closing: bool,
@@ -385,6 +389,14 @@ impl Controller {
             jobs,
             drafts,
             workplaces: domain::workplaces(),
+            admin_extra_catalogs: domain::admin_extra_catalogs(),
+            file_queue: if same {
+                s.file_queue
+                    .as_ref()
+                    .map(|queue| queue.view(s.live.get(&queue.tool())))
+            } else {
+                None
+            },
         }
     }
     pub async fn login(&self, user: &str, pass: &str) -> ApiResult<()> {
@@ -428,6 +440,7 @@ impl Controller {
         if s.owner.as_deref() != Some(&owner) {
             s.live.clear();
             s.files.clear();
+            s.file_queue = None;
             s.missing_sources.clear();
         }
         s.owner = Some(owner);
@@ -444,6 +457,7 @@ impl Controller {
             s.live.clear();
             s.drafts.clear();
             s.files.clear();
+            s.file_queue = None;
             s.missing_sources.clear();
         }
         let _done = ChangeGuard(self);
@@ -457,6 +471,10 @@ impl Controller {
         if self.owner(&s)? != owner {
             return Err(signed_out());
         }
+        Self::validate_file(&name, &bytes)?;
+        Ok(Self::insert_file(&mut s, owner, name, bytes))
+    }
+    fn validate_file(name: &str, bytes: &[u8]) -> ApiResult<()> {
         if bytes.is_empty() || bytes.len() > MAX_FILE {
             return Err(bad("File phải khác rỗng và tối đa 12 MB."));
         }
@@ -470,6 +488,9 @@ impl Controller {
         ) {
             return Err(bad("Chỉ hỗ trợ file Excel hoặc CSV."));
         }
+        Ok(())
+    }
+    fn insert_file(s: &mut State, owner: &str, name: String, bytes: Vec<u8>) -> PickedFile {
         if s.files.len() >= 4 {
             s.files.remove(0);
         }
@@ -486,7 +507,28 @@ impl Controller {
             hash: digest(&bytes),
             bytes,
         });
-        Ok(info)
+        info
+    }
+    pub fn accept_batch_files(
+        &self,
+        owner: &str,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> ApiResult<Vec<PickedFile>> {
+        let mut s = self.state();
+        Self::idle(&s)?;
+        if self.owner(&s)? != owner {
+            return Err(signed_out());
+        }
+        if !(2..=3).contains(&files.len()) {
+            return Err(bad("Hãy chọn 2–3 tệp."));
+        }
+        for (name, bytes) in &files {
+            Self::validate_file(name, bytes)?;
+        }
+        Ok(files
+            .into_iter()
+            .map(|(name, bytes)| Self::insert_file(&mut s, owner, name, bytes))
+            .collect())
     }
     fn selected(s: &State, id: Option<&str>, owner: &str) -> ApiResult<Option<Source>> {
         id.map(|id| {
@@ -571,6 +613,7 @@ impl Controller {
             workplace: input.workplace,
             exam_method: input.exam_method,
             payment: input.payment,
+            admin_extra: input.admin_extra,
             all: input.all,
             refuse_blanks: input.refuse_blanks,
         }
@@ -603,6 +646,12 @@ impl Controller {
             let mut s = self.state();
             Self::idle(&s)?;
             let owner = self.owner(&s)?;
+            if s.file_queue
+                .as_ref()
+                .is_some_and(|queue| queue.tool() == input.tool)
+            {
+                return Err(bad("Hãy đóng hàng đợi của công cụ này trước."));
+            }
             if s.drafts.get(&input.tool).is_some_and(is_draft) {
                 return Err(err(
                     "checkpoint",
@@ -727,10 +776,16 @@ impl Controller {
             let a = s
                 .active
                 .as_ref()
-                .filter(|a| a.id == id)
+                .filter(|a| {
+                    a.id == id
+                        || s.file_queue
+                            .as_ref()
+                            .is_some_and(|q| q.shares_active(id, &a.id))
+                })
                 .ok_or_else(|| bad("Lô này không chạy."))?;
             a.cancel.store(true, Ordering::Release);
-            if let Some(run) = s.live.values_mut().find(|r| r.header.id == id) {
+            let active_id = a.id.clone();
+            if let Some(run) = s.live.values_mut().find(|r| r.header.id == active_id) {
                 run.header.message = "Đang dừng sau dòng hiện tại…".into();
             }
         }
@@ -775,6 +830,14 @@ impl Controller {
             self.owner(&s)?;
             let mut run = Self::live_by_id(&s, id)?;
             let tool = run.header.tool;
+            if s.file_queue
+                .as_ref()
+                .is_some_and(|queue| queue.tool() == tool)
+            {
+                return Err(bad(
+                    "Hãy xác nhận hoặc đóng hàng đợi của công cụ này trước.",
+                ));
+            }
             if tool == Tool::Lookup || !matches!(run.header.phase, Phase::Paused | Phase::Review) {
                 return Err(bad("Lô chưa sẵn sàng để ghi."));
             }
@@ -835,7 +898,17 @@ impl Controller {
         tokio::spawn(async move { me.execute(run, cancel).await });
         Ok(())
     }
-    async fn execute(self: Arc<Self>, mut run: StoredRun, cancel: Arc<AtomicBool>) {
+    async fn execute(self: Arc<Self>, run: StoredRun, cancel: Arc<AtomicBool>) {
+        let (run, _) = self.execute_one(run, &cancel, false).await;
+        self.finish(run);
+    }
+
+    async fn execute_one(
+        &self,
+        mut run: StoredRun,
+        cancel: &AtomicBool,
+        stop_on_failure: bool,
+    ) -> (StoredRun, bool) {
         let mut last = std::time::Instant::now();
         let mut persist_problem = false;
         for i in 0..run.rows.len() {
@@ -907,7 +980,9 @@ impl Controller {
                 self.publish();
                 last = std::time::Instant::now();
             }
-            if matches!(run.rows[i].state, Mark::Ready | Mark::Unknown) {
+            if matches!(run.rows[i].state, Mark::Ready | Mark::Unknown)
+                || (stop_on_failure && run.rows[i].state == Mark::Failed)
+            {
                 break;
             }
         }
@@ -925,16 +1000,17 @@ impl Controller {
             }
         }
         if let Err(e) = self.store.update_run(&run.header) {
+            persist_problem = true;
             run.header.message = text_error(&e);
         }
         // Reload the durable header when a storage error leaves an in-flight marker behind.
-        let saved = self
-            .store
-            .load_run(&run.header.owner, &run.header.id)
-            .ok()
-            .flatten()
-            .map(|saved| saved.header)
-            .unwrap_or_else(|| run.header.clone());
+        let saved = match self.store.load_run(&run.header.owner, &run.header.id) {
+            Ok(Some(saved)) => saved.header,
+            _ => {
+                persist_problem = true;
+                run.header.clone()
+            }
+        };
         {
             let mut s = self.state();
             if is_draft(&saved) {
@@ -943,12 +1019,20 @@ impl Controller {
                 s.drafts.remove(&saved.tool);
             }
         }
-        self.finish(run);
+        (run, !persist_problem)
     }
 
     pub fn restore(&self, tool: Tool, id: Option<&str>, file: Option<&str>) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
+        if s.file_queue
+            .as_ref()
+            .is_some_and(|queue| queue.tool() == tool)
+        {
+            return Err(bad(
+                "Hãy đóng hàng đợi của công cụ này trước khi khôi phục lô.",
+            ));
+        }
         let owner = self.owner(&s)?;
         let head = s
             .drafts
@@ -1001,6 +1085,12 @@ impl Controller {
     pub fn discard(&self, tool: Tool) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
+        if s.file_queue
+            .as_ref()
+            .is_some_and(|queue| queue.tool() == tool)
+        {
+            return Err(bad("Hãy đóng hàng đợi của công cụ này trước khi đóng lô."));
+        }
         self.owner(&s)?;
         let mut head = s
             .drafts

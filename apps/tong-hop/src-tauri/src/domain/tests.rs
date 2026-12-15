@@ -96,6 +96,8 @@ async fn admin_detail_reads_verified_legacy_without_returning_arbitrary_form_val
             "Id":777,"phieukhamId":81,"DinhDanhCaNhan":CCCD,"HoTen":"<b>Hồ sơ giả</b>",
             "NgaySinh":"1964-10-02T00:00:00Z","SDT":"0000000000","TheBHYT":null,
             "NoiCongTac":2648,"DiaChiHienTai_Tinh":5,"HinhThucChiTraKhamSK":4039,
+            "DiaChiHienTai_XaPhuong":351,"NoiCongTac_XaPhuong":777,"NgayKham":"2025-06-07T14:00:00",
+            "DoiTuong_M13":null,"DoiTuongKham_Display":"Cơ sở khám thử",
             "DiaChiHienTai":"Bearer synthetic-hidden","NgheNghiep":["do-not-project"],
             "AttachmentFile":"do-not-project","accessToken":"do-not-project"
         }]}}}))
@@ -113,7 +115,22 @@ async fn admin_detail_reads_verified_legacy_without_returning_arbitrary_form_val
         detail_field(&details, "Hình thức chi trả"),
         Some("Ngân sách thành phố hỗ trợ")
     );
-    for label in ["Thẻ BHYT", "Địa chỉ hiện tại", "Nghề nghiệp"] {
+    assert_eq!(detail_field(&details, "Ngày khám"), Some("07/06/2025"));
+    assert_eq!(
+        detail_field(&details, "Địa điểm khám"),
+        Some("Cơ sở khám thử")
+    );
+    assert_eq!(detail_field(&details, "Xã/phường hiện tại"), Some("Mã 351"));
+    assert_eq!(
+        detail_field(&details, "Xã/phường nơi công tác"),
+        Some("Mã 777")
+    );
+    for label in [
+        "Thẻ BHYT",
+        "Địa chỉ hiện tại",
+        "Nghề nghiệp",
+        "Đối tượng khám",
+    ] {
         assert_eq!(detail_field(&details, label), None);
     }
     let json = serde_json::to_value(&details).unwrap();
@@ -180,6 +197,7 @@ async fn admin_detail_m4_requires_exact_cccd_and_uses_m4_payment_catalog() {
                     "storeSetData":"KNCT_TTHC_Set","formData":[{"DinhDanhCaNhan":cccd,
                         "HinhThucChiTraKhamSK":5053,"HinhThucChiTraKhamSK_ChiTiet":5083,
                         "HoTen":"Hồ sơ giả","TheBHYT":false,"NoiCongTac":99999999,
+                         "DoiTuong_M13_Display":"Nhóm thử","DoiTuongKham_Display":"Địa điểm thử",
                         "DiaChiHienTai_XaPhuong":351,"DiaChiHienTai_XaPhuong_Display":"Xã giả"}]}}}),
             )
         });
@@ -198,6 +216,11 @@ async fn admin_detail_m4_requires_exact_cccd_and_uses_m4_payment_catalog() {
             assert_eq!(detail_field(&details, "Thẻ BHYT"), Some("Không"));
             assert_eq!(detail_field(&details, "Nơi công tác"), Some("Mã 99999999"));
             assert_eq!(detail_field(&details, "Xã/phường hiện tại"), Some("Xã giả"));
+            assert_eq!(detail_field(&details, "Đối tượng khám"), Some("Nhóm thử"));
+            assert_eq!(
+                detail_field(&details, "Địa điểm khám"),
+                Some("Địa điểm thử")
+            );
         } else {
             assert_eq!(result.err().unwrap().code, "form-unverified");
         }
@@ -214,6 +237,7 @@ fn test_input(tool: Tool) -> Input {
         workplace: None,
         exam_method: None,
         payment: None,
+        admin_extra: None,
         all: false,
         refuse_blanks: false,
     }
@@ -686,9 +710,117 @@ fn legacy_workplace_checkpoint_has_no_implicit_billing_changes() {
         Operation::Workplace {
             workplace: Some(2648),
             exam_method: None,
-            payment: None
+            payment: None,
+            extra: None
         }
     ));
+}
+
+#[tokio::test]
+async fn legacy_admin_extra_preview_and_save_match_verified_targets_and_ward_catalog() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for scenario in [
+        "saved",
+        "mismatch",
+        "wrong-id",
+        "wrong-province",
+        "multi-subject",
+    ] {
+        let written = AtomicBool::new(false);
+        let api = Fake::new(|request: &RequestSpec| {
+            if request.path == adapter::REPORT {
+                return results(if request.query["id"] == "1002176" {
+                    vec![patient(91, 81, "777", CCCD, 41)]
+                } else {
+                    vec![]
+                });
+            }
+            if request.path.ends_with("/FormViewerData") {
+                assert_eq!(request.kind, RequestKind::Read);
+                return Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":{
+                        "id":1000092,"code":"KSKDK_TTHC","datasourceId":97,"storeSetData":"KSKDK_TTHC_Set","formData":[{"Id":null}]
+                    }}}),
+                );
+            }
+            if request.query.get("serviceId").is_some() {
+                assert_eq!(request.kind, RequestKind::Read);
+                assert_eq!(
+                    request.body[2],
+                    json!({"varible":"DiaChiHienTai_Tinh","value":5})
+                );
+                return Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":[{"Id":351,"Name":"Xã thử nghiệm"}]}}),
+                );
+            }
+            if request.path == adapter::FORM_READ {
+                assert_eq!(request.query["record_id"], "81");
+                let changed = written.load(Ordering::SeqCst);
+                return Ok(json!({"result":{"data":{"formData":[{
+                    "Id":"777","phieukhamId":"81","DinhDanhCaNhan":CCCD,
+                    "DiaChiHienTai_Tinh": if scenario == "wrong-province" {"50"} else {"5"},
+                    "DiaChiHienTai_XaPhuong": if changed {"351"} else {"352"},
+                    "DoiTuong_M13": if scenario == "multi-subject" {"1,2"} else if changed {"2"} else {"1"},
+                    "DoiTuongKham": if changed {"4053"} else {"4052"},
+                    "NgayKham": if changed && scenario != "mismatch" {"2025-07-01T00:00:00"} else {"2025-06-07T00:00:00"},
+                    "HinhThucChiTraKhamSK":"4039","HinhThucChiTraKhamSK_ChiTiet":"5083","NoiCongTac_XaPhuong":"456"
+                }]}}}));
+            }
+            assert_eq!(request.kind, RequestKind::Write);
+            assert_eq!(request.query["Id"], "81");
+            for (key, value) in [
+                ("NgayKham", json!("2025-07-01T00:00:00")),
+                ("recordid", json!(81)),
+                ("DiaChiHienTai_XaPhuong", json!("351")),
+                ("DiaChiHienTai_XaPhuong_Display", json!("Xã thử nghiệm")),
+                ("DoiTuong_M13", json!("2")),
+                ("DoiTuongKham", json!("4053")),
+                ("NoiCongTac_XaPhuong", json!("456")),
+            ] {
+                let matches: Vec<_> = request
+                    .body
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["Varible"] == key)
+                    .collect();
+                assert_eq!(matches.len(), 1, "{key}");
+                assert_eq!(matches[0]["Value"], value, "{key}");
+            }
+            assert!(!written.swap(true, Ordering::SeqCst));
+            let id = if scenario == "wrong-id" { 82 } else { 81 };
+            Ok(
+                json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":[{"Id":id}]}}),
+            )
+        });
+        let mut input = test_input(Tool::Workplace);
+        input.list = Some(CCCD.into());
+        input.admin_extra = Some(AdminExtra {
+            ward: Some(AdminWard {
+                province_id: 5,
+                ward_id: 351,
+            }),
+            exam_date: Some("2025-07-01".into()),
+            subject: Some(2),
+            location: Some(4053),
+        });
+        let rows = prepare(&api, input).await.unwrap();
+        assert!(!written.load(Ordering::SeqCst));
+        assert_eq!(rows.len(), 1);
+        if matches!(scenario, "wrong-province" | "multi-subject") {
+            assert_eq!(rows[0].state, RowState::Failed);
+            continue;
+        }
+        assert_eq!(rows[0].state, RowState::Ready, "{}", rows[0].message);
+        assert_eq!(rows[0].comparisons[0].changes.len(), 4);
+        let result = execute(&api, &rows[0], None).await;
+        if scenario == "saved" {
+            assert!(result.unwrap().contains("đối chiếu"));
+        } else {
+            assert_eq!(result.unwrap_err().code, "write-unknown");
+        }
+        assert!(written.load(Ordering::SeqCst));
+    }
 }
 
 #[tokio::test]

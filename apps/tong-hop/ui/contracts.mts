@@ -24,8 +24,10 @@ export type HistoryInfo = {
   phase: JobView['phase'] | 'discarded'; total: number; done: number; failed: number;
   remaining: number; unknown: number; resumable: boolean;
 };
-export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[] };
-export type PreviewInput = { tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; examMethod?: number; payment?: number; all?: boolean; refuseBlanks?: boolean };
+export type FileQueue = { tool: Tool; requiresRefusalConfirmation: boolean; phase: 'preparing' | 'review' | 'running' | 'stopped' | 'finished'; entries: {id: string; name: string; phase: JobView['phase'] | 'discarded'}[]; message: string };
+export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[]; fileQueue?: FileQueue; adminExtraCatalogs?: Record<'provinces' | 'subjects' | 'locations', {id: number; name: string}[]> };
+export type AdminExtra = { ward?: { provinceId: number; wardId: number }; examDate?: string; subject?: number; location?: number };
+export type PreviewInput = { adminExtra?: AdminExtra; tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; examMethod?: number; payment?: number; all?: boolean; refuseBlanks?: boolean };
 export type PickedFile = { id: string; name: string; size: number };
 export type UpdateInfo = { currentVersion: string; installable: boolean; manualOnly?: boolean; update: {version: string; notes: string} | null };
 export type UpdateProgress = { phase: 'downloading' | 'installing'; received?: number; total?: number };
@@ -60,6 +62,11 @@ export type DesktopApi = {
   restoreSession(): Promise<Result<void>>;
   logout(): Promise<Result<void>>;
   pickFile(): Promise<Result<PickedFile | null>>;
+  pickBatchFiles(): Promise<Result<PickedFile[] | null>>;
+  previewFileQueue(request: {input: PreviewInput; fileIds: string[]}): Promise<Result<void>>;
+  selectFileQueue(input: {jobId: string}): Promise<Result<void>>;
+  startFileQueue(input: {jobId: string; confirmRefusal: boolean}): Promise<Result<void>>;
+  clearFileQueue(): Promise<Result<void>>;
   checkSource(input: PreviewInput): Promise<Result<Preflight>>;
   preview(input: PreviewInput): Promise<Result<void>>;
   exportRetry(input: {jobId: string}): Promise<Result<boolean>>;

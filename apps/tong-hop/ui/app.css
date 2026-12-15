@@ -143,6 +143,10 @@ input[type='date'] { padding-inline: var(--x8); font-variant-numeric: tabular-nu
 .draft-panel .actions { margin-top: var(--x12); }
 
 .results-panel { display: grid; gap: var(--x12); }
+#file-queue { gap: var(--x8); }
+#file-queue-files { gap: var(--x8); margin: 0; padding-inline-start: var(--x24); overflow-wrap: anywhere; }
+#file-queue-files .btn { max-width: 100%; white-space: normal; text-align: start; }
+#file-queue-files [aria-pressed='true'] { border-color: var(--primary); color: var(--primary-dark); }
 .progress-block { display: grid; gap: var(--x8); }
 .progress-count { flex: none; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--secondary); }
 progress { display: block; width: 100%; height: var(--x8); border: 0; border-radius: var(--radius-xs); background: var(--quiet); color: var(--primary); overflow: hidden; }

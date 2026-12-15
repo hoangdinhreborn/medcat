@@ -267,6 +267,7 @@ pub(super) fn project(
             workplace,
             exam_method,
             payment,
+            ..
         } => [
             workplace
                 .and_then(workplace_name)

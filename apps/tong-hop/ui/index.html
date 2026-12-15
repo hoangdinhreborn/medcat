@@ -96,7 +96,7 @@
                   <label class="field" id="list-field"><span>Danh sách định danh</span><textarea class="input" id="identity-list" rows="4" placeholder="Mỗi số định danh trên một dòng" spellcheck="false" autocomplete="off"></textarea></label>
                   <div class="file-field" id="file-field">
                     <div class="file-copy"><strong id="file-name">Chưa chọn tệp</strong><span class="muted" id="file-hint"></span></div>
-                    <div class="actions"><button type="button" class="btn btn--outline" id="pick-file">Chọn tệp</button><button type="button" class="btn btn--ghost" id="remove-file" hidden>Bỏ tệp</button><button type="button" class="btn btn--ghost" id="download-template" hidden>Tải tệp mẫu Excel</button></div>
+                    <div class="actions"><button type="button" class="btn btn--outline" id="pick-file">Chọn tệp</button><button type="button" class="btn btn--outline" id="pick-batch-files" hidden>Chọn 2–3 tệp</button><button type="button" class="btn btn--ghost" id="remove-file" hidden>Bỏ tệp</button><button type="button" class="btn btn--ghost" id="download-template" hidden>Tải tệp mẫu Excel</button></div>
                   </div>
                 </div>
                 <div class="stack" id="step-options" hidden>
@@ -111,6 +111,18 @@
                     <p class="muted" id="admin-input-hint"></p>
                     <p class="muted" id="admin-payment-hint">Chỉ cập nhật “Nguồn khác” khi phiếu đã có nội dung ghi rõ nguồn chi trả.</p>
                   </div>
+                  <details id="admin-extra" class="stack" hidden>
+                    <summary>Thêm trường hành chính (M2, M3)</summary>
+                    <p class="muted" id="admin-extra-hint">Bỏ trống để giữ nguyên. Nếu chọn mục mới, phiếu M4 sẽ được bỏ qua hoàn toàn.</p>
+                    <label class="field"><span>Tỉnh/thành hiện tại để đối chiếu phường/xã</span><select class="input" id="admin-extra-province" aria-describedby="admin-ward-hint"><option value="">Không đổi phường/xã</option></select></label>
+                    <label class="field"><span>Mã phường/xã mới</span><input class="input" id="admin-extra-ward" inputmode="numeric" maxlength="10" aria-describedby="admin-ward-hint" autocomplete="off"></label>
+                    <p class="muted" id="admin-ward-hint">Chỉ cập nhật phường/xã khi thuộc đúng tỉnh/thành hiện có trên phiếu. Không đổi tỉnh.</p>
+                    <label class="field"><span>Ngày khám mới</span><input class="input" id="admin-extra-date" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="admin-date-hint"></label>
+                    <p class="muted" id="admin-date-hint">Ngày cần ghi, không phải khoảng ngày tìm phiếu ở bước 1. Đổi ngày có thể làm phiếu chuyển sang kỳ báo cáo khác.</p>
+                    <label class="field"><span>Đối tượng khám</span><select class="input" id="admin-extra-subject" aria-describedby="admin-subject-hint"><option value="">Giữ nguyên</option></select></label>
+                    <p class="muted" id="admin-subject-hint">Thay đối tượng đơn hiện có; không ghi đè danh sách nhiều đối tượng.</p>
+                    <label class="field"><span>Địa điểm khám</span><select class="input" id="admin-extra-location"><option value="">Giữ nguyên</option></select></label>
+                  </details>
                   <label class="check" id="all-field" hidden><input type="checkbox" id="all"><span>Áp dụng cho tất cả phiếu khớp</span></label>
                   <div class="stack" id="refusal-field" hidden><label class="check"><input type="checkbox" id="refuse-blanks" aria-describedby="refusal-hint"><span>Đánh dấu từ chối xét nghiệm cho dòng trống</span></label><p class="muted risk-copy" id="refusal-hint">Thao tác này có thể xóa kết quả cận lâm sàng đã có. Ứng dụng sẽ yêu cầu bạn xác nhận riêng trước khi ghi.</p></div>
                 </div>
@@ -126,6 +138,12 @@
           </div>
           <section class="panel results-panel" id="results" aria-labelledby="results-title" aria-busy="false">
             <div class="section-title"><div><p class="eyebrow">ĐỐI CHIẾU</p><h2 id="results-title">Kết quả</h2></div><span class="phase" id="job-phase" hidden></span></div>
+            <section id="file-queue" class="stack" aria-labelledby="file-queue-title" hidden>
+              <h3 id="file-queue-title">Hàng đợi nhiều tệp</h3>
+              <p class="muted" id="file-queue-status" role="status"></p>
+              <ol id="file-queue-files" class="stack"></ol>
+              <div class="actions"><button id="clear-file-queue" type="button" class="btn btn--ghost">Đóng hàng đợi</button></div>
+            </section>
             <div class="progress-block" id="progress-block" hidden><div class="section-title"><p id="job-message" class="muted" role="status"></p><span class="progress-count" id="progress-count"></span></div><progress id="progress" value="0" max="1" aria-label="Tiến độ xử lý hồ sơ"></progress></div>
             <div class="actions result-actions" id="result-actions" hidden><button type="button" class="btn btn--filled" id="start" hidden>Ghi vào Medinet</button><button type="button" class="btn btn--outline" id="stop" hidden>Dừng sau dòng hiện tại</button><button type="button" class="btn btn--outline" id="export" aria-haspopup="dialog" hidden>Xuất tệp</button></div>
             <p class="muted" id="license-write-hint" hidden>Cần giấy phép còn hiệu lực để ghi. Bạn vẫn có thể xem và xuất kết quả đã lưu.</p>

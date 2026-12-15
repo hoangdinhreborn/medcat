@@ -245,7 +245,37 @@ pub struct Snapshot {
     pub jobs: BTreeMap<Tool, JobView>,
     pub drafts: BTreeMap<Tool, DraftInfo>,
     pub workplaces: Vec<Workplace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_queue: Option<FileQueueView>,
+    pub admin_extra_catalogs: AdminExtraCatalogs,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminExtraCatalogs {
+    pub provinces: Vec<crate::domain::Workplace>,
+    pub subjects: Vec<crate::domain::Workplace>,
+    pub locations: Vec<crate::domain::Workplace>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileQueueView {
+    pub tool: Tool,
+    pub requires_refusal_confirmation: bool,
+    pub phase: &'static str,
+    pub entries: Vec<FileQueueEntry>,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileQueueEntry {
+    pub id: String,
+    pub name: String,
+    pub phase: Phase,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewInput {
@@ -258,6 +288,7 @@ pub struct PreviewInput {
     pub workplace: Option<u32>,
     pub exam_method: Option<u32>,
     pub payment: Option<u32>,
+    pub admin_extra: Option<crate::domain::AdminExtra>,
     #[serde(default)]
     pub all: bool,
     #[serde(default)]

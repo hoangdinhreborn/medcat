@@ -111,6 +111,12 @@ impl Preflight {
 }
 
 pub(crate) fn inspect(input: &Input) -> ApiResult<Preflight> {
+    if let Some(extra) = &input.admin_extra {
+        if input.tool != Tool::Workplace {
+            return Err(super::bad_input("Tùy chọn hành chính chỉ dùng ở mục 04."));
+        }
+        extra.validate()?;
+    }
     let mut checked = Preflight::default();
     match input.tool {
         Tool::Lookup => inspect_ids(input, &mut checked),
@@ -127,6 +133,10 @@ fn inspect_admin(input: &Input, checked: &mut Preflight) {
         input.workplace,
         input.exam_method,
         input.payment,
+        input
+            .admin_extra
+            .as_ref()
+            .is_some_and(super::AdminExtra::any),
         |source, line, blocking, message| {
             checked.push(
                 match source {
@@ -459,6 +469,7 @@ mod tests {
             workplace: None,
             exam_method: None,
             payment: None,
+            admin_extra: None,
             all: false,
             refuse_blanks: false,
         }
@@ -567,6 +578,7 @@ mod tests {
             None,
             proposed.exam_method,
             proposed.payment,
+            false,
         )
         .unwrap();
         assert_eq!(
@@ -598,7 +610,8 @@ mod tests {
                 proposed.file.as_ref(),
                 None,
                 proposed.exam_method,
-                proposed.payment
+                proposed.payment,
+                false,
             )
             .is_err()
         );
@@ -635,6 +648,7 @@ mod tests {
             Some(workplace),
             Some(5083),
             Some(4039),
+            false,
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
@@ -643,7 +657,15 @@ mod tests {
             (Some(workplace), None, None)
         );
         assert!(
-            import::admin_rows(None, legacy.file.as_ref(), None, Some(5083), Some(4039)).is_err()
+            import::admin_rows(
+                None,
+                legacy.file.as_ref(),
+                None,
+                Some(5083),
+                Some(4039),
+                false
+            )
+            .is_err()
         );
         let csv = "CCCD,Hình thức khám\n000123456789,Khám theo hợp đồng\n000123456789,5083\n";
         let same = input(Tool::Workplace, None, Some(csv));
@@ -653,7 +675,7 @@ mod tests {
             (true, 1, 1)
         );
         assert_eq!(
-            import::admin_rows(None, same.file.as_ref(), None, None, None)
+            import::admin_rows(None, same.file.as_ref(), None, None, None, false)
                 .unwrap()
                 .len(),
             1

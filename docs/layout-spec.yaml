@@ -60,10 +60,17 @@ regions:
           - { el: button, shape: ghost, intent: neutral, action: open(start_calendar), aria: Mở lịch Từ ngày }
           - { el: button, shape: ghost, intent: neutral, action: open(end_calendar), aria: Mở lịch Đến ngày }
           - { el: button, shape: ghost, intent: neutral, action: download_excel_template }
+          - { el: button, shape: outline, intent: neutral, action: pick_batch_files, when: workbench.tools_01_to_04, max_files: 3 }
           - { el: field, shape: outline, intent: neutral, label: Nơi công tác, action: edit(workplace), default: unchanged, when: tool.workplace, step: options }
           - { el: field, shape: outline, intent: neutral, label: Hình thức khám, action: edit(exam_method), default: unchanged, when: tool.workplace_with_pasted_ids, step: options }
           - { el: field, shape: outline, intent: neutral, label: Hình thức chi trả, action: edit(payment), default: unchanged, when: tool.workplace_with_pasted_ids, step: options }
           - { el: text, role: body-m, bind: admin.input_scope_and_blank_rules, when: tool.workplace, step: options }
+          - { el: disclosure, shape: text, intent: neutral, action: show_admin_extra, when: workplace_step_2 }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.province_guard, when: admin_extra.expanded }
+          - { el: input, shape: outline, intent: neutral, bind: admin_extra.ward_code, when: admin_extra.expanded }
+          - { el: input, shape: outline, intent: neutral, bind: admin_extra.exam_date, when: admin_extra.expanded }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.subject, when: admin_extra.expanded }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.location, when: admin_extra.expanded }
           - { el: button, shape: outline, intent: neutral, action: check_source }
           - { el: button, shape: filled, intent: primary, action: preview_request }
           - { el: button, shape: outline, intent: neutral, action: resume_checkpoint }
@@ -78,6 +85,10 @@ regions:
           empty: { message: Chưa có kết quả }
           error: { message: Kiểm tra kết nối hoặc phiên đăng nhập để tiếp tục }
         children:
+          - { el: text, role: body-m, bind: file_queue.message, when: file_queue.present }
+          - { el: list, bind: file_queue.entries_in_execution_order, when: file_queue.present }
+          - { el: button, shape: outline, intent: neutral, action: view_queue_entry, when: file_queue.review_or_lookup_result }
+          - { el: button, shape: ghost, intent: neutral, action: clear_queue, when: file_queue.idle }
           - { el: button, shape: filled, intent: primary, action: open(confirm_writes) }
           - { el: field, shape: outline, intent: neutral, action: filter_results }
           - { el: data-table, columns: [item, record, status, action], max_columns: 4 }

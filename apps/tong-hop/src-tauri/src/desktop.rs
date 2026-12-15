@@ -209,6 +209,55 @@ struct IntakeExport {
     format: Format,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FileQueueRequest {
+    input: PreviewInput,
+    file_ids: Vec<String>,
+}
+
+async fn pick_batch_files(window: &WebviewWindow, jobs: &Controller) -> ApiResult<Value> {
+    let owner = jobs.account_key()?;
+    let (tx, rx) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title("Chọn 2–3 tệp dữ liệu")
+        .add_filter("Excel và CSV", &["xlsx", "xls", "xlsm", "csv"])
+        .pick_files(move |files| {
+            let _ = tx.send(files);
+        });
+    let Some(paths) = rx
+        .await
+        .map_err(|_| error("file", "Không mở được hộp thoại file."))?
+    else {
+        return Ok(Value::Null);
+    };
+    if !(2..=3).contains(&paths.len()) {
+        return Err(error("invalid-input", "Hãy chọn 2–3 tệp cùng lúc."));
+    }
+    let files = tokio::task::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|item| {
+                let path = item
+                    .into_path()
+                    .map_err(|_| ApiError::new("invalid-input"))?;
+                let name = path
+                    .file_name()
+                    .ok_or_else(|| ApiError::new("invalid-input"))?
+                    .to_string_lossy()
+                    .into_owned();
+                Ok((name, read_file(&path)?))
+            })
+            .collect::<ApiResult<Vec<_>>>()
+    })
+    .await
+    .map_err(|_| ApiError::new("invalid-response"))??;
+    value(jobs.accept_batch_files(&owner, files)?)
+}
+
 enum SaveDialog<'a> {
     Export(&'a str, Format),
     Template(&'a str),
@@ -453,6 +502,26 @@ async fn medinet(
                 .map_err(|_| ApiError::new("invalid-response"))??;
             return value(report);
         }
+        "pickBatchFiles" => return pick_batch_files(&window, jobs).await,
+        "previewFileQueue" => {
+            let request: FileQueueRequest = decode(payload)?;
+            if !(2..=3).contains(&request.file_ids.len()) {
+                return Err(ApiError::new("invalid-input"));
+            }
+            for id in &request.file_ids {
+                exact_id(id)?;
+            }
+            jobs.preview_file_queue(request.input, request.file_ids)?;
+        }
+        "selectFileQueue" => {
+            let x: JobId = decode(payload)?;
+            jobs.select_file_queue(exact_id(&x.job_id)?)?;
+        }
+        "startFileQueue" => {
+            let x: Start = decode(payload)?;
+            jobs.start_file_queue(exact_id(&x.job_id)?, x.confirm_refusal)?;
+        }
+        "clearFileQueue" => jobs.clear_file_queue()?,
         "preview" => jobs.preview(decode::<PreviewInput>(payload)?)?,
         "exportRetry" => {
             let request: JobId = decode(payload)?;

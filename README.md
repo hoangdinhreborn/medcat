@@ -4,19 +4,20 @@
 
 # MedCat
 
-Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet.<br>**MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** có bản tiện ích Chrome/Edge thử nghiệm dùng ngay trên phiếu Medinet.
+Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet.<br>**MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** ưu tiên Tampermonkey để dùng ngay trên phiếu Medinet.
 
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
-[![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.16)
+[![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
 
-[**Tải MedCat v3.0.16**](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.16) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.16.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.17.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat v3.0.16](https://github.com/hoangdinhreborn/medcat/releases/tag/medcat-v3.0.16) |
-| **Medinet Điền nhanh · Chrome/Edge** | Điền một ô đã đối chiếu ngay trên phiếu; không tự lưu. | [Hướng dẫn cài thử và đóng ZIP](<browser/medinet-quick-fill/README.md>) |
+| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat mới nhất](https://github.com/hoangdinhreborn/medcat/releases/latest) |
+| **Medinet Điền nhanh · Tampermonkey** | Hướng phát triển chính cho thao tác ngay trên phiếu Medinet. | [Mã userscript](<medinet-dien-nhanh.user.js>) |
+| **Medinet Điền nhanh · Chrome/Edge** | Bản tiện ích thử nghiệm; điền một ô đã đối chiếu, không tự lưu. | [Hướng dẫn cài thử và đóng ZIP](<browser/medinet-quick-fill/README.md>) |
 | **Medinet Điền nhanh · Electron** | Bản desktop riêng đã phát hành trước đây. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
 
 ## Bắt đầu với MedCat
@@ -25,6 +26,14 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 2. Đọc chính sách, tích xác nhận rồi đăng nhập bằng tài khoản Medinet do đơn vị cấp. Không cần cài Electron, Node.js hoặc Tampermonkey để chạy MedCat.
 3. Chọn công cụ, nhập ngày theo `dd/mm/yyyy` hoặc mở lịch, rồi đối chiếu kết quả xem trước. Cả bốn công cụ có nút **Tải tệp mẫu Excel**. Mẫu **Kết luận KSK** và **Chỉnh hành chính** có danh sách thả xuống theo tên; vẫn nhận mã số từ tệp cũ. Mẫu **Tra cứu** chỉ cần cột CCCD/CMND.
 4. Chỉ xác nhận ghi sau khi kiểm tra hồ sơ. Nếu cần báo cáo, chọn **Xuất tệp** ở bảng kết quả hoặc trong **Lịch sử chạy**. App xuất toàn bộ lô ra Excel, PDF hoặc CSV. Excel giữ số 0 đầu của CCCD; PDF A4 ngang có thể tìm kiếm chữ tiếng Việt.
+
+### Hàng đợi 2–3 tệp · Công cụ 01–04
+
+Từ v3.0.17, bấm **Chọn 2–3 tệp** trong một công cụ. Các tệp dùng chung tùy chọn của công cụ; không nhập kèm danh sách dán. MedCat xử lý từng tệp theo thứ tự hiển thị, mỗi lần chỉ chạy một hàng đợi.
+
+- **01 · Tra cứu:** bấm **Tra cứu cả hàng đợi**. Chọn từng tệp đã hoàn tất để xem hoặc xuất kết quả; mỗi tệp có mục riêng trong **Lịch sử chạy**.
+- **02–04:** mở **Xem trước** của từng tệp rồi bấm **Ghi cả hàng đợi**. App chặn nếu trùng phiếu giữa các tệp hoặc còn dòng lỗi/chưa chọn đúng phiếu. Với CLS, dòng từ chối xét nghiệm vẫn cần xác nhận rõ vì có thể xóa kết quả cũ.
+- Nếu dừng, gặp lỗi ghi hoặc không xác minh được kết quả, app không chuyển sang tệp sau. Tệp đã bắt đầu ghi giữ tiến độ riêng; tệp chưa bắt đầu cần chọn và xem trước lại nếu đóng hàng đợi hoặc thoát app.
 
 ### 01 · Tra cứu
 
@@ -35,6 +44,10 @@ Bấm **Chi tiết** ở dòng khớp CCCD/CMND để xem các trường nghiệ
 Dán danh sách CCCD/CMND và chọn **Nơi công tác**, **Hình thức khám** hoặc **Hình thức chi trả** cần thay đổi; lựa chọn **Giữ nguyên** không ghi đè. Với Excel/CSV, dùng cột `CCCD`, `Hình thức khám`, `Hình thức chi trả`; ghi tên đầy đủ hoặc mã Medinet. Hai cột để trống không lấy giá trị từ danh sách dán. Nếu chọn **Nơi công tác** chung, app áp dụng lựa chọn đó cho cả tệp và danh sách dán; để **Giữ nguyên** nếu không muốn đổi.
 
 Mặc định xử lý phiếu mới nhất. App dùng danh mục chi trả theo mẫu của phiếu: các lựa chọn chung được quy đổi sang mã riêng của M4 (`5052`, `5053`, `5054`). **Người sử dụng lao động chi trả** chỉ có ở M2/M3; phiếu M4 yêu cầu mục này sẽ bị bỏ qua. Chỉ đổi sang **Nguồn khác** khi phiếu đã có diễn giải. Kiểm tra trước khi xác nhận ghi; nếu lần đọc lại không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại.
+
+Mở **Thêm trường hành chính (M2, M3)** để chọn **Phường/Xã hiện tại**, **Ngày khám mới**, **Đối tượng khám** hoặc **Địa điểm khám**. Bỏ trống để giữ nguyên. Đổi phường/xã cần chọn đúng tỉnh/thành đang có trên phiếu và nhập mã xã/phường thuộc tỉnh đó; app không đổi tỉnh hay địa chỉ nơi công tác. Ngày khám mới tách riêng khoảng ngày tìm kiếm; phiếu có giờ ngoài định dạng ngày đã xác minh sẽ không được ghi. Đối tượng khám chỉ thay được giá trị đơn; phiếu có nhiều đối tượng không bị ghi đè. Nếu có bất kỳ lựa chọn mới nào, app bỏ qua toàn bộ phiếu M4.
+
+Các lựa chọn mới và **Nơi công tác** dùng chung cho hàng đợi; hình thức khám và chi trả vẫn lấy từ từng dòng trong tệp. App hiển thị giá trị trước/sau, kiểm tra phiếu lại trước khi ghi và đọc lại đúng phiếu sau khi ghi. Nếu kết quả không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại. Bốn tùy chọn này có từ v3.0.17.
 
 Trong lô **Xem trước**, chọn đúng phiếu rồi bấm **Thông tin hành chính** để đối chiếu. Khi đọc và xác minh thành công, MedCat lưu bản đối chiếu cùng thời điểm xem, kể cả khi chưa chạy lô. Vào **Lịch sử chạy → Đối chiếu hành chính** để tìm theo tên phiếu hoặc nguồn, xem thời điểm lưu và xóa từng bản. Đây là dữ liệu tại thời điểm đọc, không phải kết quả ghi hay dữ liệu hiện tại trên Medinet. **Chưa có dữ liệu** nghĩa là phiếu không trả giá trị có thể hiển thị cho mục đó. Bản lưu được mã hóa trên máy, tách theo tài khoản Medinet, không xuất kèm báo cáo. Tối đa 5.000 bản lưu mỗi tài khoản; đọc lại cùng phiếu trong cùng dòng/lô cập nhật bản lưu hiện có.
 

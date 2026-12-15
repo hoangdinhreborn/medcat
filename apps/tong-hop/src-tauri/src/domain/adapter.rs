@@ -871,13 +871,14 @@ async fn verified_tthc(api: &dyn Medinet, t: &Target) -> ApiResult<VerifiedTthc>
 }
 
 pub(super) async fn tthc(api: &dyn Medinet, t: &Target) -> ApiResult<RequestSpec> {
-    build_tthc(t, &verified_tthc(api, t).await?, None)
+    build_tthc(t, &verified_tthc(api, t).await?, None, vec![])
 }
 
 fn build_tthc(
     t: &Target,
     view: &VerifiedTthc,
     edits: Option<AdminEdits>,
+    extra: Vec<(&'static str, Value)>,
 ) -> ApiResult<RequestSpec> {
     let form = &view.form;
     let real_cd = &view.real_cd;
@@ -939,6 +940,10 @@ fn build_tthc(
             ),
         ]
     };
+    if !extra.is_empty() {
+        override_fields.push(("recordid", json!(t.form_id)));
+    }
+    override_fields.extend(extra);
     let mut reserved: BTreeSet<_> = meta
         .iter()
         .chain(&tail)
@@ -995,7 +1000,9 @@ fn build_tthc(
         }
     }
     for display in ["DiaChiHienTai_Tinh_Display", "DoiTuongKham_Display"] {
-        preserved.entry(display).or_insert(json!("[object Object]"));
+        if !reserved.contains(&display.to_ascii_lowercase()) {
+            preserved.entry(display).or_insert(json!("[object Object]"));
+        }
     }
     if edits.is_some() {
         preserved
@@ -1385,7 +1392,19 @@ fn admin_detail_view(
                     field("Ngày khám", formatted_date("NgayKham")),
                     field(
                         "Đối tượng khám",
-                        named(&["DoiTuongKham_Display", "DoiTuongKham"]),
+                        named(&[
+                            "DoiTuong_M13_Display",
+                            "DoiTuong_M13-Display",
+                            "DoiTuong_M13",
+                        ]),
+                    ),
+                    field(
+                        "Địa điểm khám",
+                        named(&[
+                            "DoiTuongKham_Display",
+                            "DoiTuongKham-Display",
+                            "DoiTuongKham",
+                        ]),
                     ),
                     field("Lý do khám", value(&["LyDoKham", "LyDoKhamSK"])),
                     field(
@@ -1624,6 +1643,211 @@ async fn save_m4_admin(api: &dyn Medinet, target: &Target, edits: AdminEdits) ->
     Ok("Đã lưu và đối chiếu lại trên Medinet.".into())
 }
 
+struct AdminExtraPlan {
+    fields: Vec<(&'static str, Value)>,
+    ids: Vec<(&'static str, Option<u32>)>,
+    expected_date: Option<NaiveDate>,
+}
+
+fn local_midnight(form: &Map<String, Value>) -> Option<NaiveDate> {
+    form.get("NgayKham")
+        .and_then(Value::as_str)
+        .and_then(|s| s.strip_suffix("T00:00:00"))
+        .and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+}
+
+async fn admin_extra_plan(
+    api: &dyn Medinet,
+    target: &Target,
+    view: &VerifiedTthc,
+    edits: AdminEdits,
+    extra: &super::AdminExtra,
+) -> ApiResult<AdminExtraPlan> {
+    let reject = || {
+        api_error(
+            "write-rejected",
+            "Dữ liệu trên phiếu không xác minh được hoặc chưa hỗ trợ kiểu giá trị này; chưa ghi.",
+        )
+    };
+    extra.validate()?;
+    // The supplied existing-record save evidence is for mauphieudk only.
+    if target.sample == Sample::M4 {
+        return Err(reject());
+    }
+    let mut fields = vec![];
+    let mut ids = vec![];
+    for (key, edit) in [
+        (METHOD_FIELD, edits.exam_method),
+        (PAY_FIELD, edits.payment),
+        ("NoiCongTac", edits.workplace),
+    ] {
+        if key == "NoiCongTac" && edit.is_none() {
+            continue;
+        }
+        let current = known_current_id(&view.form, key).ok_or_else(reject)?;
+        let desired = edit.map(|(id, _)| id).or(current);
+        if key == PAY_FIELD
+            && desired == Some(4042)
+            && desired != current
+            && !view
+                .form
+                .get("NguonKhac_GhiRo")
+                .and_then(Value::as_str)
+                .is_some_and(|text| !plain(text).is_empty())
+        {
+            return Err(reject());
+        }
+        ids.push((key, desired));
+    }
+    if let Some(ward) = &extra.ward {
+        if known_current_id(&view.form, "DiaChiHienTai_Tinh") != Some(Some(ward.province_id))
+            || known_current_id(&view.form, "DiaChiHienTai_XaPhuong").is_none()
+        {
+            return Err(reject());
+        }
+        let label = crate::intake::verified_ward_label(api, ward.province_id, ward.ward_id).await?;
+        fields.extend([
+            ("DiaChiHienTai_XaPhuong", json!(ward.ward_id.to_string())),
+            ("DiaChiHienTai_XaPhuong_Display", json!(label)),
+        ]);
+        ids.extend([
+            ("DiaChiHienTai_Tinh", Some(ward.province_id)),
+            ("DiaChiHienTai_XaPhuong", Some(ward.ward_id)),
+        ]);
+    }
+    if let Some(subject) = extra.subject {
+        // The verified contract represents one subject. Never replace a multi-value/unknown field.
+        if known_current_id(&view.form, "DoiTuong_M13").is_none() {
+            return Err(reject());
+        }
+        fields.push(("DoiTuong_M13", json!(subject.to_string())));
+        ids.push(("DoiTuong_M13", Some(subject)));
+    }
+    if let Some(location) = extra.location {
+        if known_current_id(&view.form, "DoiTuongKham").is_none() {
+            return Err(reject());
+        }
+        let label =
+            super::catalog_label(crate::intake::catalogs::LOCATION, location).ok_or_else(reject)?;
+        fields.extend([
+            ("DoiTuongKham", json!(location.to_string())),
+            ("DoiTuongKham_Display", json!(label)),
+        ]);
+        ids.push(("DoiTuongKham", Some(location)));
+    }
+    let expected_date = if let Some(day) = &extra.exam_date {
+        local_midnight(&view.form).ok_or_else(reject)?;
+        fields.push(("NgayKham", json!(format!("{day}T00:00:00"))));
+        Some(NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| reject())?)
+    } else {
+        None
+    };
+    Ok(AdminExtraPlan {
+        fields,
+        ids,
+        expected_date,
+    })
+}
+
+pub(super) async fn preview_admin_extra(
+    api: &dyn Medinet,
+    target: &Target,
+    edits: AdminEdits,
+    extra: &super::AdminExtra,
+) -> ApiResult<Vec<super::FieldChange>> {
+    let view = verified_tthc(api, target).await?;
+    let plan = admin_extra_plan(api, target, &view, edits, extra).await?;
+    let mut changes = vec![];
+    for (key, display, label) in [
+        (
+            "DiaChiHienTai_XaPhuong",
+            "DiaChiHienTai_XaPhuong_Display",
+            "Phường/xã hiện tại",
+        ),
+        ("NgayKham", "NgayKham", "Ngày khám"),
+        ("DoiTuong_M13", "DoiTuong_M13", "Đối tượng khám"),
+        ("DoiTuongKham", "DoiTuongKham_Display", "Địa điểm khám"),
+    ] {
+        if let Some((_, after)) = plan.fields.iter().find(|(k, _)| *k == display) {
+            let before = detail_value(&view.form, &[display, key]);
+            let after = after.as_str().map(|text| {
+                if key == "DoiTuong_M13" {
+                    text.parse()
+                        .ok()
+                        .and_then(|id| super::catalog_label(crate::intake::catalogs::SUBJECT, id))
+                        .unwrap_or(text)
+                        .to_owned()
+                } else {
+                    text.to_owned()
+                }
+            });
+            changes.push(super::FieldChange {
+                field: label.into(),
+                before,
+                after,
+            });
+        }
+    }
+    Ok(changes)
+}
+
+pub(super) async fn save_admin_extra(
+    api: &dyn Medinet,
+    target: &Target,
+    edits: AdminEdits,
+    extra: &super::AdminExtra,
+) -> ApiResult<String> {
+    let unknown = || {
+        api_error(
+            "write-unknown",
+            "Chưa xác minh được kết quả lưu thông tin hành chính. Hãy đối chiếu phiếu; không tự gửi lại.",
+        )
+    };
+    let view = verified_tthc(api, target).await?;
+    let AdminExtraPlan {
+        fields,
+        ids,
+        expected_date,
+    } = admin_extra_plan(api, target, &view, edits, extra).await?;
+    if ids
+        .iter()
+        .all(|(key, id)| known_current_id(&view.form, key) == Some(*id))
+        && expected_date.is_none_or(|day| local_midnight(&view.form) == Some(day))
+    {
+        return Ok("Phiếu đã có đúng lựa chọn; không gửi lệnh lưu.".into());
+    }
+    let response = api
+        .request(build_tthc(target, &view, Some(edits), fields)?)
+        .await?;
+    require_saved(&response)?;
+    if response.get("success").and_then(Value::as_bool) != Some(true)
+        || response
+            .pointer("/result/isSucceeded")
+            .and_then(Value::as_bool)
+            != Some(true)
+        || response.get("unAuthorizedRequest").and_then(Value::as_bool) != Some(false)
+        || !response["error"].is_null()
+        || response
+            .pointer("/result/data")
+            .and_then(Value::as_array)
+            .filter(|rows| rows.len() == 1)
+            .and_then(|rows| rows[0].get("Id"))
+            .and_then(Value::as_u64)
+            != Some(target.form_id)
+    {
+        return Err(unknown());
+    }
+    let after = verified_tthc(api, target).await.map_err(|_| unknown())?;
+    if ids
+        .iter()
+        .any(|(key, id)| known_current_id(&after.form, key) != Some(*id))
+        || expected_date.is_some_and(|day| local_midnight(&after.form) != Some(day))
+    {
+        return Err(unknown());
+    }
+    Ok("Đã lưu và đối chiếu lại trên Medinet.".into())
+}
+
 pub(super) async fn save_admin(
     api: &dyn Medinet,
     target: &Target,
@@ -1637,7 +1861,10 @@ pub(super) async fn save_admin(
     }
     let view = verified_tthc(api, target).await?;
     if !edits.billing() {
-        require_saved(&api.request(build_tthc(target, &view, Some(edits))?).await?)?;
+        require_saved(
+            &api.request(build_tthc(target, &view, Some(edits), vec![])?)
+                .await?,
+        )?;
         return Ok("Đã lưu.".into());
     }
     let guard = || {
@@ -1666,7 +1893,10 @@ pub(super) async fn save_admin(
             "Phiếu chưa ghi rõ nội dung Nguồn khác; chưa đổi hình thức chi trả.",
         ));
     }
-    require_saved(&api.request(build_tthc(target, &view, Some(edits))?).await?)?;
+    require_saved(
+        &api.request(build_tthc(target, &view, Some(edits), vec![])?)
+            .await?,
+    )?;
     let unknown = || {
         api_error(
             "write-unknown",

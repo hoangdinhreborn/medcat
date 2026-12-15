@@ -71,7 +71,18 @@ const alerts = { login: dom('login-alert'), work: dom('work-alert') };
 const api = window.medinet;
 const syncAdminSnapshots = initAdminSnapshots(api);
 
-type FormState = { step: 1 | 2; from: string; to: string; list: string; sample: string; workplace: string; examMethod: string; payment: string; all: boolean; refuseBlanks: boolean; file?: PickedFile; filter: string; page: number };
+const adminFields = {
+  province: dom<HTMLSelectElement>('admin-extra-province'),
+  ward: dom<HTMLInputElement>('admin-extra-ward'),
+  date: dom<HTMLInputElement>('admin-extra-date'),
+  subject: dom<HTMLSelectElement>('admin-extra-subject'),
+  location: dom<HTMLSelectElement>('admin-extra-location'),
+};
+const adminKeys = Object.keys(adminFields) as (keyof typeof adminFields)[];
+type AdminValues = Partial<Record<keyof typeof adminFields, string>>;
+let shownAdminCatalog = '';
+
+type FormState = { admin?: AdminValues; step: 1 | 2; from: string; to: string; list: string; sample: string; workplace: string; examMethod: string; payment: string; all: boolean; refuseBlanks: boolean; file?: PickedFile; queueFiles?: PickedFile[]; filter: string; page: number };
 function createForms() {
   return Object.fromEntries(toolIds.map(key => [key, {step: 1, from: '', to: '', list: '', sample: tools[key].samples[0] ?? '', workplace: '', examMethod: '', payment: '', all: false, refuseBlanks: false, filter: '', page: 0}])) as Record<Tool, FormState>;
 }
@@ -237,10 +248,30 @@ function updateDraft() {
   const date = Number.isFinite(draft.updatedAt) ? ` · ${time.format(draft.updatedAt)}` : '';
   text(dom('draft-detail'), `Còn ${number.format(draft.remaining)} / ${number.format(draft.total)} dòng${date}${draft.requiresFile ? ' · Cần chọn lại tệp gốc' : ''}`);
   const job = snapshot?.jobs[tool];
-  const disabled = Boolean(busy || job?.phase === 'preparing' || job?.phase === 'running');
+  const disabled = Boolean(busy || job?.phase === 'preparing' || job?.phase === 'running' || (snapshot?.fileQueue?.tool === tool));
   withButton('restore', false, disabled, draft.requiresFile ? 'Chọn tệp và khôi phục' : 'Tiếp tục');
   withButton('discard', false, disabled);
 }
+function updateAdminFields(visible: boolean, disabled: boolean) {
+  const section = dom<HTMLDetailsElement>('admin-extra');
+  const items = snapshot?.adminExtraCatalogs;
+  section.hidden = !visible || !items;
+  if (!visible || !items) { section.open = false; return; }
+  const key = JSON.stringify(items);
+  if (key !== shownAdminCatalog) {
+    shownAdminCatalog = key;
+    for (const [element, values] of [[adminFields.province, items.provinces], [adminFields.subject, items.subjects], [adminFields.location, items.locations]] as const) {
+      element.replaceChildren(element.options[0], ...values.map(({id, name}) => new Option(name, String(id))));
+    }
+  }
+  for (const name of adminKeys) {
+    adminFields[name].disabled = disabled;
+    adminFields[name].value = forms.workplace.admin?.[name] ?? '';
+  }
+}
+for (const name of adminKeys) adminFields[name].addEventListener('input', () => {
+  (forms.workplace.admin ??= {})[name] = adminFields[name].value;
+});
 function updateForm() {
   const f = forms[tool];
   const setupBusy = Boolean(busy);
@@ -252,34 +283,39 @@ function updateForm() {
   dates.from.disabled = dates.to.disabled = !stepOne;
   for (const key of dateKeys) dom<HTMLButtonElement>(`${key}-picker`).disabled = !stepOne || setupBusy;
   text(dom('step-label'), `Bước ${f.step}/2`);
-  text(dom('file-name'), f.file?.name ?? 'Chưa chọn tệp');
-  text(dom('file-hint'), f.file ? `${number.format(Math.max(1, Math.ceil(f.file.size / 1024)))} KB · Chỉ dùng cho yêu cầu này` : 'Định dạng .xlsx, .xlsm, .xls hoặc .csv');
-  withButton('pick-file', false, setupBusy, f.file ? 'Đổi tệp' : 'Chọn tệp');
-  withButton('remove-file', !f.file, setupBusy);
+  const queue = snapshot?.fileQueue?.tool === tool ? snapshot.fileQueue : undefined;
+  const hasQueueFiles = Boolean(f.queueFiles?.length);
+  text(dom('file-name'), f.queueFiles?.map(file => file.name).join(' · ') ?? f.file?.name ?? 'Chưa chọn tệp');
+  text(dom('file-hint'), hasQueueFiles ? 'Dùng thứ tự hiển thị để chạy lần lượt. Không nhập kèm danh sách dán.' : f.file ? `${number.format(Math.max(1, Math.ceil(f.file.size / 1024)))} KB · Chỉ dùng cho yêu cầu này` : 'Định dạng .xlsx, .xlsm, .xls hoặc .csv');
+  withButton('pick-file', false, setupBusy || Boolean(queue), f.file ? 'Đổi tệp' : 'Chọn tệp');
+  withButton('pick-batch-files', false, setupBusy || Boolean(snapshot?.fileQueue) || jobActive || Boolean(snapshot?.drafts[tool]));
+  withButton('remove-file', !f.file && !hasQueueFiles, setupBusy || Boolean(queue));
   withButton('download-template', false, setupBusy);
-  withButton('check-source', false, setupBusy || (!f.file && !((tool === 'lookup' || tool === 'workplace') && f.list.trim())), busy === 'preflight' ? 'Đang kiểm tra…' : 'Kiểm tra dữ liệu');
+  withButton('check-source', false, setupBusy || hasQueueFiles || Boolean(queue) || (!f.file && !((tool === 'lookup' || tool === 'workplace') && f.list.trim())), busy === 'preflight' ? 'Đang kiểm tra…' : 'Kiểm tra dữ liệu');
   withButton('previous', stepOne, setupBusy);
   const draftExists = Boolean(snapshot?.drafts[tool]);
   const licenseBlocked = !stepOne && !licenseAllowsRemote();
   dom('license-preview-hint').hidden = !licenseBlocked;
-  finish.disabled = setupBusy || (!stepOne && (jobActive || draftExists || licenseBlocked));
+  finish.disabled = setupBusy || Boolean(queue) || (!stepOne && (jobActive || draftExists || licenseBlocked));
   text(dom('options-hint'), draftExists ? 'Khôi phục hoặc bỏ bản lưu trước khi tạo yêu cầu mới.' : tools[tool].options);
   const administrative = tool === 'workplace';
   const hasPastedIdentities = administrative && Boolean(f.list.trim());
   dom('admin-rules').hidden = !administrative;
   dom('admin-paste-options').hidden = !hasPastedIdentities;
   workplace.disabled = !administrative || setupBusy;
+  updateAdminFields(administrative, setupBusy || stepOne || Boolean(queue));
   examMethod.disabled = payment.disabled = !hasPastedIdentities || setupBusy;
   if (administrative) {
-    const sourceRule = f.file
+    const fileOnly = Boolean(f.file || hasQueueFiles);
+    const sourceRule = fileOnly
       ? hasPastedIdentities
         ? 'Hình thức khám và chi trả chọn ở đây chỉ áp dụng cho CCCD/CMND đã dán. Với tệp, dùng giá trị từng dòng; ô trống không ghi đè dữ liệu.'
         : 'Hình thức khám và chi trả lấy từ từng dòng trong tệp. Ô trống không ghi đè dữ liệu.'
       : 'Các lựa chọn áp dụng cho danh sách CCCD/CMND đã dán. Chọn “Giữ nguyên” để không sửa trường đó.';
-    text(dom('admin-input-hint'), f.file ? `${sourceRule} Nơi công tác chọn ở đây áp dụng chung.` : sourceRule);
-    dom('admin-payment-hint').hidden = !f.file && f.payment !== '4042';
+    text(dom('admin-input-hint'), fileOnly ? `${sourceRule} Nơi công tác chọn ở đây áp dụng chung.` : sourceRule);
+    dom('admin-payment-hint').hidden = !fileOnly && f.payment !== '4042';
   }
-  text(finish, stepOne ? 'Tiếp theo' : busy === 'preview' ? 'Đang gửi yêu cầu…' : 'Xem trước');
+  text(finish, stepOne ? 'Tiếp theo' : busy === 'preview' ? 'Đang gửi yêu cầu…' : hasQueueFiles && tool === 'lookup' ? 'Tra cứu cả hàng đợi' : 'Xem trước');
 }
 function updateWorkplaces() {
   const values = snapshot?.workplaces ?? [];
@@ -339,8 +375,9 @@ function validateSource(): string {
   if (Boolean(from) !== Boolean(to) || (tool !== 'lookup' && !from)) return 'Hãy nhập đủ ngày bắt đầu và ngày kết thúc.';
   if (from && to < from) return 'Ngày kết thúc không được trước ngày bắt đầu.';
   if (tool === 'lookup' || tool === 'workplace') {
-    if (!f.file && !f.list.trim()) return 'Hãy nhập định danh hoặc chọn tệp danh sách.';
-  } else if (!f.file) return 'Hãy chọn tệp dữ liệu để đối chiếu.';
+    if (f.queueFiles?.length && f.list.trim()) return 'Khi chọn nhiều tệp, hãy xóa danh sách CCCD/CMND đã dán.';
+    if (!f.file && !f.queueFiles?.length && !f.list.trim()) return 'Hãy nhập định danh hoặc chọn tệp danh sách.';
+  } else if (!f.file && !f.queueFiles?.length) return 'Hãy chọn tệp dữ liệu để đối chiếu.';
   return '';
 }
 function stepTo(value: 1 | 2) {
@@ -359,6 +396,13 @@ function previewInput(): PreviewInput {
     if (input.list && f.examMethod) input.examMethod = Number(f.examMethod);
     if (input.list && f.payment) input.payment = Number(f.payment);
     input.all = f.all;
+    const a = f.admin;
+    if (a && Object.values(a).some(Boolean)) input.adminExtra = {
+      ...(a.ward && a.province ? {ward: {provinceId: Number(a.province), wardId: Number(a.ward)}} : {}),
+      ...(a.date ? {examDate: a.date} : {}),
+      ...(a.subject ? {subject: Number(a.subject)} : {}),
+      ...(a.location ? {location: Number(a.location)} : {}),
+    };
   }
   if (tool === 'cls') input.refuseBlanks = f.refuseBlanks;
   return input;
@@ -417,7 +461,31 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
   alertAt('work');
   if (f.step === 1) { stepTo(2); return; }
   if (!checkWorkLicense()) return;
-  if (tool === 'workplace' && !f.file && !f.workplace && !f.examMethod && !f.payment) {
+  if (tool === 'workplace' && f.admin) {
+    const {ward, province} = f.admin;
+    if ((ward || province) && (!province || !ward || !/^[1-9]\d{0,9}$/.test(ward) || Number(ward) > 4294967295)) {
+      alertAt('work', 'Để đổi phường/xã, hãy chọn tỉnh/thành hiện tại và nhập mã phường/xã hợp lệ.');
+      dom<HTMLDetailsElement>('admin-extra').open = true;
+      (!province ? adminFields.province : adminFields.ward).focus();
+      return;
+    }
+  }
+  if (snapshot?.fileQueue?.tool === tool) return;
+  if (f.queueFiles?.length) {
+    if (snapshot?.fileQueue) { alertAt('work', 'Hãy đóng hàng đợi ở công cụ đang sử dụng trước.'); return; }
+    const input = previewInput();
+    const fileIds = f.queueFiles.map(file => file.id);
+    const go = () => {
+      if (tool === input.tool && !historyOpen && !intakeOpen && checkWorkLicense()) {
+        void perform('preview', () => api.previewFileQueue({input, fileIds}));
+      }
+    };
+    if (snapshot?.jobs[tool]?.phase === 'review') {
+      ask('Thay bản xem trước?', 'Hàng đợi sẽ thay thế bản xem trước hiện tại và các lựa chọn phiếu chưa ghi.', 'Tạo hàng đợi', 'Giữ bản xem trước', go, true);
+    } else go();
+    return;
+  }
+  if (tool === 'workplace' && !f.file && !f.workplace && !f.examMethod && !f.payment && !Object.values(f.admin ?? {}).some(Boolean)) {
     alertAt('work', 'Hãy chọn ít nhất một trường cần cập nhật cho danh sách CCCD/CMND đã dán.');
     workplace.focus();
     return;
@@ -465,9 +533,14 @@ all.addEventListener('change', () => { forms[tool].all = all.checked; });
 refusal.addEventListener('change', () => { forms[tool].refuseBlanks = refusal.checked; });
 dom('pick-file').addEventListener('click', () => {
   const selected = forms[tool];
-  void perform('pick', () => api.pickFile(), file => { if (file) selected.file = file; });
+  void perform('pick', () => api.pickFile(), file => { if (file) { selected.file = file; delete selected.queueFiles; } });
 });
-dom('remove-file').addEventListener('click', () => { delete forms[tool].file; updateForm(); dom('pick-file').focus(); });
+dom('pick-batch-files').addEventListener('click', () => {
+  if (snapshot?.fileQueue) return;
+  const selected = forms[tool];
+  void perform('pick', () => api.pickBatchFiles(), files => { if (files?.length) { selected.queueFiles = files; delete selected.file; } });
+});
+dom('remove-file').addEventListener('click', () => { delete forms[tool].file; delete forms[tool].queueFiles; updateForm(); dom('pick-file').focus(); });
 dom('download-template').addEventListener('click', () => {
   const target = tool;
   void perform('template', () => api.downloadTemplate({tool: target}), saved => {
@@ -1065,7 +1138,66 @@ function showRows(job: JobView) {
   withButton('page-prev', false, f.page === 0);
   withButton('page-next', false, f.page >= pages - 1);
 }
+let queueRenderKey = '';
+function drawFileQueue() {
+  const queue = snapshot?.fileQueue?.tool === tool ? snapshot.fileQueue : undefined;
+  const activeId = snapshot?.jobs[tool]?.id;
+  const panel = dom('file-queue');
+  panel.hidden = !queue;
+  const list = dom('file-queue-files');
+  if (!queue) { list.replaceChildren(); queueRenderKey = ''; return; }
+  text(dom('file-queue-status'), queue.message);
+  const active = queue.phase === 'running' || queue.phase === 'preparing';
+  withButton('clear-file-queue', active, Boolean(busy));
+  const key = JSON.stringify([queue.entries, queue.phase, activeId]);
+  if (key !== queueRenderKey) {
+    queueRenderKey = key;
+    const focusId = (document.activeElement as HTMLElement | null)?.dataset.queueId;
+    const entries = queue.entries.map(entry => {
+      const item = document.createElement('li');
+      const status = entry.phase === 'discarded' || (entry.phase === 'review' && queue.phase === 'stopped') ? 'Chưa chạy'
+        : entry.phase === 'review' && queue.phase === 'running' ? 'Chờ ghi' : phaseLabels[entry.phase];
+      const content = `${entry.name} · ${status}`;
+      if (queue.phase === 'review' || (queue.tool === 'lookup' && !active && entry.phase !== 'discarded')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn--outline';
+        button.dataset.queueId = entry.id;
+        button.setAttribute('aria-pressed', String(entry.id === activeId));
+        text(button, entry.id === activeId ? `${content} · Đang xem` : content);
+        item.append(button);
+      } else text(item, content);
+      return item;
+    });
+    list.replaceChildren(...entries);
+    if (focusId) Array.from(list.querySelectorAll<HTMLButtonElement>('button')).find(b => b.dataset.queueId === focusId)?.focus();
+  }
+  return queue;
+}
+dom('file-queue-files').addEventListener('click', event => {
+  const id = (event.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.queueId;
+  const queue = snapshot?.fileQueue;
+  if (id && queue?.tool === tool && id !== snapshot?.jobs[tool]?.id &&
+    (queue.phase === 'review' || (tool === 'lookup' && (queue.phase === 'finished' || queue.phase === 'stopped')))) {
+    const selected = forms[tool];
+    void perform('select-queue', () => api.selectFileQueue({jobId: id}), () => { selected.page = 0; });
+  }
+});
+dom('clear-file-queue').addEventListener('click', () => {
+  const queue = snapshot?.fileQueue;
+  if (!queue || tool !== queue.tool || busy || queue.phase === 'running' || queue.phase === 'preparing') return;
+  const close = () => {
+    if (snapshot?.fileQueue?.entries[0]?.id !== queue.entries[0]?.id) return;
+    void perform('clear-queue', () => api.clearFileQueue(), () => {
+      delete forms[queue.tool].queueFiles;
+      if (tool === queue.tool) stepTo(1);
+    });
+  };
+  if (queue.phase === 'finished') close();
+  else ask('Đóng hàng đợi?', 'Các tệp chưa bắt đầu sẽ không được chạy. Tệp đã bắt đầu vẫn còn trong lịch sử.', 'Đóng hàng đợi', 'Giữ hàng đợi', close, true);
+});
 function updateResults() {
+  const queue = drawFileQueue();
   const job = snapshot?.jobs[tool];
   const loading = job?.phase === 'preparing' && job.rows.length === 0;
   if (job?.id !== renderedJobId) {
@@ -1090,7 +1222,7 @@ function updateResults() {
     const unknown = job.rows.some(row => row.state === 'unknown');
     const waiting = job.rows.some(row => row.state === 'choose' && !row.choice);
     const runnable = job.rows.some(row => row.state === 'ready' || (row.state === 'choose' && Boolean(row.choice)));
-    const canStart = tool !== 'lookup' && (job.phase === 'review' || job.phase === 'paused') && (runnable || waiting || unknown);
+    const canStart = queue ? queue.phase === 'review' : tool !== 'lookup' && (job.phase === 'review' || job.phase === 'paused') && (runnable || waiting || unknown);
     const canStop = job.phase === 'preparing' || job.phase === 'running';
     const canExport = canExportReport(job);
     const phase = dom('job-phase');
@@ -1104,7 +1236,7 @@ function updateResults() {
     dom('result-actions').hidden = !canStart && !canStop && !canExport;
     const licenseBlocked = !licenseAllowsRemote();
     dom('license-write-hint').hidden = !canStart || !licenseBlocked;
-    withButton('start', !canStart, Boolean(busy || waiting || unknown || !runnable || licenseBlocked), job.phase === 'paused' ? 'Tiếp tục ghi' : 'Ghi vào Medinet');
+    withButton('start', !canStart, Boolean(busy || licenseBlocked || (queue ? queue.entries.some(entry => entry.phase !== 'review') : waiting || unknown || !runnable)), queue ? 'Ghi cả hàng đợi' : job.phase === 'paused' ? 'Tiếp tục ghi' : 'Ghi vào Medinet');
     withButton('stop', !canStop, Boolean(busy || stoppedJobs.has(job.id)), busy === 'stop' || stoppedJobs.has(job.id) ? 'Đang dừng…' : job.phase === 'preparing' ? 'Dừng đối chiếu' : 'Dừng sau dòng hiện tại');
     withButton('export', !canExport, Boolean(busy));
     showRows(job);
@@ -1117,6 +1249,21 @@ function updateResults() {
 dom('start').addEventListener('click', () => {
   const job = snapshot?.jobs[tool];
   if (!job || !checkWorkLicense()) return;
+  const queue = snapshot?.fileQueue?.tool === tool ? snapshot.fileQueue : undefined;
+  if (queue) {
+    const jobId = queue.entries[0]?.id;
+    if (queue.tool === 'lookup' || queue.phase !== 'review' || !jobId || busy) return;
+    const confirmRefusal = queue.requiresRefusalConfirmation;
+    const summary = `MedCat sẽ ghi ${queue.entries.length} tệp theo thứ tự đang hiển thị. Hãy kiểm tra từng tệp trước khi ghi.`;
+    ask(confirmRefusal ? 'Xác nhận ghi và từ chối xét nghiệm?' : 'Xác nhận ghi cả hàng đợi?',
+      confirmRefusal ? `${summary} Hàng đợi có dòng từ chối xét nghiệm. Thao tác này có thể xóa kết quả cận lâm sàng đã có và không thể hoàn tác.` : `${summary} App không thể hoàn tác thay đổi đã ghi.`,
+      confirmRefusal ? 'Xác nhận ghi và từ chối' : 'Xác nhận ghi lần lượt', 'Quay lại kiểm tra', () => {
+        if (tool === queue.tool && !historyOpen && !intakeOpen && snapshot?.fileQueue?.entries[0]?.id === jobId && checkWorkLicense()) {
+          void perform('start', () => api.startFileQueue({jobId, confirmRefusal}));
+        }
+      }, true);
+    return;
+  }
   const refusalRequired = job.requiresRefusalConfirmation;
   const count = job.rows.filter(row => row.state === 'ready' || (row.state === 'choose' && Boolean(row.choice))).length;
   ask(refusalRequired ? 'Xác nhận ghi và từ chối xét nghiệm?' : 'Xác nhận ghi vào Medinet?', refusalRequired
