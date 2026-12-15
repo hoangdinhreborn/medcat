@@ -73,7 +73,7 @@ const syncAdminSnapshots = initAdminSnapshots(api);
 
 const adminFields = {
   province: dom<HTMLSelectElement>('admin-extra-province'),
-  ward: dom<HTMLInputElement>('admin-extra-ward'),
+  ward: dom<HTMLSelectElement>('admin-extra-ward'),
   date: dom<HTMLInputElement>('admin-extra-date'),
   subject: dom<HTMLSelectElement>('admin-extra-subject'),
   location: dom<HTMLSelectElement>('admin-extra-location'),
@@ -252,6 +252,31 @@ function updateDraft() {
   withButton('restore', false, disabled, draft.requiresFile ? 'Chọn tệp và khôi phục' : 'Tiếp tục');
   withButton('discard', false, disabled);
 }
+type WardLookup = { form: FormState; province: string; phase: 'loading' | 'ready' | 'failed'; entries: {id: number; name: string}[] };
+let wardLookup: WardLookup | undefined;
+let renderedWardLookup: WardLookup | undefined;
+
+async function loadWards() {
+  const form = forms.workplace;
+  const province = form.admin?.province ?? '';
+  if (!province || !form.admin) { wardLookup = undefined; updateForm(); return; }
+  form.admin.ward = '';
+  const lookup: WardLookup = {form, province, phase: 'loading', entries: []};
+  wardLookup = lookup;
+  updateForm();
+  try {
+    const result = await api.adminWards({provinceId: Number(province)});
+    if (wardLookup !== lookup || forms.workplace !== form || form.admin?.province !== province) return;
+    wardLookup = result.ok && result.value.length
+      ? {...lookup, phase: 'ready', entries: result.value}
+      : {...lookup, phase: 'failed'};
+  } catch {
+    if (wardLookup !== lookup || forms.workplace !== form || form.admin?.province !== province) return;
+    wardLookup = {...lookup, phase: 'failed'};
+  }
+  updateForm();
+}
+
 function updateAdminFields(visible: boolean, disabled: boolean) {
   const section = dom('admin-extra');
   const items = snapshot?.adminExtraCatalogs;
@@ -265,14 +290,33 @@ function updateAdminFields(visible: boolean, disabled: boolean) {
       element.replaceChildren(element.options[0], ...values.map(({id, name}) => new Option(name, String(id))));
     }
   }
+  const form = forms.workplace;
+  const lookup = wardLookup?.form === form && wardLookup.province === form.admin?.province ? wardLookup : undefined;
+  if (lookup !== renderedWardLookup) {
+    renderedWardLookup = lookup;
+    const options = lookup?.entries ?? [];
+    adminFields.ward.replaceChildren(new Option(lookup?.phase === 'loading' ? 'Đang tải…' : lookup?.phase === 'failed' ? 'Chưa tải được' : options.length ? 'Chọn phường/xã' : 'Chọn tỉnh/thành trước', ''), ...options.map(({id, name}) => new Option(name, String(id))));
+  }
+  adminFields.ward.setAttribute('aria-busy', String(lookup?.phase === 'loading'));
+  const status = dom('admin-ward-status');
+  status.hidden = lookup?.phase !== 'failed';
+  text(status, lookup?.phase === 'failed' ? 'Không tải được danh mục phường/xã. Kiểm tra mạng và phiên Medinet rồi thử lại.' : '');
+  dom('admin-ward-retry-area').hidden = status.hidden;
+  dom<HTMLButtonElement>('admin-ward-retry').disabled = disabled || !items;
   for (const name of adminKeys) {
-    adminFields[name].disabled = disabled || !items;
+    adminFields[name].disabled = disabled || !items || (name === 'ward' && lookup?.phase !== 'ready');
     adminFields[name].value = forms.workplace.admin?.[name] ?? '';
   }
 }
 for (const name of adminKeys) adminFields[name].addEventListener('input', () => {
-  (forms.workplace.admin ??= {})[name] = adminFields[name].value;
+  const values = forms.workplace.admin ??= {};
+  values[name] = adminFields[name].value;
+  if (name === 'province') {
+    values.ward = '';
+    void loadWards();
+  }
 });
+dom('admin-ward-retry').addEventListener('click', () => { void loadWards(); });
 function updateForm() {
   const f = forms[tool];
   const setupBusy = Boolean(busy);
@@ -464,9 +508,9 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
   if (!checkWorkLicense()) return;
   if (tool === 'workplace' && f.admin) {
     const {ward, province} = f.admin;
-    if ((ward || province) && (!province || !ward || !/^[1-9]\d{0,9}$/.test(ward) || Number(ward) > 4294967295)) {
-      alertAt('work', 'Để đổi phường/xã, hãy chọn tỉnh/thành hiện tại và nhập mã phường/xã hợp lệ.');
-      (!province ? adminFields.province : adminFields.ward).focus();
+    if ((ward || province) && (!province || !ward || wardLookup?.form !== f || wardLookup.province !== province || !wardLookup.entries.some(item => String(item.id) === ward))) {
+      alertAt('work', 'Chọn phường/xã trong danh mục của tỉnh/thành hiện tại, hoặc bỏ lựa chọn tỉnh/thành nếu không đổi phường/xã.');
+      (adminFields.ward.disabled ? adminFields.province : adminFields.ward).focus();
       return;
     }
   }

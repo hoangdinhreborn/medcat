@@ -26,6 +26,25 @@ pub(crate) const SUBJECT: Catalog = &[
     (13, "Người sống tại đặc khu"),
     (19, "Nhân khẩu đặc biệt"),
 ];
+// Catalogue observed for mauphieunct. Used for display only, not for M4 writes.
+pub(crate) const SUBJECT_M4: Catalog = &[
+    (5, "Người cao tuổi"),
+    (6, "Người khuyết tật"),
+    (7, "Người thuộc hộ nghèo, cận nghèo"),
+    (8, "Người có công"),
+    (9, "Người mắc bệnh mạn tính"),
+    (
+        10,
+        "Người sống tại vùng đồng bào dân tộc thiểu số và miền núi",
+    ),
+    (
+        11,
+        "Người sống tại vùng có điều kiện kinh tế - xã hội khó khăn, đặc biệt khó khăn",
+    ),
+    (12, "Người sống tại xã đảo"),
+    (13, "Người sống tại đặc khu"),
+    (19, "Nhân khẩu đặc biệt"),
+];
 pub(crate) const LOCATION: Catalog = &[
     (4052, "Cơ sở khám chữa bệnh"),
     (4053, "Khám lưu động"),

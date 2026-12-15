@@ -576,6 +576,35 @@ impl Controller {
         outcome
     }
 
+    #[cfg(feature = "desktop")]
+    pub(crate) async fn admin_wards(&self, province: u32) -> ApiResult<Vec<domain::Workplace>> {
+        let epoch = self.account_epoch.load(Ordering::Acquire);
+        let owner = self.account_key()?;
+        let check = || {
+            if self.account_epoch.load(Ordering::Acquire) != epoch {
+                return Err(ApiError::new("cancelled"));
+            }
+            if !(self.license_allowed)() {
+                return Err(license_required());
+            }
+            Ok(())
+        };
+        check()?;
+        let api = AdminReadRequest {
+            transport: self.session.as_ref(),
+            check: &check,
+        };
+        let entries = crate::intake::legacy_ward_catalog(&api, province).await?;
+        check()?;
+        if self.account_key()? != owner {
+            return Err(ApiError::new("cancelled"));
+        }
+        Ok(entries
+            .into_iter()
+            .map(|(id, name)| domain::Workplace { id, name })
+            .collect())
+    }
+
     fn live_by_id(s: &State, id: &str) -> ApiResult<StoredRun> {
         s.live
             .values()

@@ -203,10 +203,31 @@ pub(crate) async fn verified_ward_label(
     province: u32,
     ward: u32,
 ) -> ApiResult<String> {
+    legacy_ward_catalog(api, province)
+        .await?
+        .remove(&ward)
+        .ok_or_else(|| ApiError {
+            code: "write-rejected",
+            message: "Không xác minh được mã phường/xã thuộc tỉnh/thành của phiếu; chưa ghi."
+                .into(),
+        })
+}
+
+pub(crate) async fn legacy_ward_catalog(
+    api: &dyn crate::medinet::Medinet,
+    province: u32,
+) -> ApiResult<BTreeMap<u32, String>> {
     use std::num::NonZeroU32;
+    let province = NonZeroU32::new(province)
+        .filter(|id| {
+            catalogs::PROVINCES
+                .iter()
+                .any(|&(known, _)| known == id.get())
+        })
+        .ok_or_else(|| ApiError::new("invalid-input"))?;
     let fail = || ApiError {
-        code: "write-rejected",
-        message: "Không xác minh được mã phường/xã thuộc tỉnh/thành của phiếu; chưa ghi.".into(),
+        code: "read-rejected",
+        message: "Không tải được danh mục phường/xã của tỉnh/thành này từ Medinet.".into(),
     };
     let guid = uuid::Uuid::new_v4();
     let blank = read_intake(api, wire::blank_request(guid)).await?;
@@ -214,13 +235,61 @@ pub(crate) async fn verified_ward_label(
         wire::BlankFormContext::from_response(guid, NonZeroU32::new(130).unwrap(), &blank)
             .map_err(|_| fail())?;
     let request = wire::Catalog::Wards
-        .request(&context, NonZeroU32::new(province))
+        .request(&context, Some(province))
         .map_err(|_| fail())?;
     let response = read_intake(api, request).await?;
-    ward_entries(&response)
-        .ok_or_else(fail)?
-        .remove(&ward)
-        .ok_or_else(fail)
+    ward_entries(&response).ok_or_else(fail)
+}
+
+pub(crate) async fn resolve_legacy_subject(
+    api: &dyn crate::medinet::Medinet,
+    label: &str,
+) -> ApiResult<u32> {
+    let fail = || ApiError {
+        code: "read-rejected",
+        message: "Không xác minh được đúng một mã cho Đối tượng khám đã chọn; chưa ghi.".into(),
+    };
+    let guid = uuid::Uuid::new_v4();
+    let blank = read_intake(api, wire::blank_request(guid)).await?;
+    let context = wire::BlankFormContext::from_response(
+        guid,
+        std::num::NonZeroU32::new(130).unwrap(),
+        &blank,
+    )
+    .map_err(|_| fail())?;
+    let request = wire::Catalog::Population
+        .request(&context, None)
+        .map_err(|_| fail())?;
+    subject_from_catalog(&read_intake(api, request).await?, label)
+}
+
+pub(crate) fn subject_from_catalog(response: &serde_json::Value, label: &str) -> ApiResult<u32> {
+    let fail = || ApiError {
+        code: "read-rejected",
+        message: "Không xác minh được đúng một mã cho Đối tượng khám đã chọn; chưa ghi.".into(),
+    };
+    let list = ward_entries(response).ok_or_else(fail)?;
+    // Match a name from a trusted UI catalogue, never reuse its numeric selection key as a wire ID.
+    // Case and spacing are ignored; accents and punctuation remain significant.
+    let normalized = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let expected = normalized(label);
+    let mut matches = list
+        .into_iter()
+        .filter(|(_, name)| normalized(name) == expected);
+    let (id, _) = matches.next().ok_or_else(|| ApiError {
+        code: "subject-not-offered",
+        message: "Danh mục của biểu mẫu này không có Đối tượng khám đã chọn; giữ nguyên phiếu."
+            .into(),
+    })?;
+    if matches.next().is_some() {
+        return Err(fail());
+    }
+    Ok(id)
 }
 
 fn ward_entries(response: &serde_json::Value) -> Option<BTreeMap<u32, String>> {
@@ -472,6 +541,23 @@ mod tests {
                 json!({"success":true,"error":null,"unAuthorizedRequest":false,"result":{"isSucceeded":true,"data":[{"Id":351,"Name":"Xã thử nghiệm"}]}}),
             )
         }
+    }
+
+    #[tokio::test]
+    async fn admin_catalog_returns_labels_and_rejects_unknown_parents() {
+        let entries = legacy_ward_catalog(&WardFixture, 5).await.unwrap();
+        assert_eq!(entries.get(&351).map(String::as_str), Some("Xã thử nghiệm"));
+        assert_eq!(
+            legacy_ward_catalog(&WardFixture, 0).await.unwrap_err().code,
+            "invalid-input"
+        );
+        assert_eq!(
+            verified_ward_label(&WardFixture, 5, 9999)
+                .await
+                .unwrap_err()
+                .code,
+            "write-rejected"
+        );
     }
 
     #[tokio::test]

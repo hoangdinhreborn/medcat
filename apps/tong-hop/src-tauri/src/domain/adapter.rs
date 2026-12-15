@@ -1392,11 +1392,16 @@ fn admin_detail_view(
                     field("Ngày khám", formatted_date("NgayKham")),
                     field(
                         "Đối tượng khám",
-                        named(&[
-                            "DoiTuong_M13_Display",
-                            "DoiTuong_M13-Display",
+                        detail_catalog(
+                            form,
                             "DoiTuong_M13",
-                        ]),
+                            &["DoiTuong_M13_Display", "DoiTuong_M13-Display"],
+                            if sample == Sample::M4 {
+                                catalogs::SUBJECT_M4
+                            } else {
+                                &[]
+                            },
+                        ),
                     ),
                     field(
                         "Địa điểm khám",
@@ -1486,6 +1491,7 @@ fn build_m4_admin(
     target: &Target,
     view: &VerifiedM4Tthc,
     edits: AdminEdits,
+    subject: Option<u32>,
 ) -> ApiResult<RequestSpec> {
     let fail = tthc_rejected;
     let mut fields = BTreeMap::new();
@@ -1554,6 +1560,9 @@ fn build_m4_admin(
         fields.remove(PAY_DISPLAYS[1]);
         fields.insert(PAY_DISPLAYS[0], json!(name));
     }
+    if let Some(id) = subject {
+        fields.insert("DoiTuong_M13", json!(id.to_string()));
+    }
     let attachment = match view.form.get("AttachmentFile") {
         None => json!(ATTACHMENT),
         Some(value @ (Value::Null | Value::String(_))) => value.clone(),
@@ -1584,8 +1593,40 @@ fn build_m4_admin(
     })
 }
 
-async fn save_m4_admin(api: &dyn Medinet, target: &Target, edits: AdminEdits) -> ApiResult<String> {
+async fn m4_subject(
+    api: &dyn Medinet,
+    view: &VerifiedM4Tthc,
+    label: &str,
+) -> ApiResult<(Option<u32>, u32)> {
+    let before = known_current_id(&view.form, "DoiTuong_M13").ok_or_else(|| api_error("read-rejected", "Không xác minh được Đối tượng khám hiện tại trên phiếu M4. Không ghi đè trường có nhiều giá trị."))?;
+    let response = api
+        .request(RequestSpec {
+            path: "/api/services/app/DRReportService/HF_ExecuteServiceWithParam".into(),
+            query: q(&[("serviceId", "1001360"), ("SessionSiteId", SITE)]),
+            body: pairs([
+                ("MauKham", json!("mauphieunct")),
+                ("navguid", view.nav_guid.clone()),
+                (M4_TTHC_GUID, view.guid.clone()),
+            ]),
+            kind: RequestKind::Read,
+        })
+        .await?;
+    let id = crate::intake::subject_from_catalog(&response, label)?;
+    Ok((before, id))
+}
+
+async fn save_m4_admin(
+    api: &dyn Medinet,
+    target: &Target,
+    edits: AdminEdits,
+    subject: Option<&str>,
+) -> ApiResult<String> {
     let view = verified_m4_tthc(api, target).await?;
+    let subject = match subject {
+        Some(label) => Some(m4_subject(api, &view, label).await?),
+        None => None,
+    };
+    let subject_id = subject.map(|(_, id)| id);
     let guard = || {
         api_error(
             "write-rejected",
@@ -1596,7 +1637,11 @@ async fn save_m4_admin(api: &dyn Medinet, target: &Target, edits: AdminEdits) ->
     let payment = known_current_id(&view.form, PAY_FIELD).ok_or_else(guard)?;
     let desired_method = edits.exam_method.map(|(id, _)| id).or(method);
     let desired_payment = edits.payment.map(|(id, _)| id).or(payment);
-    if desired_method == method && desired_payment == payment && edits.workplace.is_none() {
+    if desired_method == method
+        && desired_payment == payment
+        && edits.workplace.is_none()
+        && subject.is_none_or(|(before, id)| before == Some(id))
+    {
         return Ok("Phiếu đã có đúng lựa chọn; không gửi lệnh lưu.".into());
     }
     if desired_payment == Some(5054)
@@ -1618,7 +1663,9 @@ async fn save_m4_admin(api: &dyn Medinet, target: &Target, edits: AdminEdits) ->
             "Medinet đã nhận lệnh lưu nhưng kết quả Mẫu 4 chưa xác minh được. Hãy đối chiếu phiếu; không tự gửi lại.",
         )
     };
-    let response = api.request(build_m4_admin(target, &view, edits)?).await?;
+    let response = api
+        .request(build_m4_admin(target, &view, edits, subject_id)?)
+        .await?;
     require_saved(&response)?;
     let rows = response
         .pointer("/result/data")
@@ -1632,7 +1679,8 @@ async fn save_m4_admin(api: &dyn Medinet, target: &Target, edits: AdminEdits) ->
         return Err(unknown());
     }
     let after = verified_m4_tthc(api, target).await.map_err(|_| unknown())?;
-    if known_current_id(&after.form, METHOD_FIELD) != Some(desired_method)
+    if subject_id.is_some_and(|id| known_current_id(&after.form, "DoiTuong_M13") != Some(Some(id)))
+        || known_current_id(&after.form, METHOD_FIELD) != Some(desired_method)
         || known_current_id(&after.form, PAY_FIELD) != Some(desired_payment)
         || edits
             .workplace
@@ -1720,8 +1768,10 @@ async fn admin_extra_plan(
         if known_current_id(&view.form, "DoiTuong_M13").is_none() {
             return Err(reject());
         }
-        fields.push(("DoiTuong_M13", json!(subject.to_string())));
-        ids.push(("DoiTuong_M13", Some(subject)));
+        let label = super::admin_subject_label(subject).ok_or_else(reject)?;
+        let wire_id = crate::intake::resolve_legacy_subject(api, label).await?;
+        fields.push(("DoiTuong_M13", json!(wire_id.to_string())));
+        ids.push(("DoiTuong_M13", Some(wire_id)));
     }
     if let Some(location) = extra.location {
         if known_current_id(&view.form, "DoiTuongKham").is_none() {
@@ -1749,12 +1799,38 @@ async fn admin_extra_plan(
     })
 }
 
+fn m4_subject_label(extra: &super::AdminExtra) -> ApiResult<&'static str> {
+    extra.validate()?;
+    if extra.ward.is_some() || extra.exam_date.is_some() || extra.location.is_some() {
+        return Err(tthc_rejected());
+    }
+    extra
+        .subject
+        .and_then(super::admin_subject_label)
+        .ok_or_else(tthc_rejected)
+}
+
 pub(super) async fn preview_admin_extra(
     api: &dyn Medinet,
     target: &Target,
     edits: AdminEdits,
     extra: &super::AdminExtra,
 ) -> ApiResult<Vec<super::FieldChange>> {
+    if target.sample == Sample::M4 {
+        let label = m4_subject_label(extra)?;
+        let view = verified_m4_tthc(api, target).await?;
+        m4_subject(api, &view, label).await?;
+        return Ok(vec![super::FieldChange {
+            field: "Đối tượng khám".into(),
+            before: detail_catalog(
+                &view.form,
+                "DoiTuong_M13",
+                &["DoiTuong_M13_Display", "DoiTuong_M13-Display"],
+                crate::intake::catalogs::SUBJECT_M4,
+            ),
+            after: Some(label.into()),
+        }]);
+    }
     let view = verified_tthc(api, target).await?;
     let plan = admin_extra_plan(api, target, &view, edits, extra).await?;
     let mut changes = vec![];
@@ -1772,9 +1848,9 @@ pub(super) async fn preview_admin_extra(
             let before = detail_value(&view.form, &[display, key]);
             let after = after.as_str().map(|text| {
                 if key == "DoiTuong_M13" {
-                    text.parse()
-                        .ok()
-                        .and_then(|id| super::catalog_label(crate::intake::catalogs::SUBJECT, id))
+                    extra
+                        .subject
+                        .and_then(super::admin_subject_label)
                         .unwrap_or(text)
                         .to_owned()
                 } else {
@@ -1797,6 +1873,9 @@ pub(super) async fn save_admin_extra(
     edits: AdminEdits,
     extra: &super::AdminExtra,
 ) -> ApiResult<String> {
+    if target.sample == Sample::M4 {
+        return save_m4_admin(api, target, edits, Some(m4_subject_label(extra)?)).await;
+    }
     let unknown = || {
         api_error(
             "write-unknown",
@@ -1857,7 +1936,7 @@ pub(super) async fn save_admin(
         return Err(tthc_rejected());
     }
     if target.sample == Sample::M4 {
-        return save_m4_admin(api, target, edits).await;
+        return save_m4_admin(api, target, edits, None).await;
     }
     let view = verified_tthc(api, target).await?;
     if !edits.billing() {

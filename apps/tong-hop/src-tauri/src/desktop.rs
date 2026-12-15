@@ -465,6 +465,15 @@ async fn medinet(
             }
             return value(report);
         }
+        "adminWards" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct WardRequest {
+                province_id: u32,
+            }
+            let x: WardRequest = decode(payload)?;
+            return value(jobs.admin_wards(x.province_id).await?);
+        }
         "intakeAddresses" => {
             let x: IntakeFile = decode(payload)?;
             let owner = jobs.account_key()?;

@@ -46,6 +46,7 @@ export type IntakePreview = {
 export type DesktopApi = {
   intakeTemplate(): Promise<Result<boolean>>;
   intakeInspect(input: {fileId: string}): Promise<Result<IntakePreview>>;
+  adminWards(input: {provinceId: number}): Promise<Result<{id: number; name: string}[]>>;
   intakeAddresses(input: {fileId: string}): Promise<Result<{verifiedRows: number; rejectedRows: number; issues: {line: number; message: string}[]}>>;
   intakeExport(input: {fileId: string; format: 'csv' | 'xlsx'}): Promise<Result<boolean>>;
   openAuthor(): Promise<Result<void>>;

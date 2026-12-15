@@ -67,7 +67,9 @@ regions:
           - { el: text, role: body-m, bind: admin.input_scope_and_blank_rules, when: tool.workplace, step: options }
           - { el: text, role: body-m, bind: admin_extra.applicability_hint, when: workplace_step_2 }
           - { el: select, shape: outline, intent: neutral, bind: admin_extra.province_guard, when: workplace_step_2 }
-          - { el: input, shape: outline, intent: neutral, bind: admin_extra.ward_code, when: workplace_step_2 }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.ward_code, options_source: medinet_wards_for_province, when: workplace_step_2 }
+          - { el: text, role: status, bind: admin_extra.ward_load_status, when: ward_catalog_unavailable }
+          - { el: button, shape: outline, intent: neutral, action: retry_ward_catalog, when: ward_catalog_unavailable }
           - { el: input, shape: outline, intent: neutral, bind: admin_extra.exam_date, when: workplace_step_2 }
           - { el: select, shape: outline, intent: neutral, bind: admin_extra.subject, when: workplace_step_2 }
           - { el: select, shape: outline, intent: neutral, bind: admin_extra.location, when: workplace_step_2 }

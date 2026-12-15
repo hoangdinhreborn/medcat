@@ -197,7 +197,7 @@ async fn admin_detail_m4_requires_exact_cccd_and_uses_m4_payment_catalog() {
                     "storeSetData":"KNCT_TTHC_Set","formData":[{"DinhDanhCaNhan":cccd,
                         "HinhThucChiTraKhamSK":5053,"HinhThucChiTraKhamSK_ChiTiet":5083,
                         "HoTen":"Hồ sơ giả","TheBHYT":false,"NoiCongTac":99999999,
-                         "DoiTuong_M13_Display":"Nhóm thử","DoiTuongKham_Display":"Địa điểm thử",
+                         "DoiTuong_M13":"5","DoiTuongKham_Display":"Địa điểm thử",
                         "DiaChiHienTai_XaPhuong":351,"DiaChiHienTai_XaPhuong_Display":"Xã giả"}]}}}),
             )
         });
@@ -216,7 +216,10 @@ async fn admin_detail_m4_requires_exact_cccd_and_uses_m4_payment_catalog() {
             assert_eq!(detail_field(&details, "Thẻ BHYT"), Some("Không"));
             assert_eq!(detail_field(&details, "Nơi công tác"), Some("Mã 99999999"));
             assert_eq!(detail_field(&details, "Xã/phường hiện tại"), Some("Xã giả"));
-            assert_eq!(detail_field(&details, "Đối tượng khám"), Some("Nhóm thử"));
+            assert_eq!(
+                detail_field(&details, "Đối tượng khám"),
+                Some("Người cao tuổi")
+            );
             assert_eq!(
                 detail_field(&details, "Địa điểm khám"),
                 Some("Địa điểm thử")
@@ -721,15 +724,22 @@ async fn legacy_admin_extra_preview_and_save_match_verified_targets_and_ward_cat
     use std::sync::atomic::{AtomicBool, Ordering};
     for scenario in [
         "saved",
+        "saved-m2",
         "mismatch",
         "wrong-id",
         "wrong-province",
         "multi-subject",
+        "ambiguous-subject",
     ] {
         let written = AtomicBool::new(false);
+        let (report_id, wire_subject) = if scenario == "saved-m2" {
+            ("1002123", 71)
+        } else {
+            ("1002176", 72)
+        };
         let api = Fake::new(|request: &RequestSpec| {
             if request.path == adapter::REPORT {
-                return results(if request.query["id"] == "1002176" {
+                return results(if request.query["id"] == report_id {
                     vec![patient(91, 81, "777", CCCD, 41)]
                 } else {
                     vec![]
@@ -743,8 +753,20 @@ async fn legacy_admin_extra_preview_and_save_match_verified_targets_and_ward_cat
                     }}}),
                 );
             }
-            if request.query.get("serviceId").is_some() {
+            if let Some(service) = request.query.get("serviceId") {
                 assert_eq!(request.kind, RequestKind::Read);
+                if service == "1001360" {
+                    assert_eq!(request.body[0]["Value"], "mauphieudk");
+                    let label = catalog_label(crate::intake::catalogs::SUBJECT, 2).unwrap();
+                    let mut entries = vec![json!({"Id":wire_subject,"Name":label})];
+                    if scenario == "ambiguous-subject" {
+                        entries.push(json!({"Id":73,"Name":label}));
+                    }
+                    return Ok(
+                        json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":entries}}),
+                    );
+                }
+                assert_eq!(service, "1000058");
                 assert_eq!(
                     request.body[2],
                     json!({"varible":"DiaChiHienTai_Tinh","value":5})
@@ -760,7 +782,7 @@ async fn legacy_admin_extra_preview_and_save_match_verified_targets_and_ward_cat
                     "Id":"777","phieukhamId":"81","DinhDanhCaNhan":CCCD,
                     "DiaChiHienTai_Tinh": if scenario == "wrong-province" {"50"} else {"5"},
                     "DiaChiHienTai_XaPhuong": if changed {"351"} else {"352"},
-                    "DoiTuong_M13": if scenario == "multi-subject" {"1,2"} else if changed {"2"} else {"1"},
+                    "DoiTuong_M13": if scenario == "multi-subject" {"1,2".to_owned()} else if changed {wire_subject.to_string()} else {"1".to_owned()},
                     "DoiTuongKham": if changed {"4053"} else {"4052"},
                     "NgayKham": if changed && scenario != "mismatch" {"2025-07-01T00:00:00"} else {"2025-06-07T00:00:00"},
                     "HinhThucChiTraKhamSK":"4039","HinhThucChiTraKhamSK_ChiTiet":"5083","NoiCongTac_XaPhuong":"456"
@@ -773,7 +795,7 @@ async fn legacy_admin_extra_preview_and_save_match_verified_targets_and_ward_cat
                 ("recordid", json!(81)),
                 ("DiaChiHienTai_XaPhuong", json!("351")),
                 ("DiaChiHienTai_XaPhuong_Display", json!("Xã thử nghiệm")),
-                ("DoiTuong_M13", json!("2")),
+                ("DoiTuong_M13", json!(wire_subject.to_string())),
                 ("DoiTuongKham", json!("4053")),
                 ("NoiCongTac_XaPhuong", json!("456")),
             ] {
@@ -807,14 +829,17 @@ async fn legacy_admin_extra_preview_and_save_match_verified_targets_and_ward_cat
         let rows = prepare(&api, input).await.unwrap();
         assert!(!written.load(Ordering::SeqCst));
         assert_eq!(rows.len(), 1);
-        if matches!(scenario, "wrong-province" | "multi-subject") {
+        if matches!(
+            scenario,
+            "wrong-province" | "multi-subject" | "ambiguous-subject"
+        ) {
             assert_eq!(rows[0].state, RowState::Failed);
             continue;
         }
         assert_eq!(rows[0].state, RowState::Ready, "{}", rows[0].message);
         assert_eq!(rows[0].comparisons[0].changes.len(), 4);
         let result = execute(&api, &rows[0], None).await;
-        if scenario == "saved" {
+        if matches!(scenario, "saved" | "saved-m2") {
             assert!(result.unwrap().contains("đối chiếu"));
         } else {
             assert_eq!(result.unwrap_err().code, "write-unknown");
@@ -1112,6 +1137,124 @@ async fn m4_admin_uses_own_form_and_catalog_and_preserves_blank_method() {
             "ok" => assert!(result.unwrap().contains("đối chiếu lại")),
             "wrong-person" => assert_eq!(result.unwrap_err().code, "write-rejected"),
             _ => assert_eq!(result.unwrap_err().code, "write-unknown"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn m4_shared_subject_reads_its_own_catalog_and_reconciles_exact_form() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for scenario in [
+        "saved",
+        "already",
+        "no-match",
+        "multi",
+        "wrong-ack",
+        "readback",
+    ] {
+        let sent = AtomicBool::new(false);
+        let context = Mutex::new(None);
+        let api = Fake::new(move |r: &RequestSpec| match r.path.as_str() {
+            adapter::REPORT => results(if r.query["id"] == "1002181" {
+                vec![patient(202, 303, "707", CCCD, 70)]
+            } else {
+                vec![]
+            }),
+            adapter::FORM_READ => {
+                assert_eq!(r.query["record_id"], "303");
+                assert_eq!(r.query["form_id"], "1000156");
+                *context.lock().unwrap() =
+                    Some((var(r, "navguid").clone(), var(r, "KNCT_TTHC_guid").clone()));
+                let subject = match (scenario, sent.load(Ordering::SeqCst)) {
+                    ("already", _) => json!(55),
+                    ("multi", _) => json!([6, 55]),
+                    ("readback", _) | (_, false) => json!(6),
+                    (_, true) => json!(55),
+                };
+                Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":{
+                        "id":1000156,"code":"KNCT_TTHC","datasourceId":97,"readDatasourceId":97,"storeSetData":"KNCT_TTHC_Set","formData":[{
+                            "DinhDanhCaNhan":CCCD,"DoiTuong_M13":subject,"HinhThucChiTraKhamSK":5052,"HinhThucChiTraKhamSK_ChiTiet":5083,
+                            "TinhTrangThucHienXetNghiem":5352,"DiaChiHienTai_XaPhuong":"877","NgayKham":"2025-06-07T00:00:00","DoiTuongKham":"4053"
+                        }]
+                    }}}),
+                )
+            }
+            adapter::LEGACY => {
+                assert_eq!(r.kind, RequestKind::Write);
+                assert_eq!(r.query["Id"], "303");
+                assert_eq!(r.query["StoreName"], "KNCT_TTHC_Set");
+                assert_eq!(r.query["labelactionId"], "1001425");
+                for (key, expected) in [
+                    ("DoiTuong_M13", "55"),
+                    ("TinhTrangThucHienXetNghiem", "5352"),
+                    ("DiaChiHienTai_XaPhuong", "877"),
+                    ("NgayKham", "2025-06-07T00:00:00"),
+                    ("DoiTuongKham", "4053"),
+                ] {
+                    assert_eq!(var(r, key), expected);
+                }
+                assert!(!sent.swap(true, Ordering::SeqCst));
+                let cd = if scenario == "wrong-ack" { 708 } else { 707 };
+                Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":[{"Id":303,"cdId":cd}]}}),
+                )
+            }
+            "/api/services/app/DRReportService/HF_ExecuteServiceWithParam" => {
+                assert_eq!(r.kind, RequestKind::Read);
+                assert_eq!(r.query["serviceId"], "1001360");
+                assert_eq!(var(r, "MauKham"), "mauphieunct");
+                let ctx = context.lock().unwrap();
+                let (nav, guid) = ctx.as_ref().unwrap();
+                assert_eq!(var(r, "navguid"), nav);
+                assert_eq!(var(r, "KNCT_TTHC_guid"), guid);
+                let data = if scenario == "no-match" {
+                    json!([{"Id":6,"Name":"Người khuyết tật"}])
+                } else {
+                    json!([{"Id":55,"Name":"Người cao tuổi"}])
+                };
+                Ok(
+                    json!({"success":true,"unAuthorizedRequest":false,"error":null,"result":{"isSucceeded":true,"data":data}}),
+                )
+            }
+            _ => panic!("unexpected route"),
+        });
+        let mut input = test_input(Tool::Workplace);
+        input.list = Some(CCCD.into());
+        input.admin_extra = Some(AdminExtra {
+            subject: Some(5),
+            ..Default::default()
+        });
+        let rows = prepare(&api, input).await.unwrap();
+        assert!(
+            api.taken()
+                .iter()
+                .all(|request| request.kind == RequestKind::Read)
+        );
+        match scenario {
+            "multi" => assert_eq!(rows[0].state, RowState::Failed),
+            "no-match" => assert_eq!(rows[0].state, RowState::Skipped),
+            _ => {
+                assert_eq!(rows[0].state, RowState::Ready, "{}", rows[0].message);
+                assert_eq!(
+                    rows[0].comparisons[0].changes[0].after.as_deref(),
+                    Some("Người cao tuổi")
+                );
+                let result = execute(&api, &rows[0], None).await;
+                let requests = api.taken();
+                assert_eq!(
+                    requests
+                        .iter()
+                        .filter(|r| r.kind == RequestKind::Write)
+                        .count(),
+                    usize::from(scenario != "already")
+                );
+                match scenario {
+                    "already" => assert!(result.unwrap().contains("không gửi")),
+                    "saved" => assert!(result.unwrap().contains("đối chiếu lại")),
+                    _ => assert_eq!(result.unwrap_err().code, "write-unknown"),
+                }
+            }
         }
     }
 }

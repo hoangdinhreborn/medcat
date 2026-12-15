@@ -111,16 +111,18 @@
                     <p class="muted" id="admin-input-hint"></p>
                     <p class="muted" id="admin-payment-hint">Chỉ cập nhật “Nguồn khác” khi phiếu đã có nội dung ghi rõ nguồn chi trả.</p>
                   </div>
-                  <div id="admin-extra" class="stack" role="group" aria-label="Tùy chọn hành chính cho M2, M3" aria-describedby="admin-extra-hint" hidden>
-                    <p class="muted" id="admin-extra-hint">Các trường dưới đây áp dụng cho M2, M3. Bỏ trống để giữ nguyên. Nếu chọn một trường, app bỏ qua cả phiếu M4.</p>
+                  <div id="admin-extra" class="stack" role="group" aria-label="Tùy chọn hành chính theo mẫu phiếu" aria-describedby="admin-extra-hint" hidden>
+                    <p class="muted" id="admin-extra-hint">Bỏ trống để giữ nguyên. M2–M4 dùng chung ô Đối tượng khám. Nếu chọn đổi phường/xã, ngày khám hoặc địa điểm khám, app bỏ qua phiếu M4.</p>
                     <p class="muted" id="admin-extra-unavailable" role="status" hidden>Chưa có danh mục hành chính. Các trường dưới đây tạm thời chưa chọn được.</p>
                     <label class="field"><span>Tỉnh/thành hiện tại để đối chiếu phường/xã</span><select class="input" id="admin-extra-province" aria-describedby="admin-ward-hint"><option value="">Không đổi phường/xã</option></select></label>
-                    <label class="field"><span>Mã phường/xã mới</span><input class="input" id="admin-extra-ward" inputmode="numeric" maxlength="10" aria-describedby="admin-ward-hint" autocomplete="off"></label>
-                    <p class="muted" id="admin-ward-hint">Chỉ cập nhật phường/xã khi thuộc đúng tỉnh/thành hiện có trên phiếu. Không đổi tỉnh.</p>
+                    <label class="field"><span>Phường/xã mới</span><select class="input" id="admin-extra-ward" aria-describedby="admin-ward-hint admin-ward-status" disabled><option value="">Chọn tỉnh/thành trước</option></select></label>
+                    <p class="muted" id="admin-ward-hint">Chọn tỉnh/thành hiện có trên phiếu để tải danh sách. App chỉ đổi phường/xã, không đổi tỉnh/thành.</p>
+                    <p class="muted" id="admin-ward-status" role="status" hidden></p>
+                    <div class="actions" id="admin-ward-retry-area" hidden><button class="btn btn--outline" type="button" id="admin-ward-retry">Tải lại phường/xã</button></div>
                     <label class="field"><span>Ngày khám mới</span><input class="input" id="admin-extra-date" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="admin-date-hint"></label>
                     <p class="muted" id="admin-date-hint">Ngày cần ghi, không phải khoảng ngày tìm phiếu ở bước 1. Đổi ngày có thể làm phiếu chuyển sang kỳ báo cáo khác.</p>
                     <label class="field"><span>Đối tượng khám</span><select class="input" id="admin-extra-subject" aria-describedby="admin-subject-hint"><option value="">Giữ nguyên</option></select></label>
-                    <p class="muted" id="admin-subject-hint">Thay đối tượng đơn hiện có; không ghi đè danh sách nhiều đối tượng.</p>
+                    <p class="muted" id="admin-subject-hint">App tra mã theo biểu mẫu và giữ nguyên phiếu nếu tên không có trong danh mục. Không ghi đè danh sách nhiều đối tượng.</p>
                     <label class="field"><span>Địa điểm khám</span><select class="input" id="admin-extra-location"><option value="">Giữ nguyên</option></select></label>
                   </div>
                   <label class="check" id="all-field" hidden><input type="checkbox" id="all"><span>Áp dụng cho tất cả phiếu khớp</span></label>

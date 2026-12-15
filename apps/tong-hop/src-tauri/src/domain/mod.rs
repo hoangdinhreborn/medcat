@@ -49,6 +49,7 @@ pub struct Input {
 pub struct AdminExtra {
     pub ward: Option<AdminWard>,
     pub exam_date: Option<String>,
+    /// Stable UI catalogue key, never a Medinet wire ID. Resolve its name against the live form catalogue.
     pub subject: Option<u32>,
     pub location: Option<u32>,
 }
@@ -69,7 +70,7 @@ impl AdminExtra {
     }
 
     fn validate(&self) -> ApiResult<()> {
-        use crate::intake::catalogs::{LOCATION, PROVINCES, SUBJECT};
+        use crate::intake::catalogs::{LOCATION, PROVINCES};
         if self
             .ward
             .as_ref()
@@ -89,7 +90,7 @@ impl AdminExtra {
         }
         if self
             .subject
-            .is_some_and(|id| catalog_label(SUBJECT, id).is_none())
+            .is_some_and(|id| admin_subject_label(id).is_none())
             || self
                 .location
                 .is_some_and(|id| catalog_label(LOCATION, id).is_none())
@@ -446,9 +447,14 @@ impl PreparedRow {
     }
 }
 
+fn admin_subject_label(key: u32) -> Option<&'static str> {
+    use crate::intake::catalogs::{SUBJECT, SUBJECT_M4};
+    catalog_label(SUBJECT, key).or_else(|| catalog_label(SUBJECT_M4, key))
+}
+
 pub fn admin_extra_catalogs() -> crate::models::AdminExtraCatalogs {
-    use crate::intake::catalogs::{Catalog, LOCATION, PROVINCES, SUBJECT};
-    let list = |items: Catalog| {
+    use crate::intake::catalogs::{Catalog, LOCATION, PROVINCES, SUBJECT, SUBJECT_M4};
+    let list = |items: Catalog| -> Vec<Workplace> {
         items
             .iter()
             .map(|&(id, name)| Workplace {
@@ -459,7 +465,14 @@ pub fn admin_extra_catalogs() -> crate::models::AdminExtraCatalogs {
     };
     crate::models::AdminExtraCatalogs {
         provinces: list(PROVINCES),
-        subjects: list(SUBJECT),
+        subjects: list(SUBJECT)
+            .into_iter()
+            .chain(
+                list(SUBJECT_M4)
+                    .into_iter()
+                    .filter(|item: &Workplace| !SUBJECT.iter().any(|(_, name)| *name == item.name)),
+            )
+            .collect(),
         locations: list(LOCATION),
     }
 }
@@ -864,7 +877,7 @@ async fn prepare_workplace(
             .map(|d| format!("Ngày khám: {d}")),
         extra
             .and_then(|e| e.subject)
-            .and_then(|id| catalog_label(crate::intake::catalogs::SUBJECT, id))
+            .and_then(admin_subject_label)
             .map(|v| format!("Đối tượng khám: {v}")),
         extra
             .and_then(|e| e.location)
@@ -928,12 +941,15 @@ async fn prepare_workplace(
             target.sample.upper(),
             target.form_id
         );
-        if target.sample == Sample::M4 && extra.is_some() {
+        if target.sample == Sample::M4
+            && extra
+                .is_some_and(|e| e.ward.is_some() || e.exam_date.is_some() || e.location.is_some())
+        {
             out.push(base(
                 label,
                 &detail,
                 RowState::Skipped,
-                "Các tùy chọn hành chính mới chưa hỗ trợ Mẫu 4; giữ nguyên cả phiếu.",
+                "Mẫu 4 chưa hỗ trợ đổi phường/xã, ngày khám hoặc địa điểm khám theo lô; giữ nguyên cả phiếu.",
             ))?;
             continue;
         }
@@ -956,6 +972,10 @@ async fn prepare_workplace(
             let edits = admin_edits(target.sample, row.workplace, row.exam_method, row.payment)?;
             match adapter::preview_admin_extra(search.api, target, edits, extra).await {
                 Ok(changes) => matched.comparison.changes.extend(changes),
+                Err(error) if error.code == "subject-not-offered" => {
+                    out.push(base(label, &detail, RowState::Skipped, error.message))?;
+                    continue;
+                }
                 Err(error) => {
                     out.read_failure(error, label, detail.clone())?;
                     continue;

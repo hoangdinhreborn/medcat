@@ -60,6 +60,29 @@ pub(super) fn has_control(value: &str) -> bool {
     value.bytes().any(|byte| byte < b' ' || byte == 127)
 }
 
+fn subject_body(body: &Value) -> bool {
+    let guid_field = |row: &Value, name: &str| {
+        row["Varible"] == name
+            && row["Value"]
+                .as_str()
+                .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
+    };
+    body.as_array().is_some_and(|rows| {
+        (rows.len() == 2 || rows.len() == 3)
+            && rows
+                .iter()
+                .all(|v| v.as_object().is_some_and(|obj| obj.len() == 2))
+            && rows[0]["Varible"] == "MauKham"
+            && match (rows[0]["Value"].as_str(), rows.len()) {
+                (Some("mauphieudk"), 2) => guid_field(&rows[1], "KSKDK_TTHC_guid"),
+                (Some("mauphieunct"), 3) => {
+                    guid_field(&rows[1], "navguid") && guid_field(&rows[2], "KNCT_TTHC_guid")
+                }
+                _ => false,
+            }
+    })
+}
+
 pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
     use RequestKind::{Read, Write};
     let (kind, keys): (_, &[&str]) = match spec.path.as_str() {
@@ -76,7 +99,7 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
             (Read, &["form_id", "SessionSiteId", "UrlPage", "ispopup", "istab"]),
         "/api/services/app/DRReportService/HF_ExecuteServiceWithParam"
             if spec.query.len() == 2
-                && spec.query.get("serviceId").is_some_and(|v| v == "1000058")
+                && spec.query.get("serviceId").is_some_and(|v| v == "1000058" || (v == "1001360" && subject_body(&spec.body)))
                 && spec.query.get("SessionSiteId").is_some_and(|v| v == SESSION_SITE) =>
             (Read, &["serviceId", "SessionSiteId"]),
         "/api/services/app/FormViewer/FormViewerDataByRecord" => (
@@ -149,6 +172,27 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
 mod intake_guard_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn gateway_subject_catalog_only_accepts_the_bound_read_descriptor() {
+        let spec = RequestSpec {
+            path: "/api/services/app/DRReportService/HF_ExecuteServiceWithParam".into(),
+            query: [
+                ("serviceId".into(), "1001360".into()),
+                ("SessionSiteId".into(), SESSION_SITE.into()),
+            ]
+            .into(),
+            body: json!([{"Varible":"MauKham","Value":"mauphieudk"},{"Varible":"KSKDK_TTHC_guid","Value":uuid::Uuid::new_v4().to_string()}]),
+            kind: RequestKind::Read,
+        };
+        assert!(prepare(spec.clone()).is_ok());
+        let mut invalid = spec.clone();
+        invalid.kind = RequestKind::Write;
+        assert!(prepare(invalid).is_err());
+        let mut invalid = spec;
+        invalid.body[0]["Value"] = json!("mauphieunct");
+        assert!(prepare(invalid).is_err());
+    }
 
     #[test]
     fn gateway_rejects_live_creation_but_preserves_existing_administrative_save() {
