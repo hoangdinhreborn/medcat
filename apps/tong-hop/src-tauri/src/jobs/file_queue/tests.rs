@@ -123,6 +123,24 @@ fn fixture(runs: Vec<StoredRun>) -> (tempfile::TempDir, Arc<Fake>, Arc<Controlle
     (root, fake, controller, ids)
 }
 
+#[test]
+fn desktop_snapshot_serializes_admin_catalogs_and_queue_with_bridge_keys() {
+    let (_root, _fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    let state = serde_json::to_value(jobs.snapshot()).unwrap();
+    for field in ["provinces", "subjects", "locations"] {
+        assert!(
+            state["adminExtraCatalogs"][field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            "missing catalogue {field}"
+        );
+    }
+    assert_eq!(state["fileQueue"]["tool"], "workplace");
+    assert_eq!(state["fileQueue"]["entries"][0]["id"], ids[0]);
+    assert!(state.get("admin_extra_catalogs").is_none());
+    assert!(state.get("file_queue").is_none());
+}
+
 async fn completed(controller: &Controller) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while controller.is_busy() {

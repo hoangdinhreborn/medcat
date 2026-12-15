@@ -9,7 +9,7 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
 
-[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.17.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.18.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 
@@ -45,7 +45,7 @@ Dán danh sách CCCD/CMND và chọn **Nơi công tác**, **Hình thức khám**
 
 Mặc định xử lý phiếu mới nhất. App dùng danh mục chi trả theo mẫu của phiếu: các lựa chọn chung được quy đổi sang mã riêng của M4 (`5052`, `5053`, `5054`). **Người sử dụng lao động chi trả** chỉ có ở M2/M3; phiếu M4 yêu cầu mục này sẽ bị bỏ qua. Chỉ đổi sang **Nguồn khác** khi phiếu đã có diễn giải. Kiểm tra trước khi xác nhận ghi; nếu lần đọc lại không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại.
 
-Mở **Thêm trường hành chính (M2, M3)** để chọn **Phường/Xã hiện tại**, **Ngày khám mới**, **Đối tượng khám** hoặc **Địa điểm khám**. Bỏ trống để giữ nguyên. Đổi phường/xã cần chọn đúng tỉnh/thành đang có trên phiếu và nhập mã xã/phường thuộc tỉnh đó; app không đổi tỉnh hay địa chỉ nơi công tác. Ngày khám mới tách riêng khoảng ngày tìm kiếm; phiếu có giờ ngoài định dạng ngày đã xác minh sẽ không được ghi. Đối tượng khám chỉ thay được giá trị đơn; phiếu có nhiều đối tượng không bị ghi đè. Nếu có bất kỳ lựa chọn mới nào, app bỏ qua toàn bộ phiếu M4.
+Ở bước 2, các trường cho M2/M3 hiển thị ngay bên dưới các tùy chọn hành chính hiện có: **Phường/Xã hiện tại**, **Ngày khám mới**, **Đối tượng khám** hoặc **Địa điểm khám**. Bỏ trống để giữ nguyên. Đổi phường/xã cần chọn đúng tỉnh/thành đang có trên phiếu và nhập mã xã/phường thuộc tỉnh đó; app không đổi tỉnh hay địa chỉ nơi công tác. Ngày khám mới tách riêng khoảng ngày tìm kiếm; phiếu có giờ ngoài định dạng ngày đã xác minh sẽ không được ghi. Đối tượng khám chỉ thay được giá trị đơn; phiếu có nhiều đối tượng không bị ghi đè. Nếu có bất kỳ lựa chọn mới nào, app bỏ qua toàn bộ phiếu M4.
 
 Các lựa chọn mới và **Nơi công tác** dùng chung cho hàng đợi; hình thức khám và chi trả vẫn lấy từ từng dòng trong tệp. App hiển thị giá trị trước/sau, kiểm tra phiếu lại trước khi ghi và đọc lại đúng phiếu sau khi ghi. Nếu kết quả không khớp, app đánh dấu **Cần đối chiếu**, không tự gửi lại. Bốn tùy chọn này có từ v3.0.17.
 

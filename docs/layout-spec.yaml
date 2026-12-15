@@ -65,12 +65,12 @@ regions:
           - { el: field, shape: outline, intent: neutral, label: Hình thức khám, action: edit(exam_method), default: unchanged, when: tool.workplace_with_pasted_ids, step: options }
           - { el: field, shape: outline, intent: neutral, label: Hình thức chi trả, action: edit(payment), default: unchanged, when: tool.workplace_with_pasted_ids, step: options }
           - { el: text, role: body-m, bind: admin.input_scope_and_blank_rules, when: tool.workplace, step: options }
-          - { el: disclosure, shape: text, intent: neutral, action: show_admin_extra, when: workplace_step_2 }
-          - { el: select, shape: outline, intent: neutral, bind: admin_extra.province_guard, when: admin_extra.expanded }
-          - { el: input, shape: outline, intent: neutral, bind: admin_extra.ward_code, when: admin_extra.expanded }
-          - { el: input, shape: outline, intent: neutral, bind: admin_extra.exam_date, when: admin_extra.expanded }
-          - { el: select, shape: outline, intent: neutral, bind: admin_extra.subject, when: admin_extra.expanded }
-          - { el: select, shape: outline, intent: neutral, bind: admin_extra.location, when: admin_extra.expanded }
+          - { el: text, role: body-m, bind: admin_extra.applicability_hint, when: workplace_step_2 }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.province_guard, when: workplace_step_2 }
+          - { el: input, shape: outline, intent: neutral, bind: admin_extra.ward_code, when: workplace_step_2 }
+          - { el: input, shape: outline, intent: neutral, bind: admin_extra.exam_date, when: workplace_step_2 }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.subject, when: workplace_step_2 }
+          - { el: select, shape: outline, intent: neutral, bind: admin_extra.location, when: workplace_step_2 }
           - { el: button, shape: outline, intent: neutral, action: check_source }
           - { el: button, shape: filled, intent: primary, action: preview_request }
           - { el: button, shape: outline, intent: neutral, action: resume_checkpoint }

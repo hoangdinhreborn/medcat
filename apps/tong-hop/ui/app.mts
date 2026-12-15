@@ -253,19 +253,20 @@ function updateDraft() {
   withButton('discard', false, disabled);
 }
 function updateAdminFields(visible: boolean, disabled: boolean) {
-  const section = dom<HTMLDetailsElement>('admin-extra');
+  const section = dom('admin-extra');
   const items = snapshot?.adminExtraCatalogs;
-  section.hidden = !visible || !items;
-  if (!visible || !items) { section.open = false; return; }
+  section.hidden = !visible;
+  if (!visible) return;
+  dom('admin-extra-unavailable').hidden = Boolean(items);
   const key = JSON.stringify(items);
-  if (key !== shownAdminCatalog) {
+  if (items && key !== shownAdminCatalog) {
     shownAdminCatalog = key;
     for (const [element, values] of [[adminFields.province, items.provinces], [adminFields.subject, items.subjects], [adminFields.location, items.locations]] as const) {
       element.replaceChildren(element.options[0], ...values.map(({id, name}) => new Option(name, String(id))));
     }
   }
   for (const name of adminKeys) {
-    adminFields[name].disabled = disabled;
+    adminFields[name].disabled = disabled || !items;
     adminFields[name].value = forms.workplace.admin?.[name] ?? '';
   }
 }
@@ -303,7 +304,7 @@ function updateForm() {
   dom('admin-rules').hidden = !administrative;
   dom('admin-paste-options').hidden = !hasPastedIdentities;
   workplace.disabled = !administrative || setupBusy;
-  updateAdminFields(administrative, setupBusy || stepOne || Boolean(queue));
+  updateAdminFields(administrative && !stepOne, setupBusy || Boolean(queue) || jobActive);
   examMethod.disabled = payment.disabled = !hasPastedIdentities || setupBusy;
   if (administrative) {
     const fileOnly = Boolean(f.file || hasQueueFiles);
@@ -465,7 +466,6 @@ dom<HTMLFormElement>('request-form').addEventListener('submit', event => {
     const {ward, province} = f.admin;
     if ((ward || province) && (!province || !ward || !/^[1-9]\d{0,9}$/.test(ward) || Number(ward) > 4294967295)) {
       alertAt('work', 'Để đổi phường/xã, hãy chọn tỉnh/thành hiện tại và nhập mã phường/xã hợp lệ.');
-      dom<HTMLDetailsElement>('admin-extra').open = true;
       (!province ? adminFields.province : adminFields.ward).focus();
       return;
     }

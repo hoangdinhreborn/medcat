@@ -111,9 +111,9 @@
                     <p class="muted" id="admin-input-hint"></p>
                     <p class="muted" id="admin-payment-hint">Chỉ cập nhật “Nguồn khác” khi phiếu đã có nội dung ghi rõ nguồn chi trả.</p>
                   </div>
-                  <details id="admin-extra" class="stack" hidden>
-                    <summary>Thêm trường hành chính (M2, M3)</summary>
-                    <p class="muted" id="admin-extra-hint">Bỏ trống để giữ nguyên. Nếu chọn mục mới, phiếu M4 sẽ được bỏ qua hoàn toàn.</p>
+                  <div id="admin-extra" class="stack" role="group" aria-label="Tùy chọn hành chính cho M2, M3" aria-describedby="admin-extra-hint" hidden>
+                    <p class="muted" id="admin-extra-hint">Các trường dưới đây áp dụng cho M2, M3. Bỏ trống để giữ nguyên. Nếu chọn một trường, app bỏ qua cả phiếu M4.</p>
+                    <p class="muted" id="admin-extra-unavailable" role="status" hidden>Chưa có danh mục hành chính. Các trường dưới đây tạm thời chưa chọn được.</p>
                     <label class="field"><span>Tỉnh/thành hiện tại để đối chiếu phường/xã</span><select class="input" id="admin-extra-province" aria-describedby="admin-ward-hint"><option value="">Không đổi phường/xã</option></select></label>
                     <label class="field"><span>Mã phường/xã mới</span><input class="input" id="admin-extra-ward" inputmode="numeric" maxlength="10" aria-describedby="admin-ward-hint" autocomplete="off"></label>
                     <p class="muted" id="admin-ward-hint">Chỉ cập nhật phường/xã khi thuộc đúng tỉnh/thành hiện có trên phiếu. Không đổi tỉnh.</p>
@@ -122,7 +122,7 @@
                     <label class="field"><span>Đối tượng khám</span><select class="input" id="admin-extra-subject" aria-describedby="admin-subject-hint"><option value="">Giữ nguyên</option></select></label>
                     <p class="muted" id="admin-subject-hint">Thay đối tượng đơn hiện có; không ghi đè danh sách nhiều đối tượng.</p>
                     <label class="field"><span>Địa điểm khám</span><select class="input" id="admin-extra-location"><option value="">Giữ nguyên</option></select></label>
-                  </details>
+                  </div>
                   <label class="check" id="all-field" hidden><input type="checkbox" id="all"><span>Áp dụng cho tất cả phiếu khớp</span></label>
                   <div class="stack" id="refusal-field" hidden><label class="check"><input type="checkbox" id="refuse-blanks" aria-describedby="refusal-hint"><span>Đánh dấu từ chối xét nghiệm cho dòng trống</span></label><p class="muted risk-copy" id="refusal-hint">Thao tác này có thể xóa kết quả cận lâm sàng đã có. Ứng dụng sẽ yêu cầu bạn xác nhận riêng trước khi ghi.</p></div>
                 </div>

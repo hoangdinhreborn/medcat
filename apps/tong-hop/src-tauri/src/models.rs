@@ -240,6 +240,7 @@ pub struct AdminSnapshot {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub session: SessionStatus,
     pub jobs: BTreeMap<Tool, JobView>,
