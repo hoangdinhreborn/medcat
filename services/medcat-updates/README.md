@@ -12,7 +12,7 @@ Chỉ GET/HEAD, không chuyển hướng hoặc chuyển cookie và credential �
 
 ## Phát hành tự động với GitHub Actions
 
-Job `update_cloudflare` chỉ chạy sau khi workflow Windows đóng gói, ký, xác minh và công bố release từ tag `medcat-v*`. Workflow cũng có nút **Run workflow** trên nhánh `main` để đưa một tag ổn định đã phát hành lên updater (ví dụ `medcat-v3.0.18`). Không di chuyển tag cũ. Nếu job còn thiếu quyền Cloudflare, bản tải GitHub vẫn dùng được; feed không bị thay đổi.
+Workflow **MedCat updater · Cloudflare** tự chạy sau khi **Windows x64** hoàn thành thành công từ tag `medcat-v*` chính chủ. Nó chạy mã trên nhánh mặc định đã duyệt, kiểm tra tag vẫn trỏ đến commit vừa đóng gói và đọc secret trực tiếp từ môi trường production; không truyền token qua job đóng gói hoặc workflow gọi lồng. Có thể bấm **Run workflow** trên `main` để đưa một tag ổn định đã phát hành lên updater. Không di chuyển tag cũ. Nếu job thiếu quyền Cloudflare, bản tải GitHub vẫn dùng được; feed không bị thay đổi.
 
 Cấu hình một lần tại **Settings → Environments → `medcat-updater-production`**:
 

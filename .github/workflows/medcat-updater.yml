@@ -1,11 +1,9 @@
 name: MedCat updater · Cloudflare
 
 on:
-  workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
+  workflow_run:
+    workflows: ['Windows x64']
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
@@ -19,7 +17,13 @@ permissions:
 jobs:
   deploy:
     name: Công bố bản MedCat đã ký lên Cloudflare
-    if: github.repository == 'hoangdinhreborn/medcat' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag)))
+    if: >-
+      github.repository == 'hoangdinhreborn/medcat' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'medcat-v')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: medcat-updater-production
@@ -27,11 +31,13 @@ jobs:
       group: medcat-cloudflare-updater-production
       cancel-in-progress: false
     env:
-      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.tag }}
+      BUILT_SHA: ${{ github.event.workflow_run.head_sha }}
       TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          # A workflow_run can access the production environment; never check out upstream-run code.
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -47,8 +53,12 @@ jobs:
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^medcat-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
           test -n "$TAURI_UPDATER_PUBLIC_KEY"
-          if [[ "$HAS_CF_TOKEN" != true || ! "$CF_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
-            echo '::error::Thiếu CLOUDFLARE_API_TOKEN hoặc CLOUDFLARE_ACCOUNT_ID trong môi trường updater. Xem services/medcat-updates/README.md.'
+          if [[ "$HAS_CF_TOKEN" != true ]]; then
+            echo '::error::Không nhận được secret CLOUDFLARE_API_TOKEN trong medcat-updater-production.'
+            exit 1
+          fi
+          if [[ ! "$CF_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo '::error::Thiếu hoặc sai định dạng biến CLOUDFLARE_ACCOUNT_ID trong medcat-updater-production.'
             exit 1
           fi
           node --test services/medcat-updates/test-updates.mjs
@@ -60,6 +70,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$BUILT_SHA" =~ ^[0-9a-f]{40}$ ]]
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
+            if [[ "$actual" != "$BUILT_SHA" ]]; then
+              echo '::error::Tag phát hành không trỏ tới commit mà Windows x64 vừa đóng gói.'
+              exit 1
+            fi
+          fi
           tool=services/medcat-updates/promote.mjs
           version="${RELEASE_TAG#medcat-v}"
           node "$tool" --restore-live
