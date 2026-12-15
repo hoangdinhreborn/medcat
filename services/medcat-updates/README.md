@@ -5,11 +5,24 @@ Kênh chỉ công bố manifest và bộ cài được chọn. Repo GitHub, mã 
 | URL | Hành vi |
 |---|---|
 | `https://medcat.maintaindev.id.vn/updates/latest.json` | Manifest Tauri `windows-x86_64`, `Cache-Control: no-store`. |
+| `https://medcat.maintaindev.id.vn/updates/history.json` | Danh sách phiên bản đã công bố, chỉ chứa số phiên bản, dùng để khôi phục staging trên CI. |
 | `https://medcat.maintaindev.id.vn/updates/releases/<version>/MedCat-Windows-x64.exe` | Bộ cài cố định theo phiên bản, `Cache-Control: public, max-age=31536000, immutable, no-transform`. |
 
 Chỉ GET/HEAD, không chuyển hướng hoặc chuyển cookie và credential đến vòng tải tệp, không cho đọc phần bù `Range`. URL `/admin/` và `/v1/` không thuộc Worker này. [Cloudflare xác nhận Route có ưu tiên trên Custom Domain cùng hostname](https://developers.cloudflare.com/workers/configuration/routing/routes/#background); [cấu hình](<wrangler.jsonc>) chỉ đăng ký `medcat.maintaindev.id.vn/updates/*`, không đăng ký Custom Domain mới hoặc sửa DNS, Worker cấp phép, rule Access hay D1. `workers.dev` và URL preview bị tắt.
 
-## Phát hành trên Windows
+## Phát hành tự động với GitHub Actions
+
+Job `update_cloudflare` chỉ chạy sau khi workflow Windows đóng gói, ký, xác minh và công bố release từ tag `medcat-v*`. Workflow cũng có nút **Run workflow** trên nhánh `main` để đưa một tag ổn định đã phát hành lên updater (ví dụ `medcat-v3.0.18`). Không di chuyển tag cũ. Nếu job còn thiếu quyền Cloudflare, bản tải GitHub vẫn dùng được; feed không bị thay đổi.
+
+Cấu hình một lần tại **Settings → Environments → `medcat-updater-production`**:
+
+- **Secret `CLOUDFLARE_API_TOKEN`:** dùng token riêng cho CI với `Account → Workers Scripts: Edit` giới hạn đúng tài khoản MedCat và `Zone → Workers Routes: Edit`, `Zone → Zone: Read` giới hạn đúng zone `maintaindev.id.vn`. Không dùng Global API Key hoặc token đăng nhập Wrangler cá nhân. Lưu trực tiếp qua GitHub, không dán vào chat hay commit.
+- **Variable `CLOUDFLARE_ACCOUNT_ID`:** account ID của Worker `medcat-updates`. Biến khóa updater công khai `TAURI_UPDATER_PUBLIC_KEY` tiếp tục lấy từ repository variable đã có.
+- Nếu dùng Deployment branches/tags, cho phép nhánh `main` và tag `medcat-v*`. Không cấu hình phê duyệt thủ công nếu muốn CI tự chạy hoàn toàn; giới hạn quyền push tag cho maintainer.
+
+CI dựng lại staging từ danh mục live và các asset đã ký trên GitHub. Lần chuyển đổi đầu tiên nhận đúng các bản 3.0.12–3.0.17 theo feed đang chạy. Mỗi bộ cài cũ phải khớp chữ ký **và** khớp byte với bản trên Cloudflare. Sau khi chuyển đổi, thiếu danh mục hoặc bất kỳ bản cũ nào sẽ làm job dừng. Không đổi file theo URL phiên bản đã công bố, không hạ phiên bản; job kiểm tra cả manifest, chữ ký và danh mục sau deploy. Không dùng Wrangler thủ công đồng thời với workflow này.
+
+## Phát hành thủ công trên Windows
 
 Cần Node.js 26, `gh` đã đăng nhập đúng repo riêng, Wrangler đã đăng nhập đúng Cloudflare account. Không truyền token qua tham số dòng lệnh hoặc qua chat. Nếu phiên `gh` không có quyền đọc repository variable, chủ repo có thể đặt `TAURI_UPDATER_PUBLIC_KEY` bằng **khóa công khai Tauri đã tin cậy** của repo (không dùng khóa lấy từ asset cùng release, không dùng khóa riêng).
 

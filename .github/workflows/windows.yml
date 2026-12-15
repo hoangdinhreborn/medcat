@@ -288,3 +288,12 @@ jobs:
             gh release edit --draft=false -- "$RELEASE_TAG"
           fi
           gh release view --json isDraft,isPrerelease -- "$RELEASE_TAG" | jq -e '.isDraft == false and .isPrerelease == false' >/dev/null
+
+  update_cloudflare:
+    needs: release_tong_hop
+    if: github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/medcat-updater.yml
+    with:
+      tag: ${{ github.ref_name }}

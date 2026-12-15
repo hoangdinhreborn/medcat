@@ -5,19 +5,20 @@ import {lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, unlink, writ
 import {tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {compareVersions, FEED_PATH, INSTALLER, MAX_INSTALLER, MAX_MANIFEST, ORIGIN, parseManifest, PLATFORM, releasePath, validManifest, versionOk} from './protocol.mjs';
+import {compareVersions, FEED_PATH, HISTORY_PATH, INSTALLER, LEGACY_HISTORY, MAX_INSTALLER, MAX_MANIFEST, ORIGIN, parseHistory, parseManifest, PLATFORM, releasePath, validManifest, versionOk} from './protocol.mjs';
 import {readTrustedKey, verifyInstaller} from './minisign.mjs';
 
 const REPO = 'hoangdinhreborn/medcat';
 const serviceDir = fileURLToPath(new URL('.', import.meta.url));
 const stageDir = resolve(serviceDir, 'stage');
 const feedOnDisk = path => join(path,'assets','updates','latest.json');
+const historyOnDisk = path => join(path,'assets','updates','history.json');
 const releaseDir = path => join(path,'assets','updates','releases');
 const sigDir = path => join(path,'signatures');
 const fileInStage = (path, version) => join(releaseDir(path),version,INSTALLER);
 const sigInStage = (path, version) => join(sigDir(path),`${version}.sig`);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const usage = 'Dùng: node promote.mjs <version> [--bootstrap] [--notes <tệp-đã-duyệt>] hoặc node promote.mjs --check [--bootstrap|--published]';
+const usage = 'Dùng: node promote.mjs <version> [--bootstrap] [--notes <tệp-đã-duyệt>], --check [--bootstrap|--published] hoặc --restore-live (chỉ với staging mới).';
 function command(args) {
   // gh uses the owner's preconfigured login or GH_TOKEN. Never pass or print it.
   try { return execFileSync('gh', args, {encoding:'utf8', stdio:['ignore','pipe','pipe'], windowsHide:true, timeout:120_000, maxBuffer:512*1024}); }
@@ -26,6 +27,7 @@ function command(args) {
 export function argumentsFor(argv) {
   const [first, ...rest] = argv;
   if (first === '--help' && rest.length === 0) return {help:true};
+  if (first === '--restore-live' && rest.length === 0) return {restore:true};
   const check = first === '--check';
   if (!check && !versionOk(first)) throw new Error(usage);
   const result = {check, version: check ? null : first, bootstrap: false, published: false, notes: null};
@@ -94,7 +96,7 @@ async function verifyStage(path, key, allowPartialVersion) {
   const roots = await readdir(root);
   if (roots.length !== 1 || roots[0] !== 'updates') throw new Error('Tệp ngoài allowlist trong thư mục assets.');
   const children = await readdir(updates);
-  if (children.some(name => !['latest.json','releases'].includes(name))) throw new Error('Tệp ngoài allowlist trong assets/updates.');
+  if (children.some(name => !['latest.json','history.json','releases'].includes(name))) throw new Error('Tệp ngoài allowlist trong assets/updates.');
   const versions = new Map();
   for (const dir of await readdir(releaseDir(path),{withFileTypes:true})) {
     if (!versionOk(dir.name) || !dir.isDirectory()) throw new Error('Thư mục phiên bản không hợp lệ.');
@@ -145,6 +147,48 @@ async function download(version) {
   } finally { await rm(temporary,{recursive:true,force:true}); }
 }
 
+async function historyFromWire(live, fetcher) {
+  const bytes = await readHTTPS(ORIGIN+HISTORY_PATH, MAX_MANIFEST, fetcher, true);
+  if (!bytes) {
+    // One-time migration only. A missing history after the migration must not prune releases.
+    if (!LEGACY_HISTORY.includes(live.version)) throw new Error('Kênh live thiếu danh mục lịch sử; không triển khai.');
+    return LEGACY_HISTORY.filter(version => compareVersions(version,live.version) <= 0);
+  }
+  const versions = parseHistory(bytes);
+  if (versions.at(-1) !== live.version || LEGACY_HISTORY.some(version => compareVersions(version,live.version) <= 0 && !versions.includes(version))) {
+    throw new Error('Danh mục live không khớp phiên bản hoặc thiếu bản phát hành đã lưu.');
+  }
+  return versions;
+}
+
+export async function restoreLive({path=stageDir, trustedKey, fetcher=fetch, source=download} = {}) {
+  // Only run with a fresh staging directory on the CI runner; never replace a local backup.
+  await mkdir(path);
+  const live = await getLive({fetcher});
+  const versions = await historyFromWire(live,fetcher);
+  await mkdirChecked(sigDir(path));
+  for (const version of versions) {
+    const {binary,signature} = await source(version);
+    const {text,digest} = verifyBound(binary,signature,trustedKey,version);
+    const served = await readHTTPS(ORIGIN+releasePath(version), MAX_INSTALLER, fetcher);
+    if (sha(served) !== digest || (version === live.version && live.platforms[PLATFORM].signature !== text)) {
+      throw new Error(`Bộ cài live ${version} không khớp bản đã ký; không triển khai.`);
+    }
+    await mkdirChecked(join(releaseDir(path),version));
+    await putImmutable(sigInStage(path,version),signature,2048);
+    await putImmutable(fileInStage(path,version),binary,MAX_INSTALLER);
+  }
+  await putImmutable(feedOnDisk(path),Buffer.from(JSON.stringify(live)+'\n'),MAX_MANIFEST);
+  await putImmutable(historyOnDisk(path),Buffer.from(JSON.stringify({versions})+'\n'),MAX_MANIFEST);
+  return {active:live.version,existing:versions.length};
+}
+
+async function writeMetadata(path, target, bytes) {
+  const temp = join(path,`.metadata-${randomUUID()}.json`);
+  await writeFile(temp,bytes,{flag:'wx'});
+  try { await rename(temp,target); } finally { await rm(temp,{force:true}); }
+}
+
 export async function stageRelease(options, {path=stageDir, trustedKey, fetcher=fetch, source=download} = {}) {
   await mkdirChecked(path);
   const lockPath = join(path,'.lock');
@@ -158,8 +202,21 @@ export async function stageRelease(options, {path=stageDir, trustedKey, fetcher=
     checkAdvance(version,live,staged,options.check);
     const versions = await verifyStage(path,trustedKey,options.check ? null : version);
     await verifyLive(live,versions,fetcher);
+    if (live && (await historyFromWire(live,fetcher)).some(version => !versions.has(version))) {
+      throw new Error('Staging thiếu bản cũ đang phục vụ; không triển khai.');
+    }
+    const history = await readRegular(historyOnDisk(path),MAX_MANIFEST,true);
+    const historyVersions = history && parseHistory(history);
+    if (historyVersions && (historyVersions.at(-1) !== staged?.version || historyVersions.some(v => !versions.has(v)))) {
+      throw new Error('Staging thiếu bộ cài trong danh mục đã lưu.');
+    }
     if (options.check) {
       checkCandidate(staged,versions);
+      if (historyVersions && historyVersions.length !== versions.size) throw new Error('Danh mục staging thiếu phiên bản.');
+      if (options.published && historyVersions) {
+        const served = parseHistory(await readHTTPS(ORIGIN+HISTORY_PATH,MAX_MANIFEST,fetcher));
+        if (JSON.stringify(served) !== JSON.stringify(historyVersions)) throw new Error('Danh mục Cloudflare chưa khớp staging.');
+      }
       if (options.published && live?.version !== version) throw new Error('Manifest live chưa công bố đúng phiên bản staging.');
       if (live?.version === version && JSON.stringify(live) !== JSON.stringify(staged)) throw new Error('Không ghi đè manifest cùng phiên bản.');
       return {version,existing:versions.size,active:live?.version ?? null};
@@ -176,10 +233,12 @@ export async function stageRelease(options, {path=stageDir, trustedKey, fetcher=
     await putImmutable(sigInStage(path,version),signature,2048);
     await putImmutable(fileInStage(path,version),binary,MAX_INSTALLER);
     // Installers are immutable; latest.json is the only mutable upload asset.
-    const temp = join(path,`.latest-${randomUUID()}.json`);
-    await writeFile(temp,json,{flag:'wx'});
-    try { await rename(temp,feedOnDisk(path)); } finally { await rm(temp,{force:true}); }
-    checkCandidate(feed,await verifyStage(path,trustedKey));
+    const next = await verifyStage(path,trustedKey);
+    checkCandidate(feed,next);
+    const historyJson = Buffer.from(JSON.stringify({versions:[...next.keys()].sort(compareVersions)})+'\n');
+    parseHistory(historyJson);
+    await writeMetadata(path,historyOnDisk(path),historyJson);
+    await writeMetadata(path,feedOnDisk(path),json);
     return {version,sha256:digest,active:live?.version ?? null};
   } finally {
     await lock.close();
@@ -191,7 +250,7 @@ async function cli() {
   if (options.help) { console.log(usage); return; }
   const raw = process.env.TAURI_UPDATER_PUBLIC_KEY ?? command(['variable','get','TAURI_UPDATER_PUBLIC_KEY','-R',REPO]);
   const trustedKey = readTrustedKey(raw.trim());
-  const result = await stageRelease(options,{trustedKey});
+  const result = options.restore ? await restoreLive({trustedKey}) : await stageRelease(options,{trustedKey});
   console.log(JSON.stringify(result));
   console.log(options.check ? 'Đã kiểm tra staging; Wrangler chưa chạy.' : 'Đã staging; kiểm tra lại bằng --check ngay trước khi deploy.');
 }

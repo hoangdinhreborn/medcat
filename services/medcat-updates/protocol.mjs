@@ -1,5 +1,8 @@
 export const ORIGIN = 'https://medcat.maintaindev.id.vn';
 export const FEED_PATH = '/updates/latest.json';
+export const HISTORY_PATH = '/updates/history.json';
+// The existing channel served these before it had a machine-readable inventory.
+export const LEGACY_HISTORY = Object.freeze(['3.0.12','3.0.13','3.0.14','3.0.15','3.0.16','3.0.17']);
 export const INSTALLER = 'MedCat-Windows-x64.exe';
 export const PLATFORM = 'windows-x86_64';
 export const MAX_INSTALLER = 25 * 1024 * 1024;
@@ -35,6 +38,15 @@ export function validManifest(value) {
   const entry = value.platforms[PLATFORM];
   return exact(entry, ['signature', 'url']) && signatureOk(entry.signature)
     && entry.url === ORIGIN + releasePath(value.version);
+}
+export function parseHistory(bytes) {
+  if (bytes.byteLength > MAX_MANIFEST) throw new Error('Danh mục bản cập nhật vượt giới hạn.');
+  const value = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes));
+  if (!exact(value, ['versions']) || !Array.isArray(value.versions) || value.versions.length === 0
+      || !value.versions.every((version, i, list) => versionOk(version) && (i === 0 || compareVersions(list[i-1], version) < 0))) {
+    throw new Error('Danh mục bản cập nhật không hợp lệ.');
+  }
+  return value.versions;
 }
 export function parseManifest(bytes) {
   if (bytes.byteLength > MAX_MANIFEST) throw new Error('Manifest vượt giới hạn.');

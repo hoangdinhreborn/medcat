@@ -4,9 +4,9 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {argumentsFor, checkAdvance, stageRelease} from './promote.mjs';
+import {argumentsFor, checkAdvance, restoreLive, stageRelease} from './promote.mjs';
 import {readTrustedKey, verifyInstaller} from './minisign.mjs';
-import {FEED_PATH, INSTALLER, ORIGIN, PLATFORM, releasePath, validManifest} from './protocol.mjs';
+import {FEED_PATH, HISTORY_PATH, INSTALLER, LEGACY_HISTORY, ORIGIN, PLATFORM, parseHistory, releasePath, validManifest} from './protocol.mjs';
 import worker from './worker.mjs';
 
 const keypair = generateKeyPairSync('ed25519');
@@ -50,12 +50,13 @@ test('manifest and arguments strictly pin format, version, URL and field set', (
   assert.throws(()=>checkAdvance('3.0.12',{version:'3.0.13'},null,false));
 });
 
-test('Worker routes only feed and exact installer, strips credentials and sets cache controls',async()=>{
+test('Worker routes only feed, history and exact installer, strips credentials and sets cache controls',async()=>{
   const expectPaths = [];
   const env = {ASSETS:{async fetch(request) {
     expectPaths.push(new URL(request.url).pathname);
     for (const header of ['Cookie','Authorization','Range']) assert.equal(request.headers.get(header),null);
     if (request.url.endsWith(FEED_PATH)) return Response.json(buildFeed('3.0.12'));
+    if (request.url.endsWith(HISTORY_PATH)) return Response.json({versions:['3.0.12']});
     return new Response(request.method==='HEAD'?null:'MZ test',{headers:{'Content-Length':'7'}});
   }}};
   const url = ORIGIN+FEED_PATH;
@@ -77,9 +78,47 @@ test('Worker routes only feed and exact installer, strips credentials and sets c
   for (const bad of [url+'?foo=1',url+'?',ORIGIN+'/admin/',exe+'.sig',exe.replace('/3.0.12/','/03.0.12/'),'https://elsewhere.test'+FEED_PATH]) {
     assert.equal((await worker.fetch(new Request(bad),env)).status,404);
   }
-  assert.deepEqual(expectPaths,[FEED_PATH,FEED_PATH,releasePath('3.0.12')]);
+  const history = await worker.fetch(new Request(ORIGIN+HISTORY_PATH),env);
+  assert.equal(history.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await history.json(),{versions:['3.0.12']});
+  assert.deepEqual(expectPaths,[FEED_PATH,FEED_PATH,releasePath('3.0.12'),HISTORY_PATH]);
   assert.equal((await worker.fetch(new Request(url),{ASSETS:{fetch:()=>Response.redirect('https://example.test/')}})).status,503);
   assert.equal((await worker.fetch(new Request(url),{ASSETS:{fetch:()=>Response.json({version:'3.0.12'})}})).status,503);
+});
+
+test('CI restores all historical binaries before advancing; rejects missing, mutated or malformed history', async()=>{
+  const parent = await mkdtemp(join(tmpdir(),'medcat-restore-test-'));
+  let live = buildFeed('3.0.17');
+  let versions = null;
+  let bad = null;
+  const fetcher = async url => {
+    if (url === ORIGIN+FEED_PATH) return Response.json(live);
+    if (url === ORIGIN+HISTORY_PATH) return versions ? Response.json({versions}) : new Response(null,{status:404});
+    const version = url.split('/').at(-2);
+    return new Response(bad === version ? 'corrupt' : makeRelease(version).binary);
+  };
+  const opts = {path:join(parent,'good'),trustedKey,fetcher,source:async v=>makeRelease(v)};
+  try {
+    assert.deepEqual(await restoreLive(opts),{active:'3.0.17',existing:6});
+    await assert.rejects(()=>restoreLive(opts), {code:'EEXIST'});
+    await stageRelease({version:'3.0.18'},opts);
+    const updates = join(opts.path,'assets','updates');
+    const raw = await readFile(join(updates,'history.json'));
+    assert.deepEqual(parseHistory(raw),[...LEGACY_HISTORY,'3.0.18']);
+    assert.deepEqual(await readFile(join(updates,'releases','3.0.12',INSTALLER)),makeRelease('3.0.12').binary);
+    live = JSON.parse(await readFile(join(updates,'latest.json'),'utf8'));
+    versions = parseHistory(raw);
+    assert.equal((await stageRelease({check:true,published:true},opts)).existing,7);
+    assert.deepEqual(await restoreLive({...opts,path:join(parent,'fresh')}),{active:'3.0.18',existing:7});
+    bad='3.0.12';
+    await assert.rejects(()=>restoreLive({...opts,path:join(parent,'corrupt')}),/không khớp bản đã ký/u);
+    bad=null; versions = ['3.0.12','3.0.18'];
+    await assert.rejects(()=>restoreLive({...opts,path:join(parent,'pruned')}),/thiếu bản phát hành/u);
+    versions = null;
+    await assert.rejects(()=>restoreLive({...opts,path:join(parent,'missing')}),/thiếu danh mục lịch sử/u);
+    assert.throws(()=>parseHistory(Buffer.from('{"versions":["3.0.18","3.0.18"]}')));
+    assert.throws(()=>parseHistory(Buffer.from('{"versions":["3.0.18","3.0.17"]}')));
+  } finally { await rm(parent,{recursive:true,force:true}); }
 });
 
 test('staging retains prior immutable release and refuses stale, corrupted or unknown staging',async()=>{
@@ -88,6 +127,7 @@ test('staging retains prior immutable release and refuses stale, corrupted or un
   const fetcher = async (url, opts) => {
     assert.equal(opts.redirect,'manual');
     if (url === ORIGIN+FEED_PATH) return live ? Response.json(live) : new Response(null,{status:404});
+    if (url === ORIGIN+HISTORY_PATH) return Response.json({versions:live.version === '3.0.12' ? ['3.0.12'] : ['3.0.12','3.0.13']});
     assert.equal(url,ORIGIN+releasePath(live.version));
     return new Response(makeRelease(live.version).binary);
   };

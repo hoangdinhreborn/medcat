@@ -1,0 +1,99 @@
+name: MedCat updater · Cloudflare
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag stable đã phát hành (ví dụ medcat-v3.0.18)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Công bố bản MedCat đã ký lên Cloudflare
+    if: github.repository == 'hoangdinhreborn/medcat' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: medcat-updater-production
+    concurrency:
+      group: medcat-cloudflare-updater-production
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: services/medcat-license/package-lock.json
+      - name: Kiểm tra cấu hình và công cụ updater
+        shell: bash
+        env:
+          HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          CF_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^medcat-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
+          test -n "$TAURI_UPDATER_PUBLIC_KEY"
+          if [[ "$HAS_CF_TOKEN" != true || ! "$CF_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo '::error::Thiếu CLOUDFLARE_API_TOKEN hoặc CLOUDFLARE_ACCOUNT_ID trong môi trường updater. Xem services/medcat-updates/README.md.'
+            exit 1
+          fi
+          node --test services/medcat-updates/test-updates.mjs
+          npm ci --prefix services/medcat-license --no-audit --no-fund
+      - name: Khôi phục lịch sử live và xác minh bản mới
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tool=services/medcat-updates/promote.mjs
+          version="${RELEASE_TAG#medcat-v}"
+          node "$tool" --restore-live
+          active=$(jq -er .version services/medcat-updates/stage/assets/updates/latest.json)
+          if [[ "$active" == "$version" ]]; then
+            node "$tool" --check --published
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          notes="release-notes/$RELEASE_TAG.md"
+          if [[ -s "$notes" ]]; then
+            node "$tool" "$version" --notes "$notes"
+          else
+            node "$tool" "$version"
+          fi
+          node "$tool" --check
+          echo 'deploy=true' >> "$GITHUB_OUTPUT"
+      - name: Triển khai đúng Worker updater
+        if: steps.prepare.outputs.deploy == 'true'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node services/medcat-updates/promote.mjs --check
+          node services/medcat-license/node_modules/wrangler/bin/wrangler.js deploy --config services/medcat-updates/wrangler.jsonc
+      - name: Xác minh kênh cập nhật sau triển khai
+        if: steps.prepare.outputs.deploy == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if node services/medcat-updates/promote.mjs --check --published; then exit 0; fi
+            if [[ "$attempt" != 5 ]]; then sleep 10; fi
+          done
+          exit 1
