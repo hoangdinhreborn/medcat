@@ -45,8 +45,7 @@ export type IntakePreview = {
 };
 export type MobileRemoteState = {
   enabled: boolean; pairPending: boolean; paired: boolean; startPending: boolean;
-  pairCheck?: string | null; qrSvg?: string | null;
-  pairCode?: string | null; pairOrigin?: string | null;
+  pairCheck?: string | null; qrSvg?: string | null; pairOrigin?: string | null;
 };
 export type DesktopApi = {
   mobileState?(): Promise<Result<MobileRemoteState>>;

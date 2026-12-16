@@ -389,22 +389,16 @@
       <form class="stack" id="mobile-setup">
         <label class="field"><span>Địa chỉ HTTPS do quản trị viên cấu hình</span><input type="url" class="input" id="mobile-origin" autocomplete="off" spellcheck="false" maxlength="250" placeholder="https://remote.maintaindev.id.vn" aria-describedby="mobile-origin-hint" required></label>
         <p class="muted" id="mobile-origin-hint">Chỉ dùng địa chỉ HTTPS trên mạng riêng (VPN) hoặc được quản trị viên bảo vệ bằng Cloudflare Access. Không dùng địa chỉ công khai không yêu cầu đăng nhập.</p>
-        <div class="actions"><button class="btn btn--outline" type="submit" id="mobile-enable">Tạo mã ghép cặp</button></div>
+        <div class="actions"><button class="btn btn--outline" type="submit" id="mobile-enable">Tạo mã QR ghép cặp</button></div>
       </form>
-      <div class="stack" id="mobile-pairing" hidden>
-        <p class="muted">Chọn một cách ghép cặp. Mã chỉ dùng một lần và hết hạn sau 5 phút.</p>
-        <section class="mobile-pair-option" id="mobile-pair-qr" hidden>
-          <h3>Quét mã QR qua mạng riêng</h3>
-          <p class="muted">Nếu địa chỉ dùng mạng riêng, kết nối điện thoại vào mạng đó rồi dùng camera để quét.</p>
-          <img id="mobile-qr" class="coffee-qr" width="240" height="240" alt="Mã QR ghép cặp điện thoại">
-        </section>
-        <section class="mobile-pair-option" id="mobile-pair-manual" hidden>
-          <h3>Nhập mã sau khi đăng nhập Cloudflare Access</h3>
-          <p class="muted">Nếu địa chỉ dùng Cloudflare Access, mở địa chỉ dưới đây trên điện thoại và đăng nhập bằng email được cấp quyền. Khi trang MedCat mở, nhập mã ghép cặp bên dưới.</p>
-          <p class="mobile-pair-origin"><strong>Địa chỉ:</strong> <bdi id="mobile-pair-origin"></bdi></p>
-          <p><strong>Mã ghép cặp:</strong> <code class="mobile-pair-code" id="mobile-pair-code"></code></p>
-        </section>
-      </div>
+      <section class="mobile-pairing" id="mobile-pairing" hidden>
+        <h3>Quét mã QR để ghép cặp</h3>
+        <p class="muted"><strong>Mạng riêng (VPN):</strong> Kết nối điện thoại vào mạng riêng trước khi quét.</p>
+        <p class="muted"><strong>Cloudflare Access:</strong> Trước khi quét, mở địa chỉ HTTPS bên dưới bằng Safari hoặc Chrome trên điện thoại và đăng nhập bằng tài khoản được cấp quyền. Sau đó quét mã QR và mở bằng cùng trình duyệt. Nếu thấy màn hình đăng nhập, hãy đăng nhập rồi quét lại.</p>
+        <p class="mobile-pair-origin"><strong>Địa chỉ HTTPS:</strong> <bdi id="mobile-pair-origin"></bdi></p>
+        <p class="muted">Mã QR chỉ dùng một lần và hết hạn sau 5 phút. Nếu hết hạn, hãy tạo mã QR mới trên Windows.</p>
+        <img id="mobile-qr" class="coffee-qr" width="240" height="240" alt="Mã QR ghép cặp điện thoại">
+      </section>
       <div class="stack" id="mobile-approval" hidden>
         <p>Chỉ chấp nhận nếu mã trên điện thoại khớp: <strong id="mobile-pair-check"></strong></p>
         <div class="actions"><button class="btn btn--outline" type="button" id="mobile-approve">Mã khớp · Chấp nhận</button></div>

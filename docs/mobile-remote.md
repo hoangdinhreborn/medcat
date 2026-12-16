@@ -6,9 +6,9 @@
 
 Sau khi quản trị viên cấu hình **Cloudflare Tunnel + Access** theo hướng dẫn bên dưới:
 
-1. Trên điện thoại, mở `https://remote.maintaindev.id.vn` và đăng nhập Cloudflare Access bằng email được cấp quyền. Không nhập tài khoản Medinet trên điện thoại.
-2. Trên Windows, mở lô đã đối chiếu hoặc lô đang chạy, chọn **Điện thoại**, nhập `https://remote.maintaindev.id.vn` rồi tạo mã ghép. Nhập mã 12 ký tự từ Windows vào trang điện thoại. Mã chỉ dùng một lần, hết hạn sau 5 phút. Không gửi mã hoặc ảnh QR cho người khác.
-3. So sánh **mã đối chiếu** hiện trên hai màn hình, rồi bấm **Mã khớp · Chấp nhận** trên Windows. Mã đối chiếu này khác với mã ghép ở bước 2. QR vẫn dùng được nếu trình duyệt đã đăng nhập Access; nếu bị chuyển sang đăng nhập và mất mã QR, nhập mã thủ công.
+1. Trên Windows, mở lô đã đối chiếu hoặc lô đang chạy, chọn **Điện thoại**, nhập `https://remote.maintaindev.id.vn` rồi chọn **Tạo mã QR ghép cặp**.
+2. Trên điện thoại, mở `https://remote.maintaindev.id.vn` trong Safari hoặc Chrome và đăng nhập Access bằng email được cấp quyền. Sau đó quét QR bằng camera và mở trong **cùng trình duyệt**. Nếu Access yêu cầu đăng nhập lại, đăng nhập xong rồi quét lại. QR dùng một lần, hết hạn sau 5 phút; nếu hết hạn thì tạo QR mới, không gửi ảnh QR cho người khác.
+3. So sánh **mã đối chiếu** trên hai màn hình, rồi bấm **Mã khớp · Chấp nhận** trên Windows. Không nhập mã này trên điện thoại và không nhập tài khoản Medinet trên trang remote.
 
 Điện thoại chỉ xem trạng thái, số dòng và thứ tự tệp trong lô được chia sẻ. Không hiện tên tệp, CCCD, tên người bệnh, chi tiết kết quả hoặc thông tin đăng nhập.
 

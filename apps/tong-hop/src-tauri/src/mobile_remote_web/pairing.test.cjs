@@ -9,12 +9,18 @@ const vm = require("node:vm");
 const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const origin = "https://companion.example.test/";
+const qrGrant = "0123456789abcdef".repeat(4);
+const qrHash = `#pair=${qrGrant}`;
 const pending = { paired: false, pendingApproval: true, pairCheck: "A1B2C3", startPending: false, progress: null };
 const paired = { paired: true, pendingApproval: false, startPending: false, progress: null };
+const inReview = { ...paired, progress: {
+  phase: "review", total: 2, processed: 0, failed: 0, fileIndex: null, fileCount: null,
+  execution: "attempt", canRequestStart: true,
+} };
 const flush = () => new Promise(setImmediate);
 const reply = (status, data, type = "basic", contentType = null) => ({
   status, ok: status >= 200 && status < 300, type,
-  headers: { get: (name) => name === "content-type" ? contentType : null },
+  headers: { get: (name) => ({ "content-type": contentType, location: "https://access.example.test/login" })[name] ?? null },
   json: async () => data,
 });
 
@@ -26,18 +32,20 @@ function eventTarget() {
   };
 }
 
-function browser({ hash = "", online = true } = {}) {
+function browser({ hash = "", query = "", online = true } = {}) {
   const elements = new Map();
   const calls = [];
   const responses = [];
   const unexpected = [];
+  const navigations = [];
   const timers = new Map();
   let timerId = 0;
   let time = 0;
-  let reloadCount = 0;
   const window = {
     ...eventTarget(),
-    location: { href: origin + hash, hash, reload: () => { reloadCount += 1; } },
+    location: { href: origin + query + hash, hash, replace: (url) => {
+      navigations.push(new URL(url, window.location.href).href);
+    } },
     history: { replaceState: (_state, _title, href) => {
       window.location.href = href;
       window.location.hash = new URL(href).hash;
@@ -53,11 +61,10 @@ function browser({ hash = "", online = true } = {}) {
         assert.match(html, new RegExp(`id="${id}"`));
         const attrs = new Map();
         elements.set(id, {
-          ...eventTarget(), value: "", textContent: "", dataset: {}, attrs,
+          ...eventTarget(), textContent: "", dataset: {},
           setAttribute: (key, val) => attrs.set(key, val),
           removeAttribute: (key) => attrs.delete(key),
           toggleAttribute: (key, enable) => enable ? attrs.set(key, "") : attrs.delete(key),
-          focus() { this.focused = true; },
         });
       }
       return elements.get(id);
@@ -65,7 +72,7 @@ function browser({ hash = "", online = true } = {}) {
   };
   const navigator = { onLine: online };
   vm.runInNewContext(app, {
-    window, document, navigator, URLSearchParams, AbortController,
+    window, document, navigator, AbortController,
     performance: { now: () => time },
     fetch: async (url, options) => {
       calls.push({ url, options, href: window.location.href });
@@ -77,9 +84,8 @@ function browser({ hash = "", online = true } = {}) {
   const el = (id) => document.getElementById(id);
   const queue = (...items) => responses.push(...items.map((item) => typeof item === "function" ? item : () => item));
   return {
-    el, calls, queue, window, unexpected,
+    el, calls, queue, window, unexpected, navigations,
     posts: () => calls.filter(({ options }) => options.method === "POST"),
-    reloads: () => reloadCount,
     async load(...items) { queue(...items); document.dispatch("DOMContentLoaded"); await flush(); },
     async tick(ms) {
       const until = time + ms;
@@ -94,14 +100,6 @@ function browser({ hash = "", online = true } = {}) {
       }
       time = until;
     },
-    async submit(value) {
-      el("manual-code").value = value;
-      let prevented = false;
-      el("pair-form").dispatch("submit", { preventDefault: () => { prevented = true; } });
-      assert.equal(prevented, true);
-      assert.equal(el("manual-code").value, "");
-      await flush();
-    },
     async refresh(...items) { queue(...items); el("refresh").dispatch("click"); await flush(); },
     async online(value, ...items) {
       queue(...items);
@@ -112,90 +110,110 @@ function browser({ hash = "", online = true } = {}) {
   };
 }
 
-function assertPairRequest(call, code) {
+function assertPairRequest(call, href = origin) {
   assert.equal(call.url, "/api/pair");
-  assert.equal(call.href, origin);
+  assert.equal(call.href, href);
   assert.equal(call.options.redirect, "manual");
+  assert.equal(call.options.mode, "same-origin");
+  assert.equal(call.options.credentials, "same-origin");
   assert.equal(call.options.cache, "no-store");
-  assert.deepEqual(JSON.parse(call.options.body), { code });
+  assert.equal(call.options.referrer, "");
+  assert.deepEqual(JSON.parse(call.options.body), { code: qrGrant });
 }
 
-test("401 reveals manual form; only explicit submit sends canonical hex and requires Windows approval", async () => {
+test("QR-only markup has no entry form and unauthenticated status offers QR instructions", async () => {
+  assert.doesNotMatch(html, /<(?:form|input|textarea)\b|type="submit"/i);
+  assert.match(html, /<script src="\/app\.js"><\/script>\s*<link rel="stylesheet"/);
   const b = browser();
   await b.load(reply(401));
-  assert.equal(b.el("pair-form").hidden, false);
-  assert.equal(b.el("pair-submit").disabled, false);
-  b.el("manual-code").value = "ABCD-0123-DEF4";
-  b.el("manual-code").dispatch("input");
-  assert.equal(b.posts().length, 0);
-  b.queue(reply(204), reply(200, pending));
-  await b.submit(" AbCd-0123 deF4 ");
-  assert.equal(b.posts().length, 1);
-  assertPairRequest(b.posts()[0], "ABCD0123DEF4");
-  assert.equal(b.el("pair-form").hidden, true);
+  assert.match(b.el("connection-detail").textContent, /Quét mã QR/);
+  assert.equal(b.el("request-start").disabled, true);
+  assert.equal(b.el("request-stop").disabled, true);
+  assert.deepEqual(b.calls.map(({ url }) => url), ["/api/status"]);
+});
+
+test("QR strips the fragment before exchange, posts once, and requires Windows approval", async () => {
+  const b = browser({ hash: qrHash });
+  assert.equal(b.window.location.href, origin);
+  assert.deepEqual(b.calls, []);
+  await b.load(reply(204), reply(200, { ...pending, pairCheck: null }));
+  assert.deepEqual(b.calls.map(({ url }) => url), ["/api/pair", "/api/status"]);
+  assertPairRequest(b.posts()[0]);
+  assert.match(b.el("connection-detail").textContent, /Đừng duyệt ghép cặp trên Windows/);
+  assert.equal(b.el("pair-comparison").hidden, true);
+  await b.refresh(reply(200, pending));
   assert.equal(b.el("pair-comparison").hidden, false);
   assert.equal(b.el("pair-check").textContent, "A1B2C3");
+  assert.match(b.el("connection-detail").textContent, /Chỉ duyệt trên Windows.*trùng nhau/);
   assert.equal(b.el("request-start").disabled, true);
-  await b.refresh(reply(200, paired));
+  assert.equal(b.el("request-stop").disabled, true);
+  await b.refresh(reply(200, inReview));
   assert.equal(b.el("connection-label").textContent, "Đã kết nối");
+  assert.equal(b.el("request-start").disabled, false);
   await b.refresh(reply(401));
   assert.equal(b.el("connection-label").textContent, "Phiên kết nối đã kết thúc");
-  assert.equal(b.el("pair-form").hidden, false);
-  assert.equal(b.el("pair-submit").disabled, false);
-  assert.deepEqual(b.unexpected, []);
-});
-
-test("invalid length, non-ASCII separators, and non-hex input are cleared and never sent", async () => {
-  const b = browser();
-  await b.load(reply(401));
-  for (const value of ["ABCD-0123-DEF", "ABCD-0123-DEF45", "ABCD–0123-DEF4", "ABCD\u00a00123-DEF4", "ABCD-0123-GEF4", "ABCD0123DEF4\n"]) {
-    await b.submit(value);
-    assert.equal(b.el("manual-code").attrs.get("aria-invalid"), "true");
-    assert.equal(b.el("manual-code").focused, true);
-  }
-  assert.equal(b.calls.length, 1);
-});
-
-test("QR clears the fragment before requesting anything; fallback never replays a QR grant", async () => {
-  const b = browser({ hash: "#pair=opaque_QR-grant" });
-  await b.load(reply(204), reply(200, pending));
-  assert.deepEqual(b.calls.map(({ url }) => url), ["/api/pair", "/api/status"]);
-  assertPairRequest(b.posts()[0], "opaque_QR-grant");
-  await b.refresh(reply(401));
+  assert.equal(b.el("request-start").disabled, true);
   await b.tick(12000);
   assert.equal(b.posts().length, 1);
-  assert.equal(b.el("pair-form").hidden, false);
   assert.deepEqual(b.unexpected, []);
 });
 
-test("429, 503, and offline status disable submit without forgetting the confirmed manual form", async () => {
-  const b = browser();
-  await b.load(reply(401));
+test("malformed or foreign fragments are stripped, and a query token is never used to pair", async () => {
+  for (const hash of ["#other", "#pair=", "#pair=ABCD0123DEF4", `${qrHash}f`, `#pair=${qrGrant.toUpperCase()}`,
+    `${qrHash}&pair=${qrGrant}`, `${qrHash.slice(0, -1)}%66`, `${qrHash.slice(0, -1)}\n`]) {
+    const b = browser({ hash });
+    await b.load(reply(401));
+    assert.equal(b.window.location.href, origin);
+    assert.deepEqual(b.calls.map(({ url }) => url), ["/api/status"]);
+  }
+  const queryOnly = browser({ query: `?pair=${qrGrant}` });
+  await queryOnly.load(reply(401));
+  assert.deepEqual(queryOnly.calls.map(({ url }) => url), ["/api/status"]);
+});
+
+test("429, 503 and offline status invalidate data and controls without a credential retry", async () => {
+  const b = browser({ hash: qrHash });
+  await b.load(reply(204), reply(200, inReview));
+  assert.equal(b.el("request-start").disabled, false);
   await b.refresh(reply(429));
   assert.match(b.el("connection-label").textContent, /Tạm giới hạn/);
-  assert.equal(b.el("pair-submit").disabled, true);
+  assert.equal(b.el("request-start").disabled, true);
   await b.refresh(reply(503));
   assert.match(b.el("connection-label").textContent, /tạm thời/);
-  assert.equal(b.el("pair-form").hidden, false);
-  assert.equal(b.el("pair-submit").disabled, true);
+  assert.equal(b.el("request-start").disabled, true);
   await b.online(false);
   assert.match(b.el("connection-label").textContent, /Mất kết nối/);
   assert.equal(b.el("refresh").disabled, true);
-  await b.submit("ABCD-0123-DEF4");
-  await b.online(true, reply(401));
-  assert.equal(b.el("pair-submit").disabled, false);
-  assert.equal(b.posts().length, 0);
+  await b.online(true, reply(200, inReview));
+  assert.equal(b.el("request-start").disabled, false);
+  assert.equal(b.posts().length, 1);
   assert.deepEqual(b.unexpected, []);
 });
 
-test("pair failures reconcile with status, without reposting on recheck, wake or timers", async () => {
+test("expired snapshots and status replies from before going offline cannot authorize a control", async () => {
+  const b = browser();
+  await b.load(reply(200, inReview));
+  assert.equal(b.el("request-start").disabled, false);
+  let completeStatus;
+  b.queue(() => new Promise((resolve) => { completeStatus = resolve; }));
+  await b.tick(9000);
+  b.el("request-start").dispatch("click");
+  await flush();
+  assert.equal(b.posts().length, 0);
+  await b.online(false);
+  completeStatus(reply(200, inReview));
+  await flush();
+  assert.equal(b.el("request-start").disabled, true);
+  await b.online(true, reply(401));
+  assert.equal(b.el("request-start").disabled, true);
+  assert.deepEqual(b.unexpected, []);
+});
+
+test("QR failures reconcile with status without reposting on refresh or timers", async () => {
   for (const failure of [reply(401), reply(429), reply(503), () => { throw new TypeError("network"); }]) {
-    const b = browser();
-    await b.load(reply(401));
-    b.queue(failure, reply(401));
-    await b.submit("ABCD-0123-DEF4");
-    assert.equal(b.el("pair-submit").disabled, false);
-    assert.match(b.el("pair-feedback").textContent, /mã mới|không được tự gửi lại/);
+    const b = browser({ hash: qrHash });
+    await b.load(failure, reply(401));
+    assert.match(b.el("pair-feedback").textContent, /không chấp nhận mã QR|không được tự gửi lại/);
     await b.refresh(reply(401));
     await b.tick(12000);
     assert.equal(b.posts().length, 1);
@@ -203,48 +221,65 @@ test("pair failures reconcile with status, without reposting on recheck, wake or
   }
 });
 
-test("Access interception never follows API redirects; login reload bootstraps from status only", async () => {
-  const b = browser();
-  await b.load(reply(401));
-  b.queue(reply(0, null, "opaqueredirect"));
-  await b.submit("ABCD-0123-DEF4");
-  assert.equal(b.el("access-reload").hidden, false);
-  assert.equal(b.el("pair-submit").disabled, true);
-  assert.match(b.el("connection-detail").textContent, /đăng nhập bằng tài khoản được cấp quyền/);
-  b.el("access-reload").dispatch("click");
-  assert.equal(b.reloads(), 1);
-  assert.equal(b.window.location.href, origin);
-  await b.tick(12000);
-  assert.equal(b.posts().length, 1);
-  assert.deepEqual(b.unexpected, []);
+test("Access redirect before app load can lose the fragment; login alone does not pair, rescanning does", async () => {
+  // Access interrupted the top-level QR navigation. After login only the bare URL loads.
   const afterLogin = browser();
   await afterLogin.load(reply(401));
-  assert.equal(afterLogin.el("pair-submit").disabled, false);
-  assert.equal(afterLogin.el("manual-code").value, "");
+  assert.match(afterLogin.el("pair-feedback").textContent, /trên điện thoại.*mở địa chỉ HTTPS.*đăng nhập.*quét lại cùng mã QR.*trình duyệt/);
   assert.deepEqual(afterLogin.calls.map(({ url }) => url), ["/api/status"]);
+  const rescanned = browser({ hash: qrHash });
+  await rescanned.load(reply(204), reply(200, pending));
+  assert.equal(rescanned.posts().length, 1);
+  assertPairRequest(rescanned.posts()[0]);
 });
 
-test("initial Access redirect or HTML login does not masquerade as unpaired status", async () => {
-  for (const response of [reply(0, null, "opaqueredirect"), reply(401, null, "basic", "text/html; charset=utf-8")]) {
-    const b = browser();
-    await b.load(response);
-    assert.equal(b.el("pair-form").hidden, true);
-    assert.equal(b.el("access-reload").hidden, false);
-    await b.refresh(reply(401));
-    assert.equal(b.el("pair-submit").disabled, false);
-    assert.equal(b.el("access-reload").hidden, true);
-    assert.equal(b.posts().length, 0);
+test("Access interception of a QR POST requires top-level reauth without forwarding or replay", async () => {
+  for (const intercepted of [reply(0, null, "opaqueredirect"), reply(307), reply(308),
+    reply(401, null, "basic", "text/html; charset=utf-8")]) {
+    const b = browser({ query: "?ignored=1", hash: qrHash });
+    await b.load(intercepted);
+    assert.equal(b.el("access-login").hidden, false);
+    assert.match(b.el("pair-feedback").textContent, /Mã không được tự gửi lại.*quét lại cùng mã QR/);
+    assert.deepEqual(b.navigations, []);
+    b.el("access-login").dispatch("click");
+    assert.deepEqual(b.navigations, [origin]);
+    await b.tick(12000);
+    assert.deepEqual(b.calls.map(({ url }) => url), ["/api/pair"]);
+    assertPairRequest(b.posts()[0], `${origin}?ignored=1`);
+    assert.deepEqual(b.unexpected, []);
+    const afterLogin = browser();
+    await afterLogin.load(reply(401));
+    assert.deepEqual(afterLogin.calls.map(({ url }) => url), ["/api/status"]);
   }
 });
 
-test("offline QR boot and restoring a page never submit unsent credentials", async () => {
-  const b = browser({ hash: "#pair=unused", online: false });
+test("Access interception of initial status or status after QR is not a pairing failure", async () => {
+  for (const hash of ["", qrHash]) {
+    const b = browser({ hash });
+    await b.load(...(hash ? [reply(204)] : []), reply(0, null, "opaqueredirect"));
+    assert.equal(b.el("connection-label").textContent, "Kiểm tra đăng nhập");
+    assert.equal(b.el("access-login").hidden, false);
+    const status = b.calls.at(-1);
+    assert.equal(status.options.redirect, "manual");
+    assert.equal(status.options.body, undefined);
+    b.el("access-login").dispatch("click");
+    assert.deepEqual(b.navigations, [origin]);
+    const afterLogin = browser();
+    await afterLogin.load(hash ? reply(200, pending) : reply(401));
+    assert.deepEqual(afterLogin.calls.map(({ url }) => url), ["/api/status"]);
+    assert.equal(afterLogin.el("access-login").hidden, true);
+    assert.equal(afterLogin.el("pair-comparison").hidden, !hash);
+    assert.equal(b.posts().length, hash ? 1 : 0);
+  }
+});
+
+test("offline QR boot and bfcache restore never submit unsent credentials", async () => {
+  const b = browser({ hash: qrHash, online: false });
   await b.load();
   assert.equal(b.window.location.href, origin);
+  assert.deepEqual(b.calls, []);
   await b.online(true, reply(401));
-  b.el("manual-code").value = "ABCD-0123-DEF4";
   b.window.dispatch("pagehide");
-  assert.equal(b.el("manual-code").value, "");
   b.queue(reply(401));
   b.window.dispatch("pageshow", { persisted: true });
   await flush();

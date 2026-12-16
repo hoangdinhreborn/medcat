@@ -10,10 +10,7 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
   const origin = node<HTMLInputElement>('mobile-origin');
   const image = node<HTMLImageElement>('mobile-qr');
   const pairing = node('mobile-pairing');
-  const qrPairing = node('mobile-pair-qr');
-  const manualPairing = node('mobile-pair-manual');
   const pairOrigin = node('mobile-pair-origin');
-  const pairCode = node('mobile-pair-code');
   const notice = node('mobile-error');
   const supported = Boolean(api?.mobileState && api.mobileEnable && api.mobileApprove && api.mobileDisable && api.mobileDismissStart);
   let session = false;
@@ -30,10 +27,14 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
     notice.hidden = !text;
     notice.textContent = text;
   }
-  function paintManualPairing(address = '', code = '') {
-    manualPairing.hidden = !address || !code;
+  function paintPairing(nextQr?: string | null, address = '') {
+    pairing.hidden = !nextQr;
     if (pairOrigin.textContent !== address) pairOrigin.textContent = address;
-    if (pairCode.textContent !== code) pairCode.textContent = code;
+    if (nextQr !== qrSvg) {
+      qrSvg = nextQr;
+      if (qrSvg) image.src = `data:image/svg+xml,${encodeURIComponent(qrSvg)}`;
+      else image.removeAttribute('src');
+    }
   }
   function paint() {
     opener.hidden = !supported || !session;
@@ -48,17 +49,8 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
       : candidate?.label ?? 'Mở một lô đang chạy hoặc lô đã xem trước trước khi tạo mã.';
     node<HTMLButtonElement>('mobile-enable').disabled = !candidate || !fresh || busy;
     const hasGrant = enabled && fresh && !state?.pairPending && !state?.paired;
-    const manualOrigin = hasGrant && state?.pairCode ? state.pairOrigin ?? '' : '';
-    const manualCode = manualOrigin ? state?.pairCode ?? '' : '';
-    paintManualPairing(manualOrigin, manualCode);
     const nextQr = hasGrant ? state?.qrSvg : undefined;
-    qrPairing.hidden = !nextQr;
-    pairing.hidden = qrPairing.hidden && manualPairing.hidden;
-    if (nextQr !== qrSvg) {
-      qrSvg = nextQr;
-      if (qrSvg) image.src = `data:image/svg+xml,${encodeURIComponent(qrSvg)}`;
-      else image.removeAttribute('src');
-    }
+    paintPairing(nextQr, nextQr ? state?.pairOrigin ?? '' : '');
     const pending = Boolean(state?.pairPending && state.pairCheck && fresh);
     node('mobile-approval').hidden = !pending;
     node('mobile-pair-check').textContent = pending ? state?.pairCheck ?? '' : '';
@@ -115,11 +107,7 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
   });
   node('mobile-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
-    qrSvg = undefined;
-    image.removeAttribute('src');
-    pairing.hidden = true;
-    qrPairing.hidden = true;
-    paintManualPairing();
+    paintPairing();
     node('mobile-pair-check').textContent = '';
     if (!opener.hidden && !document.querySelector('dialog[open]')) opener.focus();
   });

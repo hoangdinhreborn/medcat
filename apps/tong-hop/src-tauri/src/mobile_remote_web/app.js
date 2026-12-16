@@ -6,8 +6,10 @@ let pairCode = (() => {
   const hash = window.location.hash;
   if (!hash) return null;
   window.history.replaceState(null, "", window.location.href.split("#", 1)[0]);
-  if (!hash.startsWith("#pair=")) return null;
-  return new URLSearchParams(hash.slice(1)).get("pair") ?? "";
+  const prefix = "#pair=";
+  if (!hash.startsWith(prefix)) return null;
+  const code = hash.slice(prefix.length);
+  return code.length === 64 && !/[^0-9a-f]/.test(code) ? code : null;
 })();
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -37,12 +39,9 @@ document.addEventListener("DOMContentLoaded", () => {
     connectionDetail: get("connection-detail"),
     pairComparison: get("pair-comparison"),
     pairCheck: get("pair-check"),
-    pairForm: get("pair-form"),
-    manualCode: get("manual-code"),
-    pairSubmit: get("pair-submit"),
     pairFeedback: get("pair-feedback"),
     refresh: get("refresh"),
-    accessReload: get("access-reload"),
+    accessLogin: get("access-login"),
     progress: get("progress-panel"),
     phase: get("phase"),
     phaseDetail: get("phase-detail"),
@@ -62,10 +61,8 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   let connection = "checking";
   let pairContext = "none";
-  let manualAvailable = false;
   let pairing = false;
   let pairFeedback = "";
-  let invalidCode = false;
   let everPaired = false;
   let snapshot = null;
   let freshAt = 0;
@@ -168,9 +165,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const terminal = () => ["unpaired", "expired", "revoked", "pairUnknown"].includes(connection);
-  function canPair() {
-    return showData && manualAvailable && terminal() && foreground() && online() && !pairing && !pollOperation;
-  }
+
+  // Also show this on a bare visit: an Access navigation may have removed the
+  // fragment before the page loaded, so there is no client-side state to detect.
+  const accessPairingHint = "Nếu dùng Cloudflare Access, trên điện thoại hãy mở địa chỉ HTTPS hiển thị trong MedCat trên Windows và đăng nhập bằng tài khoản được cấp quyền trước khi quét. Nếu trang vẫn báo chưa ghép cặp sau khi đăng nhập, hãy quét lại cùng mã QR trên Windows và mở bằng trình duyệt vừa đăng nhập.";
 
   function render() {
     const connectionCopy = {
@@ -178,11 +176,11 @@ document.addEventListener("DOMContentLoaded", () => {
       paired: ["Đã kết nối", "Trang này không hiển thị tên tệp hay thông tin người bệnh.", "✓", "neutral"],
       pending: ["Chờ duyệt ghép cặp", "Chỉ duyệt trên Windows nếu mã đối chiếu ở hai thiết bị trùng nhau.", "…", "warning"],
       pendingNoCheck: ["Chờ mã đối chiếu", "Chưa có mã trên điện thoại. Đừng duyệt ghép cặp trên Windows lúc này.", "…", "warning"],
-      unpaired: ["Chưa ghép cặp", "Quét mã QR hoặc nhập mã ghép cặp từ MedCat trên máy Windows.", "i", "neutral"],
-      expired: ["Không ghép cặp được", "Mã ghép cặp hết hiệu lực hoặc yêu cầu đã bị từ chối. Hãy lấy mã mới trên Windows.", "!", "warning"],
-      revoked: ["Phiên kết nối đã kết thúc", "Quyền truy cập không còn hiệu lực. Hãy lấy mã mới trên Windows để ghép cặp lại.", "!", "warning"],
-      pairUnknown: ["Chưa xác nhận ghép cặp", "Kiểm tra trên Windows. Nếu cần ghép cặp lại, hãy lấy mã mới.", "!", "warning"],
-      access: ["Kiểm tra đăng nhập", "Nếu địa chỉ HTTPS được bảo vệ bằng Access, hãy tải lại trang và đăng nhập bằng tài khoản được cấp quyền.", "!", "warning"],
+      unpaired: ["Chưa ghép cặp", "Quét mã QR từ MedCat trên máy Windows.", "i", "neutral"],
+      expired: ["Không ghép cặp được", "Mã QR hết hiệu lực hoặc yêu cầu đã bị từ chối. Hãy tạo và quét mã QR mới trên Windows.", "!", "warning"],
+      revoked: ["Phiên kết nối đã kết thúc", "Quyền truy cập không còn hiệu lực. Hãy tạo và quét mã QR mới trên Windows.", "!", "warning"],
+      pairUnknown: ["Chưa xác nhận ghép cặp", "Kiểm tra trên Windows. Nếu cần ghép cặp lại, hãy tạo và quét mã QR mới.", "!", "warning"],
+      access: ["Kiểm tra đăng nhập", "Mở lại địa chỉ MedCat để đăng nhập Cloudflare Access.", "!", "warning"],
       limited: ["Tạm giới hạn kết nối", "Vui lòng đợi một lát rồi kiểm tra lại kết nối.", "!", "warning"],
       unavailable: ["MedCat tạm thời chưa sẵn sàng", "Kiểm tra MedCat trên Windows rồi thử kiểm tra kết nối lại.", "!", "warning"],
       offline: ["Mất kết nối với MedCat", "Kiểm tra mạng và MedCat trên Windows. Nếu dùng VPN, hãy kiểm tra VPN; nếu dùng HTTPS có bảo vệ, hãy mở đúng địa chỉ được cấp.", "!", "destroy"],
@@ -195,14 +193,11 @@ document.addEventListener("DOMContentLoaded", () => {
     ui.connection.dataset.tone = tone;
     setText(ui.pairCheck, pairCheck);
     ui.pairComparison.hidden = !pairCheck;
-    ui.pairForm.hidden = !showData || !manualAvailable;
-    ui.manualCode.disabled = ui.pairSubmit.disabled = !canPair();
-    if (invalidCode) ui.manualCode.setAttribute("aria-invalid", "true");
-    else ui.manualCode.removeAttribute("aria-invalid");
-    setText(ui.pairFeedback, showData ? pairing ? "Đang gửi mã ghép cặp…" : pairFeedback : "");
+    const needsAccessHint = connection === "unpaired" || connection === "access";
+    setText(ui.pairFeedback, showData ? [pairFeedback, needsAccessHint ? accessPairingHint : ""].filter(Boolean).join(" ") : "");
     ui.refresh.disabled = !showData || !foreground() || !online() || Boolean(currentAction) || pairing || Boolean(pollOperation);
-    ui.accessReload.hidden = !showData || connection !== "access";
-    ui.accessReload.disabled = !foreground() || !online() || pairing || Boolean(pollOperation);
+    ui.accessLogin.hidden = !showData || connection !== "access";
+    ui.accessLogin.disabled = !foreground() || !online() || pairing || Boolean(pollOperation);
 
     const p = connection === "paired" ? snapshot?.progress : null;
     const recognized = p ? phases.get(p.phase) : null;
@@ -259,7 +254,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function losePair() {
-    manualAvailable = true;
     if (pairContext === "submitted" || pairContext === "pending") pairFeedback = "";
     startRequest = null;
     stopRequest = null;
@@ -273,9 +267,6 @@ document.addEventListener("DOMContentLoaded", () => {
       losePair();
       return;
     }
-    manualAvailable = false;
-    ui.manualCode.value = "";
-    invalidCode = false;
     pairFeedback = "";
     snapshot = data;
     freshAt = performance.now();
@@ -385,7 +376,7 @@ document.addEventListener("DOMContentLoaded", () => {
         pairFeedback = "Mã không được tự gửi lại sau khi đăng nhập.";
       } else if (!issue && (result.status === 400 || result.status === 401)) {
         pairContext = "rejected";
-        pairFeedback = "MedCat không chấp nhận mã này. Hãy lấy mã mới trên Windows.";
+        pairFeedback = "MedCat không chấp nhận mã QR này.";
       } else {
         issue ??= "offline";
         pairContext = "uncertain";
@@ -400,7 +391,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (issue) invalidate(issue);
       else render();
     }
-    return issue;
   }
 
   async function sendAction(kind, execution) {
@@ -461,29 +451,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   ui.refresh.addEventListener("click", refreshNow);
-  ui.accessReload.addEventListener("click", () => window.location.reload());
-  ui.manualCode.addEventListener("input", () => {
-    if (!invalidCode) return;
-    invalidCode = false;
-    pairFeedback = "";
-    render();
-  });
-  ui.pairForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const code = ui.manualCode.value.replace(/[ -]/g, "");
-    ui.manualCode.value = "";
-    if (!canPair()) return;
-    if (code.length !== 12 || /[^0-9A-Fa-f]/.test(code)) {
-      invalidCode = true;
-      pairFeedback = "Mã phải có đúng 12 ký tự từ 0–9 hoặc A–F. Hãy nhập lại mã từ Windows.";
-      render();
-      ui.manualCode.focus();
-      return;
-    }
-    invalidCode = false;
-    void pairOnce(code.toUpperCase()).then((issue) => {
-      if (issue !== "access") refreshNow();
-    });
+  ui.accessLogin.addEventListener("click", () => {
+    // Navigate to the configured host's clean root, never to a Location from
+    // the API response or a URL containing the QR grant.
+    if (connection === "access" && !ui.accessLogin.disabled) window.location.replace("/");
   });
   ui.start.addEventListener("click", () => void sendAction("start"));
   ui.stop.addEventListener("click", () => {
@@ -512,10 +483,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", () => { if (foreground()) resume(); else suspend(); });
   window.addEventListener("offline", suspend);
   window.addEventListener("online", resume);
-  window.addEventListener("pagehide", () => {
-    ui.manualCode.value = "";
-    suspend();
-  });
+  window.addEventListener("pagehide", suspend);
   window.addEventListener("pageshow", (event) => { if (event.persisted) resume(); });
 
   const skeletonTimer = window.setTimeout(() => {
@@ -526,11 +494,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pairCode !== null) {
       const code = pairCode;
       pairCode = null;
-      if (code && online() && foreground()) {
+      if (online() && foreground()) {
         await pairOnce(code);
       } else {
-        pairContext = "rejected";
-        pairFeedback = "Chưa gửi mã QR. Hãy lấy mã mới trên Windows rồi ghép cặp lại.";
+        pairFeedback = "Chưa gửi mã QR. Hãy kiểm tra kết nối rồi quét lại mã QR trên Windows.";
       }
     }
     if (foreground() && online() && connection !== "access") await poll();

@@ -55,32 +55,25 @@ regions:
         radius: xl
         padding: 16
         gap: 12
-        data_source: POST /api/pair once per QR bootstrap or explicit manual submit; GET /api/status
+        data_source: POST /api/pair once per QR bootstrap; GET /api/status
         states:
           loading: {type: skeleton, mirror: true, animation: pulse, delay_ms: 200, min_visible_ms: 350}
-          empty: {message: Quét mã QR hoặc nhập mã ghép cặp từ MedCat trên máy Windows.}
+          empty: {message: Quét mã QR từ MedCat trên máy Windows.}
           error: {message: Kiểm tra mạng và MedCat trên Windows., retry: status-only}
-          unauthenticated: {from: 'status 401 or terminal invalid/revoked status', manual_form: enabled}
-          access: {from: 'API redirect or HTML Access response', retry: top-level-reload, manual_submit: disabled}
+          unauthenticated: {from: 'status 401 or terminal invalid/revoked status', recovery: scan-qr}
+          access: {from: 'API redirect or HTML Access response', retry: top-level-reload, recovery: sign-in-then-scan-qr}
           limited: {from: '429', retry: status-only}
           unavailable: {from: '503 or offline', retry: status-only}
-          submitting: {from: 'explicit manual submit or one-use QR bootstrap', manual_submit: disabled, aria: polite}
+          submitting: {from: one-use QR bootstrap, aria: polite}
           pending: {message: Đối chiếu mã trên điện thoại với mã trên máy Windows rồi duyệt tại đó.}
         children:
           - {el: text, role: h2, value: Kết nối Windows}
           - {el: status, bind: connection, aria: polite}
           - {el: text, role: body-m, bind: connection.guidance}
           - {el: text, role: h4, bind: pairCheck, visible_when: pending, purpose: visual-comparison-only}
-          - el: form
-            id: pair-form
-            visible_when: confirmed unauthenticated since last paired or pending status
-            children:
-              - {el: input, id: manual-code, shape: outline, intent: neutral, radius: lg, min_height: 44, label: Mã ghép cặp từ Windows, autocomplete: 'off'}
-              - {el: text, role: body-s, value: 'Nhập 12 ký tự (0–9, A–F). Có thể dùng dấu cách hoặc dấu gạch ngang.'}
-              - {el: button, shape: filled, intent: primary, radius: lg, min_height: 44, label: Gửi mã ghép cặp, action: submit(/api/pair)}
-          - {el: status, bind: pair.feedback, aria: polite}
           - {el: button, shape: outline, intent: neutral, radius: lg, min_height: 44, label: Kiểm tra kết nối, action: fetch(status)}
-          - {el: button, shape: outline, intent: neutral, radius: lg, min_height: 44, label: Tải lại để đăng nhập, visible_when: access, action: reload(configured HTTPS page)}
+          - {el: status, bind: '#pair-feedback', aria: polite}
+          - {el: button, selector: '#access-login', shape: outline, intent: neutral, radius: lg, min_height: 44, label: Đăng nhập lại, visible_when: access, action: open(configured HTTPS page without QR)}
       progress:
         direction: stack
         shape: filled
@@ -174,12 +167,9 @@ windows_companion:
       children:
         - {el: text, bind: '#mobile-scope'}
         - {el: input, selector: '#mobile-origin', label: Địa chỉ HTTPS do quản trị viên cấu hình, shape: outline, intent: neutral, action: edit(configured HTTPS origin)}
-        - {el: button, selector: '#mobile-enable', label: Tạo mã ghép cặp, shape: outline, intent: neutral, action: submit(configured HTTPS origin)}
-        - {el: text, selector: '#mobile-pair-qr h3', role: h3, value: Quét mã QR qua mạng riêng, visible_when: private/VPN route}
-        - {el: image, selector: '#mobile-qr', size: 240, alt: Mã QR ghép cặp điện thoại, visible_when: private/VPN route, single_use: true, expires_minutes: 5}
-        - {el: text, selector: '#mobile-pair-manual h3', role: h3, value: Nhập mã sau khi đăng nhập Cloudflare Access, visible_when: identity-gated HTTPS route}
-        - {el: text, bind: '#mobile-pair-origin', visible_when: identity-gated HTTPS route, purpose: configured origin without pairing credential}
-        - {el: text, bind: '#mobile-pair-code', visible_when: identity-gated HTTPS route, format: XXXX-XXXX-XXXX, single_use: true, expires_minutes: 5}
+        - {el: button, selector: '#mobile-enable', label: Tạo mã QR ghép cặp, shape: outline, intent: neutral, action: submit(configured HTTPS origin)}
+        - {el: image, selector: '#mobile-qr', size: 240, alt: Mã QR ghép cặp điện thoại, visible_when: unclaimed QR grant, single_use: true, expires_minutes: 5}
+        - {el: text, bind: '#mobile-pair-origin', visible_when: unclaimed QR grant, purpose: configured origin without pairing credential}
         - {el: text, bind: '#mobile-pair-check', purpose: visual-comparison-only}
         - {el: button, selector: '#mobile-approve', label: Mã khớp · Chấp nhận, shape: outline, intent: neutral, action: approve(pairing locally)}
         - {el: text, bind: '#mobile-request', purpose: review on Windows, implies_write_approval: false}
@@ -198,11 +188,9 @@ behavior:
   pairing:
     request: 'POST /api/pair {code}'
     qr: one-use bootstrap from URL fragment; no automatic resubmission
-    manual: explicit submit only; remove ASCII spaces and hyphens, validate 12 ASCII hex characters, uppercase before POST
-    clear_input: on submit (including validation failure), authenticated or pending status, and pagehide
-    completion: matching comparison code and local approval on Windows are required for either method
-    access: 'Use the user-configured HTTPS origin (e.g. https://remote.maintaindev.id.vn); sign in when required, then enter the Windows code. Reload that same page if sign-in expires. API requests never follow redirects or replay a code after login.'
-    network: 'Supports private VPN and identity-gated HTTPS; a pairing code does not grant access to the network or bypass sign-in.'
+    completion: matching comparison code and local approval on Windows are required
+    access: 'Use the configured HTTPS origin (e.g. https://remote.maintaindev.id.vn). Sign in when required, then scan the QR again in the same browser. API requests never follow redirects or replay a code after login.'
+    network: 'Supports private VPN and identity-gated HTTPS; the QR does not grant access to the network or bypass sign-in.'
   polling: {foreground_only: true, single_flight: true, interval_ms: 2000, max_backoff_ms: 12000, timeout_ms: 7000, freshness_ms: 9000}
   actions:
     require_fresh_paired_status: true
@@ -212,7 +200,7 @@ behavior:
     stop_acknowledged: stopped phase only; no inference from disappearance or normal completion
   privacy:
     qr_input: opaque QR fragment removed before parsing or network activity
-    manual_input: POST JSON only; never written to URLs, persistent storage, or logs
+    qr_exchange: POST JSON only; never persist the QR credential or write it to logs
     local_persistence: none
     request_cache: no-store
     disallowed: [patient_data, filenames, server_message_html, write_approval, remote_assets]
