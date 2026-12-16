@@ -43,7 +43,16 @@ export type IntakePreview = {
   rows: {line: number; identity: string; name: string; examDate: string; province: string; ward: string}[];
   issues: {line: number; message: string}[];
 };
+export type MobileRemoteState = {
+  enabled: boolean; pairPending: boolean; paired: boolean; startPending: boolean;
+  pairCheck?: string | null; qrSvg?: string | null;
+};
 export type DesktopApi = {
+  mobileState?(): Promise<Result<MobileRemoteState>>;
+  mobileEnable?(input: {origin: string; jobId: string}): Promise<Result<MobileRemoteState>>;
+  mobileApprove?(input: {pairCheck: string}): Promise<Result<MobileRemoteState>>;
+  mobileDisable?(): Promise<Result<MobileRemoteState>>;
+  mobileDismissStart?(): Promise<Result<MobileRemoteState>>;
   intakeTemplate(): Promise<Result<boolean>>;
   intakeInspect(input: {fileId: string}): Promise<Result<IntakePreview>>;
   adminWards(input: {provinceId: number}): Promise<Result<{id: number; name: string}[]>>;

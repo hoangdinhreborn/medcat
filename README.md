@@ -39,6 +39,10 @@ Từ v3.0.17, bấm **Chọn 2–3 tệp** trong một công cụ. Các tệp d�
 - **02–04:** mở **Xem trước** của từng tệp rồi bấm **Ghi cả hàng đợi**. App chặn nếu trùng phiếu giữa các tệp hoặc còn dòng lỗi/chưa chọn đúng phiếu. Với CLS, dòng từ chối xét nghiệm vẫn cần xác nhận rõ vì có thể xóa kết quả cũ.
 - Nếu dừng, gặp lỗi ghi hoặc không xác minh được kết quả, app không chuyển sang tệp sau. Tệp đã bắt đầu ghi giữ tiến độ riêng; tệp chưa bắt đầu cần chọn và xem trước lại nếu đóng hàng đợi hoặc thoát app.
 
+### Theo dõi lô từ điện thoại
+
+Ở bản MedCat có tính năng **Điện thoại**, mở lô trên Windows rồi chọn **Điện thoại** để tạo QR ghép cặp. Trình duyệt Android/iOS qua VPN chỉ xem tiến độ, yêu cầu dừng hoặc yêu cầu chạy lô đã đối chiếu. Việc ghi vẫn phải xác nhận trên Windows. Xem [hướng dẫn thiết lập HTTPS nội bộ và ghép cặp](<docs/mobile-remote.md>).
+
 ### 01 · Tra cứu
 
 Bấm **Chi tiết** ở dòng khớp CCCD/CMND để xem các trường nghiệp vụ mà báo cáo Medinet trả về. Excel/CSV đưa mỗi trường vào cột riêng, giữ đúng mã cột nguồn; PDF có phụ lục chi tiết. Giá trị `null` hoặc trường không có ở dòng đó để trống. App không truy thêm hồ sơ, tải tệp đính kèm hay xuất dữ liệu phiên. Nếu lô có nhiều cột hoặc trường vượt giới hạn xử lý, app sẽ báo rõ. Lô cũ vẫn xem được bản tóm tắt; chạy tra cứu lại nếu cần lưu các trường mở rộng.

@@ -152,6 +152,51 @@ async fn completed(controller: &Controller) {
 }
 
 #[tokio::test]
+async fn mobile_queue_requires_all_reviews_tracks_files_and_cannot_escape_scope() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    let source = jobs.mobile_share(&ids[0]).unwrap();
+    let first_review = source.progress().unwrap();
+    assert_eq!(first_review.file_count, Some(2));
+    assert_eq!(first_review.file_index, Some(1));
+    assert_eq!(first_review.total, 2);
+    assert!(!first_review.can_request_start);
+    jobs.select_file_queue(&ids[1]).unwrap();
+    let second_review = source.progress().unwrap();
+    assert_eq!(second_review.file_index, Some(2));
+    assert!(second_review.can_request_start);
+    jobs.select_file_queue(&ids[0]).unwrap();
+    assert_eq!(source.progress().unwrap().revision, second_review.revision);
+    assert!(fake.writes.lock().unwrap().is_empty());
+
+    fake.hold.store(true, Ordering::Release);
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), fake.entered.notified())
+        .await
+        .unwrap();
+    let first = source.progress().unwrap();
+    assert_eq!(first.phase, "running");
+    assert_eq!(first.file_index, Some(1));
+    assert!(!first.can_request_start);
+    fake.hold.store(true, Ordering::Release);
+    fake.released.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), fake.entered.notified())
+        .await
+        .unwrap();
+    let second = source.progress().unwrap();
+    assert_eq!(second.file_index, Some(2));
+    assert_eq!(second.execution, first.execution);
+    assert_eq!(second.processed, 1);
+    assert!(source.stop(first.execution.as_deref().unwrap()));
+    fake.released.notify_one();
+    completed(&jobs).await;
+    assert_eq!(source.progress().unwrap().phase, "stopped");
+    assert!(jobs.mobile_share(&ids[0]).is_err());
+    jobs.clear_file_queue().unwrap();
+    assert!(source.progress().is_none());
+    assert!(!source.stop(first.execution.as_deref().unwrap()));
+}
+
+#[tokio::test]
 async fn requires_review_and_blocks_duplicate_write_target_across_legacy_samples() {
     let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 81, "m2")]);
     assert!(

@@ -21,6 +21,7 @@
         <button type="button" class="btn btn--ghost" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog">Buy me a coffee</button>
         <div class="account" id="account" hidden>
           <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
+          <button type="button" class="btn btn--ghost" id="mobile-open" aria-haspopup="dialog" aria-controls="mobile-dialog" hidden>Điện thoại</button>
           <button type="button" class="btn btn--ghost" id="history-toggle" aria-controls="history-view" aria-expanded="false">Lịch sử chạy</button>
           <button type="button" class="btn btn--ghost" id="signout">Đăng xuất</button>
         </div>
@@ -380,6 +381,35 @@
       <p>Việc tích ô không cấp thêm quyền, không thay cho căn cứ xử lý dữ liệu hoặc sự đồng ý của người bệnh khi pháp luật yêu cầu, và không miễn trách nhiệm vi phạm.</p>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--filled" id="policy-close" autofocus>Đóng</button></div>
+  </dialog>
+  <dialog id="mobile-dialog" class="modal-panel" aria-labelledby="mobile-title">
+    <h2 id="mobile-title">Điều khiển bằng điện thoại</h2>
+    <div class="modal-panel__body stack">
+      <p class="muted" id="mobile-scope"></p>
+      <form class="stack" id="mobile-setup">
+        <label class="field"><span>Địa chỉ HTTPS trong VPN</span><input type="url" class="input" id="mobile-origin" autocomplete="off" spellcheck="false" maxlength="250" placeholder="https://medcat.vpn.example" aria-describedby="mobile-origin-hint" required></label>
+        <p class="muted" id="mobile-origin-hint">Nhập địa chỉ do quản trị viên cấu hình. Chỉ dùng qua VPN nội bộ.</p>
+        <div class="actions"><button class="btn btn--outline" type="submit" id="mobile-enable">Tạo mã QR</button></div>
+      </form>
+      <div class="stack" id="mobile-pairing" hidden>
+        <p class="muted">Quét bằng camera trên điện thoại đang kết nối VPN. Mã chỉ dùng một lần và hết hạn sau 5 phút.</p>
+        <img id="mobile-qr" class="coffee-qr" width="240" height="240" alt="Mã QR ghép cặp điện thoại">
+      </div>
+      <div class="stack" id="mobile-approval" hidden>
+        <p>Chỉ chấp nhận nếu mã trên điện thoại khớp: <strong id="mobile-pair-check"></strong></p>
+        <div class="actions"><button class="btn btn--outline" type="button" id="mobile-approve">Mã khớp · Chấp nhận</button></div>
+      </div>
+      <div class="stack" id="mobile-request" hidden>
+        <p>Điện thoại yêu cầu chạy lô. Hãy xem lại lô và dùng nút ghi trên Windows nếu đồng ý.</p>
+        <div class="actions"><button class="btn btn--ghost" type="button" id="mobile-dismiss">Bỏ yêu cầu</button></div>
+      </div>
+      <p class="muted" id="mobile-status" role="status"></p>
+      <p class="notice" id="mobile-error" role="alert" hidden></p>
+    </div>
+    <div class="modal-footer--safety">
+      <button type="button" class="btn btn--ghost btn--risk" id="mobile-disable" hidden>Ngắt kết nối</button>
+      <button type="button" class="btn btn--filled" id="mobile-close" autofocus>Đóng</button>
+    </div>
   </dialog>
   <dialog id="safety-dialog" class="modal-panel" aria-labelledby="safety-title" aria-describedby="safety-text">
     <h2 id="safety-title"></h2>

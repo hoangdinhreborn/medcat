@@ -1,0 +1,191 @@
+# MedCat mobile companion, separate from the Windows write workflow.
+meta:
+  product: MedCat
+  screen: mobile-remote
+  source: hybrid
+  token_source: docs/design-token.json
+  viewport_min: 320
+  information_budget:
+    card_max_data_points: 4
+    table_max_columns: 6
+    form_max_fields_per_step: 4
+    overview_allow_full_crud: false
+    status_signaling: exception-only
+  palette_budget:
+    neutral: true
+    groups: [primary, warning, destroy]
+
+shell:
+  type: single-focus
+  scroll_owner: document
+  body_scroll: document
+  canvas_token: palette.neutral.white.100
+  safe_area: true
+  max_inline_size: 68rem
+  wide_from: 52rem
+
+regions:
+  header:
+    attachment: flow
+    layer: 0
+    scroll: none
+    padding: 16
+    gap: 8
+    zones:
+      identity:
+        direction: stack
+        gap: 4
+        children:
+          - {el: text, role: overline, value: MedCat}
+          - {el: text, role: h1, value: Theo dõi từ xa}
+          - {el: text, role: body-m, value: Theo dõi tiến độ xử lý trên máy Windows.}
+  main:
+    attachment: flow
+    layer: 1
+    scroll: none
+    padding: 16
+    gap: 16
+    areas:
+      narrow: [connection, progress, actions]
+      wide: ["connection progress", "actions progress"]
+    zones:
+      connection:
+        direction: stack
+        shape: outline
+        radius: xl
+        padding: 16
+        gap: 12
+        data_source: POST /api/pair once; GET /api/status
+        states:
+          loading: {type: skeleton, mirror: true, animation: pulse, delay_ms: 200, min_visible_ms: 350}
+          empty: {message: Quét mã QR mới trong MedCat trên máy Windows.}
+          error: {message: Kiểm tra VPN và MedCat trên máy Windows., retry: true}
+          pending: {message: Đối chiếu mã trên điện thoại với mã trên máy Windows rồi duyệt tại đó.}
+        children:
+          - {el: text, role: h2, value: Kết nối Windows}
+          - {el: status, bind: connection, aria: polite}
+          - {el: text, role: body-m, bind: connection.guidance}
+          - {el: text, role: h4, bind: pairCheck, visible_when: pending, purpose: visual-comparison-only}
+          - {el: button, shape: outline, intent: neutral, radius: lg, min_height: 44, label: Kiểm tra kết nối, action: fetch(status)}
+      progress:
+        direction: stack
+        shape: filled
+        radius: xl
+        padding: 16
+        gap: 16
+        data_source: GET /api/status.progress
+        states:
+          loading: {type: skeleton, mirror: true, animation: pulse, delay_ms: 200, min_visible_ms: 350}
+          empty: {message: Chưa có phiên xử lý.}
+          error: {message: Chưa thể cập nhật tiến độ., retry: connection}
+        children:
+          - {el: text, role: h2, value: Tiến độ xử lý}
+          - {el: text, role: h3, bind: progress.phase, aria: polite}
+          - {el: progress, bind: progress.processed / progress.total, aria: Số mục đã xử lý}
+          - {el: stat, label: Đã xử lý, bind: progress.processed / progress.total}
+          - {el: stat, label: Có lỗi, bind: progress.failed}
+          - {el: stat, label: Tệp hiện tại, bind: progress.fileIndex / progress.fileCount}
+      actions:
+        direction: stack
+        shape: outline
+        radius: xl
+        padding: 16
+        gap: 12
+        data_source: GET /api/status; POST action outcomes
+        states:
+          loading: {type: skeleton, mirror: true, animation: pulse, delay_ms: 200, min_visible_ms: 350}
+          empty: {message: Xác nhận ghi chỉ thực hiện trên máy Windows.}
+          error: {message: Chưa xác định được trạng thái trên máy Windows., retry: connection}
+        children:
+          - {el: text, role: h2, value: Điều khiển}
+          - {el: text, role: body-s, value: Yêu cầu bắt đầu không tự chạy tác vụ. Việc xác nhận ghi chỉ thực hiện trên máy Windows.}
+          - {el: button, label: Yêu cầu bắt đầu, shape: filled, intent: primary, radius: lg, min_height: 44, action: submit(/api/request-start)}
+          - {el: button, label: Yêu cầu dừng, shape: outline, intent: destroy, radius: lg, min_height: 44, action: open(overlays.confirm_stop)}
+          - {el: status, bind: action.outcome, aria: polite}
+
+overlays:
+  confirm_stop:
+    type: dialog
+    placement: center
+    safety_mode: true
+    layer: 4
+    scrim: true
+    max_width: 440
+    radius: xl
+    padding: 24
+    header:
+      el: text
+      role: h2
+      value: Yêu cầu dừng phiên này?
+    body:
+      el: text
+      role: body-m
+      value: MedCat sẽ dừng tại điểm an toàn. Các thay đổi đã ghi không được hoàn tác.
+    footer:
+      direction: row
+      justify: end
+      gap: 10
+      children:
+        - {el: button, label: Gửi yêu cầu dừng, shape: ghost, intent: destroy, radius: lg, min_height: 44, action: submit(/api/stop)}
+        - {el: button, label: Tiếp tục xử lý, shape: filled, intent: primary, radius: lg, min_height: 44, autofocus: true, action: close(overlays.confirm_stop)}
+
+windows_companion:
+  region: account-toolbar
+  trigger:
+    selector: '#mobile-open'
+    el: button
+    label: Điện thoại
+    shape: ghost
+    intent: neutral
+    action: open(#mobile-dialog)
+    aria: {haspopup: dialog, controls: mobile-dialog}
+    attention_when: pairing or start request awaits Windows operator
+  overlay:
+    selector: '#mobile-dialog'
+    type: dialog
+    placement: center
+    layer: 4
+    scrim: true
+    safety_mode: true
+    radius: xl
+    header: {el: text, role: h2, value: Điều khiển bằng điện thoại}
+    body:
+      direction: stack
+      gap: 12
+      data_source: desktop mobile remote state
+      states:
+        loading: {type: existing-desktop-state, disables_mutations: true}
+        empty: {message: Nhập địa chỉ HTTPS do quản trị viên cấu hình.}
+        error: {message: Không thể thiết lập hoặc cập nhật kết nối., from: '#mobile-error'}
+      children:
+        - {el: text, bind: '#mobile-scope'}
+        - {el: input, selector: '#mobile-origin', label: Địa chỉ HTTPS trong VPN, shape: outline, intent: neutral, action: edit(VPN origin)}
+        - {el: button, selector: '#mobile-enable', label: Tạo mã QR, shape: outline, intent: neutral, action: submit(VPN origin)}
+        - {el: image, selector: '#mobile-qr', size: 240, alt: Mã QR ghép cặp điện thoại, single_use: true, expires_minutes: 5}
+        - {el: text, bind: '#mobile-pair-check', purpose: visual-comparison-only}
+        - {el: button, selector: '#mobile-approve', label: Mã khớp · Chấp nhận, shape: outline, intent: neutral, action: approve(pairing locally)}
+        - {el: text, bind: '#mobile-request', purpose: review on Windows, implies_write_approval: false}
+        - {el: button, selector: '#mobile-dismiss', label: Bỏ yêu cầu, shape: ghost, intent: neutral, action: dismiss(start request)}
+        - {el: status, bind: '#mobile-status', aria: polite}
+        - {el: alert, bind: '#mobile-error', aria: assertive}
+    footer:
+      direction: row
+      justify: end
+      gap: 10
+      children:
+        - {el: button, selector: '#mobile-disable', label: Ngắt kết nối, shape: ghost, intent: destroy, action: revoke(pairing)}
+        - {el: button, selector: '#mobile-close', label: Đóng, shape: filled, intent: primary, autofocus: true, action: close(#mobile-dialog)}
+
+behavior:
+  polling: {foreground_only: true, single_flight: true, interval_ms: 2000, max_backoff_ms: 12000, timeout_ms: 7000, freshness_ms: 9000}
+  actions:
+    require_fresh_paired_status: true
+    automatic_post_retry: false
+    stop_execution: capture exact opaque execution when opening; revalidate before POST
+    stop_requested: HTTP success or stopping phase is not confirmation of stopping
+    stop_acknowledged: stopped phase only; no inference from disappearance or normal completion
+  privacy:
+    input: opaque QR fragment removed before parsing or network activity
+    local_persistence: none
+    request_cache: no-store
+    disallowed: [patient_data, filenames, server_message_html, write_approval, remote_assets]
