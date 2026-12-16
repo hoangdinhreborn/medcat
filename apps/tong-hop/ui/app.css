@@ -11,6 +11,8 @@
   --primary-mist: var(--palette-primary-100);
   --danger-mist: var(--palette-destroy-100);
   --danger-ink: var(--palette-destroy-900);
+  --warning-mist: var(--palette-warning-100);
+  --warning-ink: var(--palette-warning-900);
   --success-mist: var(--palette-success-100);
   --success-ink: var(--palette-success-900);
   --x4: var(--spacing-4);
@@ -226,7 +228,11 @@ progress::-moz-progress-bar { background: var(--primary); }
 .intake-table :is(th, td):first-child { width: 12%; }
 .compare-table { table-layout: fixed; overflow-wrap: anywhere; }
 .compare-table :is(th, td) { width: auto; }
+.preflight-badge { display: inline-block; padding-inline: var(--x8); padding-block: var(--x4); border-radius: var(--radius-sm); font-weight: 600; }
+.preflight-badge[data-severity='error'] { color: var(--danger-ink); background: var(--danger-mist); }
+.preflight-badge[data-severity='warning'] { color: var(--warning-ink); background: var(--warning-mist); }
 .preflight-issues { display: grid; gap: var(--x8); margin: 0; padding-inline-start: var(--x24); }
+.preflight-issue-region { min-width: 0; max-block-size: min(30dvh, 16rem); overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; overflow-wrap: anywhere; }
 #export-retry { justify-self: start; }
 .modal-panel::backdrop { background: color-mix(in srgb, var(--ink) 48%, transparent); }
 .modal-panel__body { margin-inline: -6px; padding-inline: 6px; margin-block: var(--x12) var(--x24); }

@@ -452,24 +452,69 @@ function previewInput(): PreviewInput {
   if (tool === 'cls') input.refuseBlanks = f.refuseBlanks;
   return input;
 }
-function showPreflight(report: Preflight, next?: () => void) {
-  const issues = dom('preflight-issues');
-  issues.replaceChildren(...report.issues.map(issue => {
+const preflightPageSize = 6;
+let preflightReport: Preflight | undefined;
+let preflightPage = 0;
+function preflightBadge(severity: 'error' | 'warning', label: string, active = true) {
+  const badge = document.createElement('span');
+  badge.className = 'preflight-badge';
+  if (active) badge.dataset.severity = severity;
+  text(badge, label);
+  return badge;
+}
+function drawPreflightPage() {
+  if (!preflightReport) return;
+  const sampled = preflightReport.issues;
+  const from = preflightPage * preflightPageSize;
+  const to = Math.min(from + preflightPageSize, sampled.length);
+  const region = dom('preflight-issue-region');
+  region.hidden = !sampled.length;
+  dom('preflight-issues').replaceChildren(...sampled.slice(from, to).map(issue => {
     const row = document.createElement('li');
     const where = issue.source === 'file' ? 'Tệp' : 'Danh sách dán';
-    text(row, `${issue.severity === 'error' ? 'Lỗi' : 'Lưu ý'} · ${where}${issue.line != null ? `, dòng ${issue.line}` : ''}: ${issue.message}`);
+    row.append(preflightBadge(issue.severity, issue.severity === 'error' ? 'Lỗi' : 'Lưu ý'), ` ${where}${issue.line != null ? `, dòng ${issue.line}` : ''}: ${issue.message}`);
     return row;
   }));
-  issues.hidden = !report.issues.length;
-  dom('preflight-more').hidden = !report.issuesTruncated;
-  const counts = `${number.format(report.validRows)}/${number.format(report.totalRows)} dòng hợp lệ · ${number.format(report.errorCount)} lỗi · ${number.format(report.warningCount)} lưu ý`;
-  text(dom('preflight-summary'), report.skippedRows ? `${counts} · ${number.format(report.skippedRows)} dòng ${tool === 'workplace' ? 'được bỏ qua' : 'trùng được bỏ qua'}` : counts);
+  region.scrollTop = 0;
+  const pages = dom('preflight-pages');
+  pages.hidden = sampled.length <= preflightPageSize;
+  text(dom('preflight-page-count'), `${number.format(from + 1)}–${number.format(to)} / ${number.format(sampled.length)} thông báo`);
+  withButton('preflight-prev', false, from === 0);
+  withButton('preflight-next', false, to === sampled.length);
+}
+function showPreflight(report: Preflight, next?: () => void) {
+  preflightReport = report;
+  preflightPage = 0;
+  drawPreflightPage();
+  const more = dom('preflight-more');
+  more.hidden = !report.issuesTruncated;
+  text(more, `Chỉ có chi tiết cho ${number.format(report.issues.length)} thông báo. Tổng số ở trên vẫn tính cả các thông báo không hiển thị.`);
+  const counts = `${number.format(report.validRows)}/${number.format(report.totalRows)} dòng hợp lệ`;
+  dom('preflight-summary').replaceChildren(
+    counts, ' · ', preflightBadge('error', `${number.format(report.errorCount)} lỗi`, report.errorCount > 0),
+    ' · ', preflightBadge('warning', `${number.format(report.warningCount)} lưu ý`, report.warningCount > 0),
+    report.skippedRows ? ` · ${number.format(report.skippedRows)} dòng ${tool === 'workplace' ? 'được bỏ qua' : 'trùng được bỏ qua'}` : '',
+  );
   continueAfterCheck = report.valid ? next : undefined;
   withButton('preflight-continue', !continueAfterCheck);
   if (!preflightDialog.open) preflightDialog.showModal();
 }
+function changePreflightPage(delta: number) {
+  if (!preflightReport) return;
+  const max = Math.max(0, Math.ceil(preflightReport.issues.length / preflightPageSize) - 1);
+  const next = Math.min(max, Math.max(0, preflightPage + delta));
+  if (next === preflightPage) return;
+  preflightPage = next;
+  drawPreflightPage();
+  if (next === 0) dom('preflight-next').focus();
+  else if (next === max) dom('preflight-prev').focus();
+}
+dom('preflight-prev').addEventListener('click', () => changePreflightPage(-1));
+dom('preflight-next').addEventListener('click', () => changePreflightPage(1));
 dom('preflight-close').addEventListener('click', () => preflightDialog.close());
-preflightDialog.addEventListener('close', () => { if (!preflightDialog.open) continueAfterCheck = undefined; });
+preflightDialog.addEventListener('close', () => {
+  if (!preflightDialog.open) { continueAfterCheck = undefined; preflightReport = undefined; }
+});
 dom('preflight-continue').addEventListener('click', () => {
   const next = continueAfterCheck;
   continueAfterCheck = undefined;

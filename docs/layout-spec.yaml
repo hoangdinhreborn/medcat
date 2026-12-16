@@ -152,7 +152,12 @@ overlays:
     triggers: [check_source, preview_with_issues]
     children:
       - { el: text, role: body-m, bind: preflight.summary }
-      - { el: list, shape: ghost, intent: neutral, bind: preflight.issues }
+      - { el: list, shape: ghost, intent: neutral, bind: preflight.issues_page, page_size: 6, overflow: scroll }
+      - { el: badge, shape: filled, intent: destroy, bind: preflight.error_label_and_count, when: errors_present }
+      - { el: badge, shape: filled, intent: warning, bind: preflight.warning_label_and_count, when: warnings_present }
+      - { el: text, role: body-m, bind: preflight.issue_range, when: multiple_issue_pages }
+      - { el: button, shape: outline, intent: neutral, action: previous_issue_page, when: multiple_issue_pages }
+      - { el: button, shape: outline, intent: neutral, action: next_issue_page, when: multiple_issue_pages }
       - { el: button, shape: ghost, intent: neutral, action: continue_when_valid }
       - { el: button, shape: filled, intent: primary, action: close, autofocus: true }
   lookup_details:

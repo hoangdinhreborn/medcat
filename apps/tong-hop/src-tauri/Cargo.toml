@@ -1,6 +1,6 @@
 [package]
 name = "medinet-tong-hop"
-version = "3.0.19"
+version = "3.0.20"
 description = "Medinet Tổng hợp cho Windows"
 edition = "2024"
 license = "Apache-2.0"

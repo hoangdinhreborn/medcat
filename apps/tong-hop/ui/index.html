@@ -270,8 +270,14 @@
     <h2 id="preflight-title">Kiểm tra dữ liệu</h2>
     <div class="modal-panel__body stack">
       <p id="preflight-summary" role="status"></p>
-      <ul id="preflight-issues" class="preflight-issues" hidden></ul>
-      <p id="preflight-more" class="muted" hidden>Còn thông báo khác. Sửa các lỗi bên trên rồi kiểm tra lại.</p>
+      <div id="preflight-issue-region" class="preflight-issue-region" role="region" aria-label="Chi tiết kiểm tra dữ liệu" tabindex="0" hidden>
+        <ul id="preflight-issues" class="preflight-issues"></ul>
+      </div>
+      <div id="preflight-pages" class="pagination" hidden>
+        <p id="preflight-page-count" class="muted" aria-live="polite"></p>
+        <div class="actions"><button type="button" class="btn btn--outline" id="preflight-prev" aria-controls="preflight-issues">Trước</button><button type="button" class="btn btn--outline" id="preflight-next" aria-controls="preflight-issues">Sau</button></div>
+      </div>
+      <p id="preflight-more" class="muted" hidden></p>
       <p class="muted">Phần kiểm tra này chạy trên máy bạn, chưa truy vấn hay ghi vào Medinet.</p>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="preflight-continue" hidden>Tiếp tục đối chiếu</button><button type="button" class="btn btn--filled" id="preflight-close" autofocus>Đóng</button></div>
