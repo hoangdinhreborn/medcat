@@ -4,7 +4,7 @@
 
 # MedCat
 
-Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet.<br>**MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** ưu tiên Tampermonkey để dùng ngay trên phiếu Medinet.
+Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet.<br>**MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** là userscript Tampermonkey dùng ngay trên phiếu Medinet.
 
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
@@ -16,9 +16,7 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
 | **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat mới nhất](https://github.com/hoangdinhreborn/medcat/releases/latest) |
-| **Medinet Điền nhanh · Tampermonkey** | Hướng phát triển chính cho thao tác ngay trên phiếu Medinet. | [Cài từ Gist](https://gist.github.com/hoangdinhreborn/32dc3479d83b93af88bafe23f5c91363/raw/medinet-dien-nhanh.user.js) · [Mã nguồn](<medinet-dien-nhanh.user.js>) |
-| **Medinet Điền nhanh · Chrome/Edge** | Bản tiện ích thử nghiệm; điền một ô đã đối chiếu, không tự lưu. | [Hướng dẫn cài thử và đóng ZIP](<browser/medinet-quick-fill/README.md>) |
-| **Medinet Điền nhanh · Electron** | Bản desktop riêng đã phát hành trước đây. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
+| **Medinet Điền nhanh · Tampermonkey** | Điền nhanh ngay trên phiếu Medinet, không tự lưu. | [Cài từ Gist](https://gist.github.com/hoangdinhreborn/32dc3479d83b93af88bafe23f5c91363/raw/medinet-dien-nhanh.user.js) · [Mã nguồn](<medinet-dien-nhanh.user.js>) |
 
 ### Đồng bộ Tampermonkey lên Gist
 
@@ -93,10 +91,10 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 ## Phát triển và phát hành
 
 - **MedCat:** [giao diện](<apps/tong-hop/ui/index.html>) · [IPC Tauri](<apps/tong-hop/src-tauri/src/desktop.rs>) · [nghiệp vụ Rust](<apps/tong-hop/src-tauri/src/domain/mod.rs>) · [lưu lô và DPAPI](<apps/tong-hop/src-tauri/src/store.rs>).
-- **Điền nhanh:** [ứng dụng Electron](<desktop/fill/main.cjs>).
+- **Điền nhanh:** [userscript Tampermonkey](<medinet-dien-nhanh.user.js>).
 - **Thiết kế:** [token](<docs/design-token.json>) · [bố cục](<docs/layout-spec.yaml>) · [bảng màu](<docs/design_systems/color_palette.svg>) · [kiểu chữ](<docs/design_systems/typography.svg>).
 
-[Workflow Windows x64](<.github/workflows/windows.yml>) tự kiểm thử và đóng gói hai ứng dụng khi có commit lên `main`. Artifacts trên Actions được giữ 14 ngày; tải `.exe` trực tiếp tại Releases. Tag `medcat-v*` hoặc `dien-nhanh-v*` chỉ phát hành ứng dụng tương ứng. MedCat dùng bộ cài NSIS theo người dùng Windows. Trước khi phát hành, quản trị viên cần thiết lập [khóa ký và quy trình updater](<docs/tauri-updater-release.md>). Nếu phát hành MedCat, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
+[Workflow Windows x64](<.github/workflows/windows.yml>) kiểm thử và đóng gói MedCat trên `main`. Artifacts trên Actions được giữ 14 ngày; tag `medcat-v*` phát hành bộ cài `.exe` tại Releases. MedCat dùng bộ cài NSIS theo người dùng Windows. Trước khi phát hành, quản trị viên cần thiết lập [khóa ký và quy trình updater](<docs/tauri-updater-release.md>). Nếu phát hành MedCat, cập nhật ghi chú trong thư mục `release-notes/` theo tag, ví dụ [ghi chú v3.0.1](<release-notes/tong-hop-v3.0.1.md>).
 
 <details>
 <summary>Các lệnh chạy từ mã nguồn</summary>
@@ -107,9 +105,7 @@ Cần Node.js, Rust Windows x64 (MSVC với Windows SDK hoặc GNU với GCC Win
 npm ci
 npm run test:desktop       # Kiểm thử ngoại tuyến
 npm start                  # Chạy MedCat
-npm run start:fill         # Chạy Điền nhanh
 npm run package:windows    # Đóng gói MedCat trên máy nếu cần
-npm run package:fill       # Đóng gói Điền nhanh trên máy nếu cần
 ```
 
 </details>
