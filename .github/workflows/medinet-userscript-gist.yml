@@ -1,0 +1,60 @@
+name: Publish Medinet userscript to Gist
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - medinet-dien-nhanh.user.js
+      - .github/workflows/medinet-userscript-gist.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: medinet-userscript-gist
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'hoangdinhreborn/medcat' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Check userscript
+        run: node --check medinet-dien-nhanh.user.js
+
+      - name: Update and verify the Gist
+        shell: bash
+        env:
+          GIST_TOKEN: ${{ secrets.MEDINET_GIST_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GIST_TOKEN" ]]; then
+            echo '::error::Missing repository secret MEDINET_GIST_TOKEN (requires a classic PAT with the gist scope).'
+            exit 1
+          fi
+
+          file=medinet-dien-nhanh.user.js
+          response="$RUNNER_TEMP/medinet-gist-response.json"
+          jq -n --arg file "$file" --rawfile content "$file" \
+            '{files: {($file): {content: $content}}}' |
+            curl --silent --show-error --fail --max-time 60 \
+              --request PATCH \
+              --header "Authorization: Bearer $GIST_TOKEN" \
+              --header 'Accept: application/vnd.github+json' \
+              --header 'Content-Type: application/json' \
+              --header 'X-GitHub-Api-Version: 2022-11-28' \
+              --data-binary @- --output "$response" \
+              'https://api.github.com/gists/32dc3479d83b93af88bafe23f5c91363'
+
+          if ! jq -e -j --arg file "$file" '.files[$file].content | strings' "$response" | cmp -s "$file" -; then
+            echo '::error::GitHub did not return the expected userscript content.'
+            exit 1
+          fi
+          echo 'Gist userscript matches the checked-out file.'

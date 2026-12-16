@@ -16,9 +16,15 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
 | **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat mới nhất](https://github.com/hoangdinhreborn/medcat/releases/latest) |
-| **Medinet Điền nhanh · Tampermonkey** | Hướng phát triển chính cho thao tác ngay trên phiếu Medinet. | [Mã userscript](<medinet-dien-nhanh.user.js>) |
+| **Medinet Điền nhanh · Tampermonkey** | Hướng phát triển chính cho thao tác ngay trên phiếu Medinet. | [Cài từ Gist](https://gist.github.com/hoangdinhreborn/32dc3479d83b93af88bafe23f5c91363/raw/medinet-dien-nhanh.user.js) · [Mã nguồn](<medinet-dien-nhanh.user.js>) |
 | **Medinet Điền nhanh · Chrome/Edge** | Bản tiện ích thử nghiệm; điền một ô đã đối chiếu, không tự lưu. | [Hướng dẫn cài thử và đóng ZIP](<browser/medinet-quick-fill/README.md>) |
 | **Medinet Điền nhanh · Electron** | Bản desktop riêng đã phát hành trước đây. | [Điền nhanh v1.0.0](https://github.com/hoangdinhreborn/medcat/releases/tag/dien-nhanh-v1.0.0) |
+
+### Đồng bộ Tampermonkey lên Gist
+
+[Workflow đồng bộ Gist](<.github/workflows/medinet-userscript-gist.yml>) chạy khi mã userscript thay đổi trên `main`. Trong repository, vào **Settings → Secrets and variables → Actions** và tạo repository secret **`MEDINET_GIST_TOKEN`**. Dùng personal access token **classic** của tài khoản sở hữu Gist, chỉ chọn quyền **`gist`**. Không dùng `GITHUB_TOKEN`.
+
+Sau khi thêm secret, vào **Actions → Publish Medinet userscript to Gist → Run workflow** trên nhánh `main` để đồng bộ ngay. Tăng `@version` mỗi lần phát hành để Tampermonkey nhận bản mới.
 
 ## Bắt đầu với MedCat
 
