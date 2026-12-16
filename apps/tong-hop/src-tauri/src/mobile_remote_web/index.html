@@ -28,7 +28,19 @@
             <p id="pair-comparison" class="pair-comparison" hidden>Mã đối chiếu <strong id="pair-check"></strong></p>
           </div>
         </div>
-        <button type="button" class="btn btn--outline" id="refresh" disabled>Kiểm tra kết nối</button>
+        <form class="pair-form" id="pair-form" method="post" autocomplete="off" hidden>
+          <label for="manual-code">Mã ghép cặp từ Windows</label>
+          <input type="text" id="manual-code" class="input" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-required="true" aria-describedby="manual-code-hint pair-feedback">
+          <p class="detail pair-hint" id="manual-code-hint">Nhập 12 ký tự (0–9, A–F). Có thể dùng dấu cách hoặc dấu gạch ngang.</p>
+          <button type="submit" class="btn btn--filled" id="pair-submit" disabled>Gửi mã ghép cặp</button>
+        </form>
+        <div>
+          <p id="pair-feedback" class="detail pair-feedback" role="status"></p>
+          <div class="connection-buttons">
+            <button type="button" class="btn btn--outline" id="refresh" disabled>Kiểm tra kết nối</button>
+            <button type="button" class="btn btn--outline" id="access-reload" hidden>Tải lại để đăng nhập</button>
+          </div>
+        </div>
       </section>
 
       <section class="panel panel--filled progress-panel" aria-labelledby="progress-title" aria-busy="true" id="progress-panel">

@@ -37,7 +37,12 @@ document.addEventListener("DOMContentLoaded", () => {
     connectionDetail: get("connection-detail"),
     pairComparison: get("pair-comparison"),
     pairCheck: get("pair-check"),
+    pairForm: get("pair-form"),
+    manualCode: get("manual-code"),
+    pairSubmit: get("pair-submit"),
+    pairFeedback: get("pair-feedback"),
     refresh: get("refresh"),
+    accessReload: get("access-reload"),
     progress: get("progress-panel"),
     phase: get("phase"),
     phaseDetail: get("phase-detail"),
@@ -57,6 +62,10 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   let connection = "checking";
   let pairContext = "none";
+  let manualAvailable = false;
+  let pairing = false;
+  let pairFeedback = "";
+  let invalidCode = false;
   let everPaired = false;
   let snapshot = null;
   let freshAt = 0;
@@ -64,7 +73,6 @@ document.addEventListener("DOMContentLoaded", () => {
   let failures = 0;
   let timer;
   let pollOperation = null;
-  let lastPollStarted = -Infinity;
   let queuedRefresh = false;
   let bootstrapping = true;
   let showData = false;
@@ -108,7 +116,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const timeout = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const options = {
-        credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "error",
+        credentials: "same-origin", mode: "same-origin", cache: "no-store", redirect: "manual",
         // Suppress Referer without allowing Fetch to serialize the POST Origin as null.
         referrer: "", referrerPolicy: "strict-origin", signal: controller.signal,
         headers: { Accept: "application/json" },
@@ -119,7 +127,20 @@ document.addEventListener("DOMContentLoaded", () => {
         options.body = JSON.stringify(body);
       }
       const response = await fetch(path, options);
-      return { status: response.status, ok: response.ok, data: readJson && response.ok ? await response.json() : null };
+      const { status } = response;
+      // A Fetch redirect must never forward a credential. Access login only
+      // runs as a user-initiated top-level navigation, on the configured host.
+      if (response.type === "opaqueredirect" || response.redirected || (status >= 300 && status < 400)) {
+        return { status, ok: false, issue: "access" };
+      }
+      if (status === 429) return { status, ok: false, issue: "limited" };
+      if (status === 503) return { status, ok: false, issue: "unavailable" };
+      // The local API does not return HTML; a proxy may show an Access page
+      // directly rather than redirecting to it.
+      if (/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) {
+        return { status, ok: false, issue: "access" };
+      }
+      return { status, ok: response.ok, data: readJson && response.ok ? await response.json() : null };
     } finally {
       window.clearTimeout(timeout);
     }
@@ -146,17 +167,25 @@ document.addEventListener("DOMContentLoaded", () => {
     if (ui.dialog.open) ui.dialog.close();
   }
 
+  const terminal = () => ["unpaired", "expired", "revoked", "pairUnknown"].includes(connection);
+  function canPair() {
+    return showData && manualAvailable && terminal() && foreground() && online() && !pairing && !pollOperation;
+  }
+
   function render() {
     const connectionCopy = {
       checking: ["Đang kiểm tra kết nối", "Đang tìm MedCat trên máy Windows.", "·", "neutral"],
       paired: ["Đã kết nối", "Trang này không hiển thị tên tệp hay thông tin người bệnh.", "✓", "neutral"],
-      pending: ["Chờ duyệt ghép nối", "Chỉ duyệt trên Windows nếu mã đối chiếu ở hai thiết bị trùng nhau.", "…", "warning"],
-      pendingNoCheck: ["Chờ mã đối chiếu", "Chưa có mã trên điện thoại. Đừng duyệt ghép nối trên Windows lúc này.", "…", "warning"],
-      unpaired: ["Chưa ghép nối", "Mở tính năng theo dõi từ xa trong MedCat trên máy Windows rồi quét mã QR.", "i", "neutral"],
-      expired: ["Không ghép nối được", "Yêu cầu đã bị từ chối hoặc mã QR không còn hiệu lực. Hãy quét mã mới.", "!", "warning"],
-      revoked: ["Phiên kết nối đã kết thúc", "Quyền truy cập không còn hiệu lực. Hãy quét mã QR mới trên máy Windows.", "!", "warning"],
-      pairUnknown: ["Chưa xác nhận ghép nối", "Kiểm tra VPN và MedCat trên Windows. Nếu chưa có kết nối, hãy quét mã QR mới.", "!", "warning"],
-      offline: ["Mất kết nối với MedCat", "Kiểm tra kết nối VPN và đảm bảo MedCat đang mở trên máy Windows.", "!", "destroy"],
+      pending: ["Chờ duyệt ghép cặp", "Chỉ duyệt trên Windows nếu mã đối chiếu ở hai thiết bị trùng nhau.", "…", "warning"],
+      pendingNoCheck: ["Chờ mã đối chiếu", "Chưa có mã trên điện thoại. Đừng duyệt ghép cặp trên Windows lúc này.", "…", "warning"],
+      unpaired: ["Chưa ghép cặp", "Quét mã QR hoặc nhập mã ghép cặp từ MedCat trên máy Windows.", "i", "neutral"],
+      expired: ["Không ghép cặp được", "Mã ghép cặp hết hiệu lực hoặc yêu cầu đã bị từ chối. Hãy lấy mã mới trên Windows.", "!", "warning"],
+      revoked: ["Phiên kết nối đã kết thúc", "Quyền truy cập không còn hiệu lực. Hãy lấy mã mới trên Windows để ghép cặp lại.", "!", "warning"],
+      pairUnknown: ["Chưa xác nhận ghép cặp", "Kiểm tra trên Windows. Nếu cần ghép cặp lại, hãy lấy mã mới.", "!", "warning"],
+      access: ["Kiểm tra đăng nhập", "Nếu địa chỉ HTTPS được bảo vệ bằng Access, hãy tải lại trang và đăng nhập bằng tài khoản được cấp quyền.", "!", "warning"],
+      limited: ["Tạm giới hạn kết nối", "Vui lòng đợi một lát rồi kiểm tra lại kết nối.", "!", "warning"],
+      unavailable: ["MedCat tạm thời chưa sẵn sàng", "Kiểm tra MedCat trên Windows rồi thử kiểm tra kết nối lại.", "!", "warning"],
+      offline: ["Mất kết nối với MedCat", "Kiểm tra mạng và MedCat trên Windows. Nếu dùng VPN, hãy kiểm tra VPN; nếu dùng HTTPS có bảo vệ, hãy mở đúng địa chỉ được cấp.", "!", "destroy"],
     };
     const pairCheck = connection === "pending" ? snapshot?.pairCheck ?? "" : "";
     const [label, detail, mark, tone] = connectionCopy[connection === "pending" && !pairCheck ? "pendingNoCheck" : connection];
@@ -166,7 +195,14 @@ document.addEventListener("DOMContentLoaded", () => {
     ui.connection.dataset.tone = tone;
     setText(ui.pairCheck, pairCheck);
     ui.pairComparison.hidden = !pairCheck;
-    ui.refresh.disabled = !showData || !foreground() || !online() || Boolean(currentAction);
+    ui.pairForm.hidden = !showData || !manualAvailable;
+    ui.manualCode.disabled = ui.pairSubmit.disabled = !canPair();
+    if (invalidCode) ui.manualCode.setAttribute("aria-invalid", "true");
+    else ui.manualCode.removeAttribute("aria-invalid");
+    setText(ui.pairFeedback, showData ? pairing ? "Đang gửi mã ghép cặp…" : pairFeedback : "");
+    ui.refresh.disabled = !showData || !foreground() || !online() || Boolean(currentAction) || pairing || Boolean(pollOperation);
+    ui.accessReload.hidden = !showData || connection !== "access";
+    ui.accessReload.disabled = !foreground() || !online() || pairing || Boolean(pollOperation);
 
     const p = connection === "paired" ? snapshot?.progress : null;
     const recognized = p ? phases.get(p.phase) : null;
@@ -223,12 +259,13 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function losePair() {
-    invalidate(everPaired ? "revoked" : pairContext === "uncertain" ? "pairUnknown" :
-      pairContext === "none" ? "unpaired" : "expired");
+    manualAvailable = true;
+    if (pairContext === "submitted" || pairContext === "pending") pairFeedback = "";
     startRequest = null;
     stopRequest = null;
     notice = "";
-    render();
+    invalidate(pairContext === "uncertain" ? "pairUnknown" : pairContext !== "none" ? "expired" :
+      everPaired ? "revoked" : "unpaired");
   }
 
   function acceptStatus(data) {
@@ -236,6 +273,10 @@ document.addEventListener("DOMContentLoaded", () => {
       losePair();
       return;
     }
+    manualAvailable = false;
+    ui.manualCode.value = "";
+    invalidCode = false;
+    pairFeedback = "";
     snapshot = data;
     freshAt = performance.now();
     if (data.pendingApproval) {
@@ -270,25 +311,29 @@ document.addEventListener("DOMContentLoaded", () => {
     render();
   }
 
-  const terminal = () => ["unpaired", "expired", "revoked", "pairUnknown"].includes(connection);
   const clearTimer = () => window.clearTimeout(timer);
-  function schedulePoll(delay = POLL_MS) {
+  function schedulePoll(delay = POLL_MS, force = false) {
     clearTimer();
-    if (!bootstrapping && !currentAction && !terminal() && foreground() && online()) {
+    if (!bootstrapping && !currentAction && !pairing && (force || (!terminal() && connection !== "access")) &&
+        foreground() && online()) {
       timer = window.setTimeout(poll, delay);
     }
   }
 
   async function poll() {
     clearTimer();
-    if (!foreground() || !online() || currentAction) return;
+    if (!foreground() || !online() || currentAction || pairing) return;
     if (pollOperation) return pollOperation;
-    lastPollStarted = performance.now();
     const generation = statusGeneration;
     pollOperation = (async () => {
       try {
         const result = await request("/api/status", undefined, true);
         if (generation !== statusGeneration) return;
+        if (result.issue) {
+          failures += 1;
+          invalidate(result.issue);
+          return;
+        }
         if (result.status === 401) losePair();
         else if (result.ok) acceptStatus(readStatus(result.data));
         else throw new Error();
@@ -300,13 +345,15 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
     })();
+    render();
     try {
       await pollOperation;
     } finally {
       pollOperation = null;
-      const delay = queuedRefresh ? 0 : Math.min(BACKOFF_MAX_MS, POLL_MS * 2 ** Math.min(failures, 3));
+      const force = queuedRefresh;
       queuedRefresh = false;
-      schedulePoll(delay);
+      render();
+      schedulePoll(force ? 0 : Math.min(BACKOFF_MAX_MS, POLL_MS * 2 ** Math.min(failures, 3)), force);
     }
   }
 
@@ -316,6 +363,44 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     void poll();
+  }
+
+  async function pairOnce(code) {
+    pairing = true;
+    pairFeedback = "";
+    clearTimer();
+    invalidate("checking");
+    let issue;
+    try {
+      const result = await request("/api/pair", { code });
+      issue = result.issue;
+      if (result.ok && result.status === 204) {
+        pairContext = "submitted";
+        pairFeedback = "Đã gửi mã. Đang kiểm tra trạng thái ghép cặp…";
+      } else if (issue === "limited") {
+        pairContext = "none";
+        pairFeedback = "Đã gửi quá nhiều lần. Hãy đợi một lát; mã không được tự gửi lại.";
+      } else if (issue === "access") {
+        pairContext = "uncertain";
+        pairFeedback = "Mã không được tự gửi lại sau khi đăng nhập.";
+      } else if (!issue && (result.status === 400 || result.status === 401)) {
+        pairContext = "rejected";
+        pairFeedback = "MedCat không chấp nhận mã này. Hãy lấy mã mới trên Windows.";
+      } else {
+        issue ??= "offline";
+        pairContext = "uncertain";
+        pairFeedback = "Chưa xác nhận MedCat đã nhận mã. Hãy kiểm tra trên Windows; mã không được tự gửi lại.";
+      }
+    } catch {
+      issue = "offline";
+      pairContext = "uncertain";
+      pairFeedback = "Chưa xác nhận MedCat đã nhận mã. Hãy kiểm tra trên Windows; mã không được tự gửi lại.";
+    } finally {
+      pairing = false;
+      if (issue) invalidate(issue);
+      else render();
+    }
+    return issue;
   }
 
   async function sendAction(kind, execution) {
@@ -336,7 +421,16 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const result = await request(kind === "start" ? "/api/request-start" : "/api/stop",
           kind === "start" ? {} : { execution });
-        if (result.status === 401) {
+        if (result.issue) {
+          if (result.issue === "limited") {
+            notice = "MedCat chưa tiếp nhận yêu cầu. Hãy đợi một lát rồi kiểm tra lại.";
+          } else {
+            notice = "Chưa xác nhận được MedCat đã nhận yêu cầu. Hãy kiểm tra trên Windows; yêu cầu không được tự gửi lại.";
+            if (kind === "start") startRequest = { execution: attempt, sawPending: false };
+            else stopRequest = { execution: attempt, uncertain: true };
+          }
+          invalidate(result.issue);
+        } else if (result.status === 401) {
           losePair();
         } else if (result.ok) {
           if (kind === "start") {
@@ -366,8 +460,30 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  ui.refresh.addEventListener("click", () => {
-    if (!pollOperation && performance.now() - lastPollStarted >= POLL_MS) refreshNow();
+  ui.refresh.addEventListener("click", refreshNow);
+  ui.accessReload.addEventListener("click", () => window.location.reload());
+  ui.manualCode.addEventListener("input", () => {
+    if (!invalidCode) return;
+    invalidCode = false;
+    pairFeedback = "";
+    render();
+  });
+  ui.pairForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const code = ui.manualCode.value.replace(/[ -]/g, "");
+    ui.manualCode.value = "";
+    if (!canPair()) return;
+    if (code.length !== 12 || /[^0-9A-Fa-f]/.test(code)) {
+      invalidCode = true;
+      pairFeedback = "Mã phải có đúng 12 ký tự từ 0–9 hoặc A–F. Hãy nhập lại mã từ Windows.";
+      render();
+      ui.manualCode.focus();
+      return;
+    }
+    invalidCode = false;
+    void pairOnce(code.toUpperCase()).then((issue) => {
+      if (issue !== "access") refreshNow();
+    });
   });
   ui.start.addEventListener("click", () => void sendAction("start"));
   ui.stop.addEventListener("click", () => {
@@ -388,7 +504,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function suspend() {
     clearTimer();
     queuedRefresh = false;
-    invalidate(terminal() ? connection : online() ? "checking" : "offline");
+    invalidate(!online() ? "offline" : connection === "paired" || connection === "pending" ? "checking" : connection);
   }
   function resume() {
     if (!bootstrapping && foreground() && online()) refreshNow();
@@ -396,7 +512,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", () => { if (foreground()) resume(); else suspend(); });
   window.addEventListener("offline", suspend);
   window.addEventListener("online", resume);
-  window.addEventListener("pagehide", suspend);
+  window.addEventListener("pagehide", () => {
+    ui.manualCode.value = "";
+    suspend();
+  });
   window.addEventListener("pageshow", (event) => { if (event.persisted) resume(); });
 
   const skeletonTimer = window.setTimeout(() => {
@@ -408,17 +527,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const code = pairCode;
       pairCode = null;
       if (code && online() && foreground()) {
-        try {
-          const result = await request("/api/pair", { code });
-          pairContext = result.ok ? "submitted" : result.status < 500 ? "rejected" : "uncertain";
-        } catch {
-          pairContext = "uncertain";
-        }
+        await pairOnce(code);
       } else {
-        pairContext = code ? "uncertain" : "rejected";
+        pairContext = "rejected";
+        pairFeedback = "Chưa gửi mã QR. Hãy lấy mã mới trên Windows rồi ghép cặp lại.";
       }
     }
-    if (foreground() && online()) await poll();
+    if (foreground() && online() && connection !== "access") await poll();
     else if (!online()) invalidate("offline");
     window.clearTimeout(skeletonTimer);
     if (skeletonSince !== null) {

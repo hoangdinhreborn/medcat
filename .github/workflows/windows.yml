@@ -81,9 +81,12 @@ jobs:
           MEDINET_PUBLISH_UPDATER: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && '1' || '0' }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && vars.TAURI_UPDATER_PUBLIC_KEY || '' }}
         run: npm run package:windows
-      - name: Kiểm thử giao diện ghép cặp trên Windows
+      - name: Kiểm thử giao diện ghép cặp Windows và điện thoại
         if: matrix.app == 'tong-hop'
-        run: node scripts/test-mobile-remote-ui.mjs
+        run: |
+          node scripts/test-mobile-remote-ui.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test apps/tong-hop/src-tauri/src/mobile_remote_web/pairing.test.cjs
       - name: Kiểm thử Điền nhanh
         if: matrix.app == 'dien-nhanh'
         run: node scripts/run-electron.cjs desktop/fill/smoke.cjs

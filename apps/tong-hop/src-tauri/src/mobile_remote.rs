@@ -1,7 +1,8 @@
 //! Off-by-default MedCat mobile remote. The HTTP backend is IPv4 loopback only;
-//! the IT-managed private HTTPS proxy must preserve Host and overwrite
+//! the IT-managed HTTPS proxy must preserve Host and overwrite
 //! X-Forwarded-Proto. Neither header authenticates a caller: the proxy must
-//! never expose this backend over HTTP or to untrusted networks.
+//! require private network access or authenticate callers (e.g. through
+//! Cloudflare Access) before forwarding. Never expose this backend directly.
 
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
@@ -35,7 +36,10 @@ const SESSION_TTL: Duration = Duration::from_secs(8 * 60 * 60);
 const MAX_CONNECTIONS: usize = 24;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
+// An authenticated proxy may forward an assertion as well as browser cookies.
+const HTTP_BUFFER_LIMIT: usize = 32 * 1024;
 const BODY_LIMIT: usize = 512;
+const MANUAL_CODE_LEN: usize = 12;
 const COOKIE: &str = "__Host-MedCatRemote";
 const INDEX: &str = include_str!("mobile_remote_web/index.html");
 const STYLE: &str = include_str!("mobile_remote_web/style.css");
@@ -71,6 +75,10 @@ pub(crate) struct DesktopState {
     #[serde(skip)]
     #[allow(dead_code)] // Internal only; the desktop renderer uses the QR.
     pub(crate) pair_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pair_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pair_origin: Option<String>,
     pub(crate) qr_svg: Option<String>,
     pub(crate) pair_pending: bool,
     pub(crate) paired: bool,
@@ -97,7 +105,7 @@ struct ProxyOrigin {
 
 impl ProxyOrigin {
     fn parse(raw: &str) -> Result<Self, &'static str> {
-        let invalid = "Nhập đúng địa chỉ gốc HTTPS của VPN, không kèm đường dẫn hoặc dấu / ở cuối.";
+        let invalid = "Nhập địa chỉ gốc HTTPS nội bộ hoặc qua Cloudflare Access, không kèm đường dẫn hay dấu / ở cuối.";
         if raw.len() > 300 {
             return Err(invalid);
         }
@@ -143,10 +151,29 @@ fn single_header(
 }
 
 struct Grant {
-    code: String,
+    qr_token: String,
+    manual_code: String,
     url: String,
     qr: String,
     expires: Instant,
+}
+
+impl Grant {
+    fn accepts(&self, code: &str) -> bool {
+        secret_eq(code, &self.qr_token)
+            || normalize_manual_code(code).is_some_and(|normalized| {
+                bool::from(normalized.as_slice().ct_eq(self.manual_code.as_bytes()))
+            })
+    }
+
+    fn display_code(&self) -> String {
+        format!(
+            "{}-{}-{}",
+            &self.manual_code[..4],
+            &self.manual_code[4..8],
+            &self.manual_code[8..],
+        )
+    }
 }
 
 struct Browser {
@@ -210,6 +237,8 @@ impl Enabled {
         DesktopState {
             enabled: true,
             pair_url: self.grant.as_ref().map(|grant| grant.url.clone()),
+            pair_code: self.grant.as_ref().map(Grant::display_code),
+            pair_origin: self.grant.as_ref().map(|_| self.proxy.url.clone()),
             qr_svg: self.grant.as_ref().map(|grant| grant.qr.clone()),
             pair_pending: pending.is_some(),
             paired: pending.is_none() && self.browser.is_some(),
@@ -348,8 +377,9 @@ impl MobileRemote {
     ) -> Result<DesktopState, &'static str> {
         let proxy = ProxyOrigin::parse(origin)?;
         let generation = self.shared.lock().unwrap().generation;
-        let code = random_secret();
-        let url = format!("{}/#pair={code}", proxy.url);
+        let qr_token = random_secret();
+        let manual_code = random_manual_code();
+        let url = format!("{}/#pair={qr_token}", proxy.url);
         let qr = QrCode::new(&url)
             .map_err(|_| "Không tạo được mã QR ghép nối.")?
             .render::<svg::Color>()
@@ -396,7 +426,8 @@ impl MobileRemote {
             proxy,
             source,
             grant: Some(Grant {
-                code,
+                qr_token,
+                manual_code,
                 url,
                 qr,
                 expires: now + PAIR_TTL,
@@ -479,6 +510,28 @@ fn random_secret() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
+fn random_manual_code() -> String {
+    // The first 48 bits of a v4 UUID are random; the version and variant
+    // bits are later in the UUID and are not part of the manual code.
+    format!("{:012X}", Uuid::new_v4().as_u128() >> 80)
+}
+
+fn normalize_manual_code(code: &str) -> Option<[u8; MANUAL_CODE_LEN]> {
+    let mut normalized = [0; MANUAL_CODE_LEN];
+    let mut len = 0;
+    for byte in code.bytes() {
+        match byte {
+            b' ' | b'\t'..=b'\r' | b'-' => continue,
+            b'0'..=b'9' | b'A'..=b'F' | b'a'..=b'f' if len < normalized.len() => {
+                normalized[len] = byte.to_ascii_uppercase();
+                len += 1;
+            }
+            _ => return None,
+        }
+    }
+    (len == normalized.len()).then_some(normalized)
+}
+
 fn secret_eq(candidate: &str, expected: &str) -> bool {
     candidate.as_bytes().ct_eq(expected.as_bytes()).into()
 }
@@ -529,7 +582,7 @@ async fn run(listener: TcpListener, shared: Shared) {
                         .timer(TokioTimer::new())
                         .header_read_timeout(HEADER_TIMEOUT)
                         .max_headers(48)
-                        .max_buf_size(8192);
+                        .max_buf_size(HTTP_BUFFER_LIMIT);
                     let connection = http.serve_connection(TokioIo::new(socket), service_fn(move |request| {
                         router.clone().oneshot(request)
                     }));
@@ -662,7 +715,7 @@ async fn pair(
     if !enabled
         .grant
         .as_ref()
-        .is_some_and(|grant| secret_eq(&data.code, &grant.code))
+        .is_some_and(|grant| grant.accepts(&data.code))
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -765,6 +818,8 @@ mod tests {
     const HOST: &str = "medcat.test:8443";
     const ORIGIN: &str = "https://medcat.test:8443";
     const CODE: &str = "mock-grant";
+    const MANUAL_CODE: &str = "ABCD1234EF90";
+    const DISPLAY_CODE: &str = "ABCD-1234-EF90";
 
     struct Source {
         current: Mutex<Option<RemoteProgress>>,
@@ -819,7 +874,8 @@ mod tests {
             proxy: ProxyOrigin::parse(ORIGIN).unwrap(),
             source,
             grant: Some(Grant {
-                code: CODE.to_owned(),
+                qr_token: CODE.to_owned(),
+                manual_code: MANUAL_CODE.to_owned(),
                 url: format!("{ORIGIN}/#pair={CODE}"),
                 qr: "synthetic".to_owned(),
                 expires: now + PAIR_TTL,
@@ -871,13 +927,24 @@ mod tests {
     }
 
     async fn claim(router: &Router) -> String {
-        let response = post_json(router, "/api/pair", json!({"code": CODE}), None).await;
+        claim_with(router, CODE).await
+    }
+
+    async fn claim_with(router: &Router, code: &str) -> String {
+        let response = post_json(router, "/api/pair", json!({"code": code}), None).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         let set_cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
         let (cookie, attributes) = set_cookie.split_once("; ").unwrap();
         assert!(cookie.starts_with(&format!("{COOKIE}=")));
         assert_eq!(attributes, "Secure; HttpOnly; SameSite=Strict; Path=/");
-        cookie.to_owned()
+        let cookie = cookie.to_owned();
+        assert!(
+            to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        cookie
     }
 
     #[tokio::test]
@@ -990,6 +1057,114 @@ mod tests {
                 .unwrap()
                 .contains_key("pairUrl")
         );
+    }
+
+    #[test]
+    fn manual_code_is_twelve_uppercase_hex_digits() {
+        let code = random_manual_code();
+        assert_eq!(code.len(), MANUAL_CODE_LEN);
+        assert!(
+            code.bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'A'..=b'F'))
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_and_qr_codes_consume_the_same_grant() {
+        for (first, second) in [
+            ("\x0b\tabcd - 1234\r\n-eF90\x0c ", CODE),
+            (CODE, MANUAL_CODE),
+        ] {
+            let (remote, _, router) = fixture();
+            let cookie = claim_with(&router, first).await;
+            assert_eq!(
+                post_json(&router, "/api/pair", json!({"code": second}), None)
+                    .await
+                    .status(),
+                StatusCode::UNAUTHORIZED
+            );
+            let state = remote.state();
+            assert!(state.pair_pending);
+            assert!(!state.paired);
+            assert!(state.pair_code.is_none());
+            assert!(state.pair_origin.is_none());
+            assert!(state.qr_svg.is_none());
+            let check = state.pair_check.unwrap();
+            assert_eq!(
+                json_response(get_status(&router, Some(&cookie)).await).await,
+                json!({"paired": false, "pendingApproval": true, "progress": null, "startPending": false, "pairCheck": check})
+            );
+            assert!(remote.approve(first).is_err());
+            assert!(remote.approve(&check).unwrap().paired);
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_manual_codes_and_modified_qr_tokens_are_denied() {
+        let (remote, _, router) = fixture();
+        for code in [
+            "ABCD1234EF9",
+            "ABCD1234EF900",
+            "ABCG1234EF90",
+            "ABCD1234EF91",
+            "ABCD_1234_EF90",
+            "ABCD–1234–EF90",
+            "ABCD\u{00a0}1234EF90",
+            "ＡBCD1234EF90",
+            " mock-grant",
+            "MOCK-GRANT",
+        ] {
+            let response = post_json(&router, "/api/pair", json!({"code": code}), None).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(!response.headers().contains_key(header::SET_COOKIE));
+            assert!(
+                to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert_eq!(remote.state().pair_code.as_deref(), Some(DISPLAY_CODE));
+        assert_eq!(
+            post_json(&router, "/api/pair", json!({"code": MANUAL_CODE}), None)
+                .await
+                .status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_grant_is_only_exposed_in_desktop_state() {
+        let (remote, _, router) = fixture();
+        let state = remote.state();
+        let desktop = serde_json::to_value(&state).unwrap();
+        assert_eq!(desktop["pairCode"], DISPLAY_CODE);
+        assert_eq!(desktop["pairOrigin"], ORIGIN);
+        assert!(!state.pair_url.unwrap().contains(MANUAL_CODE));
+        assert!(!state.qr_svg.unwrap().contains(DISPLAY_CODE));
+        assert_eq!(
+            get_status(&router, None).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        for path in ["/", "/style.css", "/app.js"] {
+            let response = router
+                .clone()
+                .oneshot(request(Method::GET, path, String::new(), None))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert!(!text.contains(MANUAL_CODE) && !text.contains(DISPLAY_CODE));
+        }
+        let cookie = claim_with(&router, DISPLAY_CODE).await;
+        let mobile = json_response(get_status(&router, Some(&cookie)).await).await;
+        assert!(mobile.get("pairCode").is_none());
+        assert!(mobile.get("pairOrigin").is_none());
+        assert!(!mobile.to_string().contains(MANUAL_CODE));
+        let desktop = serde_json::to_value(remote.state()).unwrap();
+        assert!(desktop.get("pairCode").is_none());
+        assert!(desktop.get("pairOrigin").is_none());
     }
 
     #[tokio::test]
@@ -1179,12 +1354,15 @@ mod tests {
             .unwrap()
             .expires = Instant::now();
         assert_eq!(
-            post_json(&router, "/api/pair", json!({"code": CODE}), None)
+            post_json(&router, "/api/pair", json!({"code": MANUAL_CODE}), None)
                 .await
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        assert!(!remote.state().enabled);
+        let expired = remote.state();
+        assert!(!expired.enabled);
+        assert!(expired.pair_code.is_none());
+        assert!(expired.pair_origin.is_none());
         install_grant(&remote, source.clone());
         assert!(matches!(
             remote
@@ -1265,6 +1443,13 @@ mod tests {
             .header(header::HOST, HOST)
             .header("x-forwarded-proto", "https")
             .header(header::ORIGIN, ORIGIN)
+            // Model the combined header size of an Access assertion and
+            // browser cookies, without treating either as authentication.
+            .header("cf-access-jwt-assertion", "x".repeat(4700))
+            .header(
+                header::COOKIE,
+                format!("CF_Authorization={}", "y".repeat(4700)),
+            )
             .json(&json!({"code": CODE}))
             .send()
             .await

@@ -9,6 +9,11 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
   const setup = node<HTMLFormElement>('mobile-setup');
   const origin = node<HTMLInputElement>('mobile-origin');
   const image = node<HTMLImageElement>('mobile-qr');
+  const pairing = node('mobile-pairing');
+  const qrPairing = node('mobile-pair-qr');
+  const manualPairing = node('mobile-pair-manual');
+  const pairOrigin = node('mobile-pair-origin');
+  const pairCode = node('mobile-pair-code');
   const notice = node('mobile-error');
   const supported = Boolean(api?.mobileState && api.mobileEnable && api.mobileApprove && api.mobileDisable && api.mobileDismissStart);
   let session = false;
@@ -25,6 +30,11 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
     notice.hidden = !text;
     notice.textContent = text;
   }
+  function paintManualPairing(address = '', code = '') {
+    manualPairing.hidden = !address || !code;
+    if (pairOrigin.textContent !== address) pairOrigin.textContent = address;
+    if (pairCode.textContent !== code) pairCode.textContent = code;
+  }
   function paint() {
     opener.hidden = !supported || !session;
     const trigger = state?.startPending && fresh ? 'Điện thoại · Có yêu cầu'
@@ -37,8 +47,13 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
       ? (sharedLabel || 'Chỉ chia sẻ lô đã chọn trên máy này.')
       : candidate?.label ?? 'Mở một lô đang chạy hoặc lô đã xem trước trước khi tạo mã.';
     node<HTMLButtonElement>('mobile-enable').disabled = !candidate || !fresh || busy;
-    node('mobile-pairing').hidden = !enabled || !fresh || !state?.qrSvg;
-    const nextQr = fresh ? state?.qrSvg : undefined;
+    const hasGrant = enabled && fresh && !state?.pairPending && !state?.paired;
+    const manualOrigin = hasGrant && state?.pairCode ? state.pairOrigin ?? '' : '';
+    const manualCode = manualOrigin ? state?.pairCode ?? '' : '';
+    paintManualPairing(manualOrigin, manualCode);
+    const nextQr = hasGrant ? state?.qrSvg : undefined;
+    qrPairing.hidden = !nextQr;
+    pairing.hidden = qrPairing.hidden && manualPairing.hidden;
     if (nextQr !== qrSvg) {
       qrSvg = nextQr;
       if (qrSvg) image.src = `data:image/svg+xml,${encodeURIComponent(qrSvg)}`;
@@ -54,7 +69,7 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
     node<HTMLButtonElement>('mobile-disable').disabled = busy;
     const status = node('mobile-status');
     const message = !fresh ? 'Đang kiểm tra kết nối…' : state?.paired ? 'Đã kết nối một điện thoại.'
-      : pending ? 'Đang chờ chấp nhận ghép cặp trên Windows.' : enabled ? 'Đang chờ quét mã QR.' : '';
+      : pending ? 'Đang chờ chấp nhận ghép cặp trên Windows.' : enabled ? 'Đang chờ điện thoại ghép cặp.' : '';
     if (status.textContent !== message) status.textContent = message;
   }
   async function refresh() {
@@ -102,6 +117,9 @@ export function initMobileRemote(api: DesktopApi | undefined, confirmRevoke: (ac
   dialog.addEventListener('close', () => {
     qrSvg = undefined;
     image.removeAttribute('src');
+    pairing.hidden = true;
+    qrPairing.hidden = true;
+    paintManualPairing();
     node('mobile-pair-check').textContent = '';
     if (!opener.hidden && !document.querySelector('dialog[open]')) opener.focus();
   });

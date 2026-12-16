@@ -27,7 +27,10 @@ const bridge = {
   mobileState: async () => ok(server),
   mobileEnable: async input => {
     requests.push(['enable', input]);
-    server = {...off, enabled: true, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>'};
+    server = {
+      ...off, enabled: true, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      pairOrigin: input.origin, pairCode: 'ABCD-1234-EF90',
+    };
     return ok(server);
   },
   mobileApprove: async input => {
@@ -56,15 +59,33 @@ await flush();
 el('mobile-open').fire('click');
 await flush();
 assert.equal(el('mobile-dialog').open, true);
-el('mobile-origin').value = 'https://medcat.vpn.example/';
+assert.equal(el('mobile-origin').value, '');
+assert.deepEqual(requests, []);
+assert.equal(el('mobile-pairing').hidden, true);
+el('mobile-origin').value = 'https://remote.maintaindev.id.vn/';
 el('mobile-setup').fire('submit');
 await flush();
-assert.deepEqual(requests, [['enable', {origin: 'https://medcat.vpn.example', jobId: 'local-job'}]]);
+assert.deepEqual(requests, [['enable', {origin: 'https://remote.maintaindev.id.vn', jobId: 'local-job'}]]);
+assert.equal(el('mobile-pair-qr').hidden, false);
 assert.match(el('mobile-qr').src, /^data:image\/svg\+xml,/);
-server = {...server, qrSvg: null, pairPending: true, pairCheck: 'A1B2C3'};
+assert.equal(el('mobile-pair-manual').hidden, false);
+assert.equal(el('mobile-pair-origin').textContent, 'https://remote.maintaindev.id.vn');
+assert.equal(el('mobile-pair-code').textContent, 'ABCD-1234-EF90');
+el('mobile-close').fire('click');
+assert.equal(el('mobile-qr').src, undefined);
+assert.equal(el('mobile-pair-origin').textContent, '');
+assert.equal(el('mobile-pair-code').textContent, '');
+el('mobile-open').fire('click');
+await flush();
+assert.equal(el('mobile-pair-code').textContent, 'ABCD-1234-EF90');
+server = {...off, enabled: true, pairPending: true, pairCheck: 'A1B2C3'};
 tick();
 await flush();
 assert.equal(el('mobile-qr').src, undefined);
+assert.equal(el('mobile-pairing').hidden, true);
+assert.equal(el('mobile-pair-manual').hidden, true);
+assert.equal(el('mobile-pair-origin').textContent, '');
+assert.equal(el('mobile-pair-code').textContent, '');
 assert.equal(el('mobile-pair-check').textContent, 'A1B2C3');
 el('mobile-approve').fire('click');
 await flush();
@@ -87,4 +108,4 @@ assert.deepEqual(requests.at(-1), ['disable']);
 render(false);
 assert.equal(el('mobile-open').hidden, true);
 assert.equal(el('mobile-origin').value, '');
-console.log('PASS: QR lifecycle, comparison, start notice without dispatch, and explicit revocation');
+console.log('PASS: QR/manual grant lifecycle, comparison, start notice without dispatch, and explicit revocation');

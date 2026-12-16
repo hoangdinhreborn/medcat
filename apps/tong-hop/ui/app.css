@@ -99,6 +99,9 @@ textarea { resize: vertical; }
 input[type='date'] { padding-inline: var(--x8); font-variant-numeric: tabular-nums; }
 .panel { background: var(--paper); border-radius: var(--radius-xl); padding: var(--x24); min-width: 0; }
 .stack { display: grid; min-width: 0; gap: var(--x16); }
+.mobile-pair-option { display: grid; gap: var(--x8); padding-block-start: var(--x12); border-block-start: 1px solid var(--rule); }
+.mobile-pair-origin { overflow-wrap: anywhere; }
+.mobile-pair-code { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 700; }
 .login-policy { padding: var(--x12); border: 1px solid var(--rule); background: transparent; border-radius: var(--radius-md); display: grid; gap: var(--x8); }
 .login-policy .policy-link { justify-self: start; text-align: start; color: var(--primary-dark); }
 .policy-copy { display: grid; gap: var(--x8); color: var(--secondary); padding-block: var(--x8); }

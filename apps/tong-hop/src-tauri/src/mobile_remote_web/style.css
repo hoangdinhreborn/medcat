@@ -126,6 +126,24 @@ dialog:hover::-webkit-scrollbar-thumb, dialog:focus-within::-webkit-scrollbar-th
   letter-spacing: 0.08em;
   white-space: nowrap;
 }
+.pair-form { display: grid; gap: var(--s8); align-content: start; }
+.pair-form label { font-weight: 600; }
+.input {
+  min-width: 0;
+  width: 100%;
+  min-block-size: 2.75rem;
+  padding: var(--s8) var(--s12);
+  border: 1px solid var(--black-300);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--black-700);
+  font: 600 var(--body-size)/var(--body-line) var(--sub-font);
+}
+.input:disabled { border-color: var(--white-700); }
+.input[aria-invalid="true"] { border-color: var(--destroy-700); }
+.pair-hint, .pair-feedback { font-size: var(--small-size); line-height: var(--small-line); }
+.pair-feedback:not(:empty) { margin-block-end: var(--s8); }
+.pair-form .btn { justify-self: start; }
 .phase-slot { position: relative; min-block-size: calc(var(--h3-line) + var(--s4) + 2 * var(--body-line)); }
 .phase { font: 700 var(--h3-size)/var(--h3-line) var(--main-font); letter-spacing: -0.01em; }
 .meter-slot { position: relative; display: grid; align-items: center; min-block-size: var(--s12); }
@@ -149,7 +167,7 @@ dialog:hover::-webkit-scrollbar-thumb, dialog:focus-within::-webkit-scrollbar-th
 .metric dd[data-problem] { color: var(--destroy-700); }
 .outcome-slot { position: relative; min-block-size: calc(3 * var(--small-line)); }
 
-.action-buttons, .modal-footer--safety { display: flex; flex-wrap: wrap; gap: var(--s8); }
+.connection-buttons, .action-buttons, .modal-footer--safety { display: flex; flex-wrap: wrap; gap: var(--s8); }
 .action-buttons .btn { flex: 1 1 auto; }
 .btn {
   min-block-size: 2.75rem;

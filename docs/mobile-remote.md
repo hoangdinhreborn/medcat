@@ -1,26 +1,39 @@
-# MedCat · điều khiển từ điện thoại qua VPN
+# MedCat · điều khiển từ điện thoại
 
-Điện thoại dùng trình duyệt Android/iOS; không cần cài ứng dụng. MedCat trên Windows vẫn chạy lô, lưu dữ liệu và giao tiếp với Medinet. Máy Windows phải bật, không ngủ, và giữ phiên Medinet còn hiệu lực.
+Điện thoại dùng Safari/Chrome; không cần cài ứng dụng. MedCat trên Windows vẫn chạy lô, lưu dữ liệu và giao tiếp với Medinet. Máy Windows phải bật, không ngủ và giữ phiên Medinet còn hiệu lực.
 
-## Dùng trên điện thoại
+## Dùng qua Internet, không cần VPN
 
-1. Kết nối điện thoại vào VPN của đơn vị. Trên Windows, mở lô đã đối chiếu hoặc lô đang chạy; chọn **Điện thoại** trên thanh công cụ, nhập địa chỉ HTTPS nội bộ do quản trị viên cấp, rồi chọn **Tạo mã QR**.
-2. Quét mã bằng camera điện thoại. So sánh mã hiện trên hai màn hình, rồi chọn **Mã khớp · Chấp nhận** trên Windows. Mã QR dùng một lần, hết hạn sau 5 phút; không chụp hoặc gửi mã cho người khác.
-3. Điện thoại chỉ xem trạng thái, số dòng và thứ tự tệp trong lô được chia sẻ. Không hiện tên tệp, CCCD, tên người bệnh, chi tiết kết quả hoặc thông tin đăng nhập.
-4. **Yêu cầu bắt đầu** gửi lời nhắc sang Windows cho lô đã đủ điều kiện xem trước; điện thoại không trực tiếp chạy lô. Trên Windows, mở đúng lô, kiểm tra rồi dùng nút ghi và hộp xác nhận như thông thường. Nếu lô có dòng từ chối xét nghiệm, vẫn phải xác nhận riêng trên Windows.
-5. **Yêu cầu dừng** gửi tín hiệu dừng cho đúng lần chạy mà điện thoại đang xem. Dòng đã gửi có thể hoàn tất; không hoàn tác ghi, không tự chạy tệp kế tiếp. Khi mất kết nối, kiểm tra trên Windows: mất kết nối không có nghĩa lô đã dừng.
+Sau khi quản trị viên cấu hình **Cloudflare Tunnel + Access** theo hướng dẫn bên dưới:
 
-Để thu hồi quyền của điện thoại, chọn **Điện thoại → Ngắt kết nối** trên Windows. Việc này không dừng lô. Phiên điện thoại tối đa 8 giờ và cũng chấm dứt khi đổi phiên Medinet, đóng app, đăng xuất hoặc cài bản cập nhật. Yêu cầu bắt đầu hết hạn sau 5 phút hoặc khi nội dung xem trước thay đổi. Ngắt kết nối và tạo QR mới để chia sẻ lô khác; mặc định tính năng tắt và không nhớ phiên ghép cặp sau khi mở lại app.
+1. Trên điện thoại, mở `https://remote.maintaindev.id.vn` và đăng nhập Cloudflare Access bằng email được cấp quyền. Không nhập tài khoản Medinet trên điện thoại.
+2. Trên Windows, mở lô đã đối chiếu hoặc lô đang chạy, chọn **Điện thoại**, nhập `https://remote.maintaindev.id.vn` rồi tạo mã ghép. Nhập mã 12 ký tự từ Windows vào trang điện thoại. Mã chỉ dùng một lần, hết hạn sau 5 phút. Không gửi mã hoặc ảnh QR cho người khác.
+3. So sánh **mã đối chiếu** hiện trên hai màn hình, rồi bấm **Mã khớp · Chấp nhận** trên Windows. Mã đối chiếu này khác với mã ghép ở bước 2. QR vẫn dùng được nếu trình duyệt đã đăng nhập Access; nếu bị chuyển sang đăng nhập và mất mã QR, nhập mã thủ công.
 
-## Thiết lập cho quản trị viên
+Điện thoại chỉ xem trạng thái, số dòng và thứ tự tệp trong lô được chia sẻ. Không hiện tên tệp, CCCD, tên người bệnh, chi tiết kết quả hoặc thông tin đăng nhập.
 
-MedCat chỉ lắng nghe **`127.0.0.1:17389`** khi bật ghép cặp. Không mở cổng này ra mạng. Chạy reverse proxy **trên cùng máy Windows**, cấp một tên DNS riêng và chứng chỉ HTTPS được cả Android/iOS tin cậy. Chỉ cho thiết bị được phép trong VPN tới cổng HTTPS của proxy bằng VPN ACL và Windows Firewall; không chuyển tiếp cổng từ Internet, không cấu hình tunnel công khai và không bỏ qua cảnh báo chứng chỉ.
+- **Yêu cầu bắt đầu** gửi lời nhắc sang Windows, không trực tiếp chạy lô. Người vận hành vẫn phải kiểm tra và xác nhận ghi trên Windows; với dòng từ chối xét nghiệm, xác nhận riêng vẫn bắt buộc.
+- **Yêu cầu dừng** áp dụng cho đúng lần chạy đang xem. Dòng đã gửi có thể hoàn tất; không hoàn tác ghi. Mất mạng không có nghĩa lô đã dừng.
+- **Điện thoại → Ngắt kết nối** thu hồi quyền ngay nhưng không dừng lô. Phiên ghép cặp dài tối đa 8 giờ và chấm dứt khi đổi phiên Medinet, đóng app, đăng xuất hoặc cài cập nhật. Yêu cầu bắt đầu hết hạn sau 5 phút hoặc khi nội dung xem trước thay đổi.
 
-- Trang mobile và API phải dùng cùng origin gốc, ví dụ `https://medcat-vpn.example.org`. Nhập đúng origin vào MedCat (không có đường dẫn, query hoặc fragment).
-- Proxy toàn bộ host dành riêng này tới `http://127.0.0.1:17389`. Giữ đúng `Host` bên ngoài. **Ghi đè** `X-Forwarded-Proto` thành `https` thay vì chuyển tiếp giá trị từ máy khách; giữ nguyên `Origin` của trình duyệt. Không chia sẻ host với ứng dụng bên thứ ba và không ghi log cookie, body hay phản hồi.
-- Tắt truy cập công khai và HTTP trực tiếp. Kiểm tra đường đi từ mạng VPN thật (bao gồm IPv6 nếu có), từ Wi‑Fi thường và từ Internet. Chỉ thiết bị được cấp quyền qua VPN mới thấy trang ghép cặp. Chỉ thiết bị đã ghép cặp mới xem được tình trạng lô.
+## Thiết lập Internet một lần trên máy Windows
 
-Ví dụ **Caddy** (thay hostname, địa chỉ bind và đường dẫn chứng chỉ bằng thông số do đơn vị cấp; nếu VPN đi qua gateway, dùng địa chỉ/cổng ingress đúng thiết kế của đơn vị):
+Chỉ triển khai khi đơn vị cho phép truy cập từ xa và xử lý lưu lượng qua Cloudflare. Dùng hostname riêng cho MedCat Remote, không sửa hostname cấp phép/cập nhật hiện tại. MedCat luôn chỉ lắng nghe `127.0.0.1:17389` khi bật ghép cặp. **Không** mở cổng router/firewall, dùng IP công khai hay dùng Quick Tunnel không có Access.
+
+1. **Tạo Access trước khi thêm DNS/route.** Trong Cloudflare Zero Trust → **Access controls → Applications**, tạo app Self-hosted cho toàn bộ `remote.maintaindev.id.vn`. Chỉ thêm chính xác email hoặc nhóm được phép. Chọn nhà cung cấp danh tính của đơn vị có MFA, hoặc dùng One-time PIN qua email nếu đơn vị cho phép. Không dùng Everyone, Bypass hoặc đường dẫn được miễn, kể cả `/api/*`. Đặt thời hạn đăng nhập phù hợp và sao lại Team name, AUD từ ứng dụng Access.
+2. Trong **Networking → Tunnels**, tạo tunnel riêng; chạy `cloudflared` theo lệnh cài dành cho Windows trong Dashboard, **trên đúng máy chạy MedCat**. Nhập lệnh có token trên máy đó, không dán token vào chat, repo hay log. Tunnel kết nối đi ra Cloudflare; không cần cổng vào.
+3. Thêm **Published application route** hostname `remote.maintaindev.id.vn` → **HTTP** `127.0.0.1:17389`. Trong phần thông số của route, bật **Protect with Access**, dùng đúng Team name và AUD của app bước 1 để `cloudflared` xác minh token trước khi chuyển vào MedCat. Nếu cần HTTP Host Header, đặt đúng `remote.maintaindev.id.vn`; giữ nguyên `Origin` từ trình duyệt và chỉ cho HTTPS ở phía người dùng. Không cấu hình cache cho hostname này, không chèn script bên thứ ba như Rocket Loader hoặc trình theo dõi.
+4. Kiểm tra bằng cửa sổ riêng tư và mạng 4G/5G **trước khi dùng hồ sơ thật**: trang `/`, `/api/status` và `/api/pair` đều phải bị Access chặn nếu chưa đăng nhập. Email ngoài danh sách phải bị từ chối. Sau đăng nhập đúng, trang ghép mở được nhưng trạng thái lô chỉ hiện sau khi ghép và xác nhận trên Windows. Dùng lô dữ liệu giả để thử yêu cầu chạy (không tự ghi), dừng (không chạy tệp sau), mã hết hạn và thu hồi.
+
+Bật chuyển hướng HTTP → HTTPS cho riêng hostname này. Khi cần chặn từ xa ngay, thu hồi phiên ở MedCat và dừng connector hoặc gỡ route; không gỡ chính sách Access để “tạm sửa lỗi” khi route vẫn hoạt động.
+
+Tham khảo [tạo ứng dụng Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/), [tạo Tunnel từ Dashboard](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/) và [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access). Nếu đơn vị dùng tunnel quản lý cục bộ, có thể bắt đầu với [mẫu ingress yêu cầu xác thực Access](<mobile-remote-cloudflared.example.yml>).
+
+## Tuỳ chọn: dùng trong VPN của đơn vị
+
+Đặt reverse proxy trên cùng máy Windows, cấp hostname nội bộ và chứng chỉ được điện thoại tin cậy. Firewall và ACL chỉ cho thiết bị VPN được cấp quyền tới cổng HTTPS; không cho truy cập từ Wi‑Fi thường hoặc Internet. Proxy toàn bộ host riêng tới `http://127.0.0.1:17389`, giữ nguyên `Host` và `Origin`, ghi đè `X-Forwarded-Proto` thành `https`. Không ghi log cookie, request body hay nội dung phản hồi.
+
+Ví dụ Caddy (thay hostname, địa chỉ VPN và đường dẫn chứng chỉ):
 
 ```caddyfile
 {
@@ -35,5 +48,3 @@ https://medcat-vpn.example.org {
     }
 }
 ```
-
-Trước khi dùng hồ sơ thật, thử với dữ liệu giả: quét và so mã trên cả iOS/Android, kiểm tra không đọc được khi chưa ghép hoặc đã thu hồi, yêu cầu chạy không tự ghi, và yêu cầu dừng không làm chạy tệp tiếp theo. Không đăng mã QR ghép cặp, ảnh hồ sơ hoặc log nhạy cảm vào GitHub Issues.
