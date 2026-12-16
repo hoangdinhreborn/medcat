@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{sync::watch, time::timeout};
+use zeroize::Zeroizing;
 
 use super::api::{
     AUTH_JSON, MAX_AUTH_RESPONSE, MAX_QUERY, MAX_RESPONSE, Medinet, ORIGIN, Prepared, READ_ACCEPT,
@@ -55,20 +56,33 @@ pub trait RememberStore: Send + Sync {
     fn clear(&self) -> ApiResult<()>;
 }
 
-/// Contains only the minimum needed for a fresh token exchange. Deliberately
-/// has no serialization or debugging traits; a native vault owns its format.
+/// Opt-in credentials, without serialization or debugging traits. The native vault owns its disk format.
 pub struct RememberedSession {
     account: String,
     device_id: String,
     refresh_token: String,
+    password: Option<Zeroizing<String>>,
 }
 
 impl RememberedSession {
     pub fn new(account: String, device_id: String, refresh_token: String) -> ApiResult<Self> {
+        Self::with_password(account, device_id, refresh_token, None)
+    }
+    pub fn with_password(
+        account: String,
+        device_id: String,
+        refresh_token: String,
+        password: Option<String>,
+    ) -> ApiResult<Self> {
+        let password = password.map(Zeroizing::new);
         if account.trim() != account
             || !valid_account(&account)
             || !printable(&device_id, 256)
-            || !valid_refresh_token(&refresh_token)
+            || password
+                .as_deref()
+                .is_some_and(|pass| !valid_password(pass))
+            || (refresh_token.is_empty() && password.is_none())
+            || (!refresh_token.is_empty() && !valid_refresh_token(&refresh_token))
         {
             return Err(ApiError::new("invalid-input"));
         }
@@ -76,6 +90,7 @@ impl RememberedSession {
             account,
             device_id,
             refresh_token,
+            password,
         })
     }
 
@@ -88,6 +103,13 @@ impl RememberedSession {
     pub fn refresh_token(&self) -> &str {
         &self.refresh_token
     }
+    pub(crate) fn password(&self) -> Option<&str> {
+        self.password.as_deref().map(String::as_str)
+    }
+}
+
+fn valid_password(password: &str) -> bool {
+    !password.is_empty() && password.encode_utf16().count() <= 4096
 }
 
 struct Tokens {
@@ -434,37 +456,72 @@ impl Session {
         }
     }
 
-    fn persist_rotation(&self, current: &mut Current, tokens: &Tokens) {
+    fn persist_rotation(&self, current: &mut Current, tokens: &Tokens, new_password: Option<&str>) {
         if !current.remember {
             return;
         }
         let Some(store) = &self.0.remember_store else {
             return;
         };
-        let saved = current
-            .identity
-            .as_ref()
-            .zip(
-                tokens
-                    .refresh
-                    .as_ref()
-                    .filter(|refresh| **refresh != tokens.access),
+        let saved = current.identity.as_ref().is_some_and(|identity| {
+            // The password is read only while saving a rotation or restoring the session.
+            // Do not keep it in Current or expose it through the renderer.
+            let existing = if new_password.is_none() {
+                match store.load() {
+                    Ok(saved) => saved.filter(|entry| {
+                        entry.account == identity.account && entry.device_id == self.0.device_id
+                    }),
+                    Err(_) => return false,
+                }
+            } else {
+                None
+            };
+            let password =
+                new_password.or_else(|| existing.as_ref().and_then(RememberedSession::password));
+            let refresh = tokens
+                .refresh
+                .as_deref()
+                .filter(|refresh| *refresh != tokens.access)
+                .unwrap_or_default();
+            RememberedSession::with_password(
+                identity.account.clone(),
+                self.0.device_id.clone(),
+                refresh.into(),
+                password.map(str::to_owned),
             )
-            .is_some_and(|(identity, refresh)| {
-                // Identity and refresh token are already validated. Store synchronously while
-                // holding the generation lock so logout/opt-out cannot race this write.
-                store
-                    .save(&RememberedSession {
-                        account: identity.account.clone(),
-                        device_id: self.0.device_id.clone(),
-                        refresh_token: refresh.clone(),
-                    })
-                    .is_ok()
-            });
+            .and_then(|entry| store.save(&entry))
+            .is_ok()
+        });
         if !saved {
             // Do not keep reintroducing an opted-in token after the vault failed.
             // Auth remains usable for this run; erase any earlier account/rotation.
             current.remember = false;
+            let _ = store.clear();
+        }
+    }
+
+    fn expire_remembered_refresh(&self, current: &Current) {
+        let Some(store) = &self.0.remember_store else {
+            return;
+        };
+        if !current.remember {
+            return;
+        }
+        let saved = store.load().ok().flatten();
+        let kept_password = saved
+            .filter(|entry| {
+                current
+                    .identity
+                    .as_ref()
+                    .is_some_and(|identity| identity.account == entry.account)
+                    && entry.device_id == self.0.device_id
+                    && entry.password().is_some()
+            })
+            .is_some_and(|mut entry| {
+                entry.refresh_token.clear();
+                store.save(&entry).is_ok()
+            });
+        if !kept_password {
             let _ = store.clear();
         }
     }
@@ -486,7 +543,7 @@ impl Session {
         self.clear_remembered()
     }
 
-    /// Authenticate a saved session using only its refresh token and a fresh cookie scope.
+    /// Restore with a refresh token first; only fall back to an opted-in password if it expired.
     /// Never exposes the remembered account or launches protected requests before success.
     pub async fn restore(&self) -> ApiResult<SessionStatus> {
         let (scope, remembered) = {
@@ -527,9 +584,17 @@ impl Session {
             session: self,
             scope: scope.clone(),
         };
-        let result = self
-            .refresh_wire(&scope, Some(&remembered.refresh_token))
-            .await;
+        let refresh =
+            (!remembered.refresh_token.is_empty()).then_some(remembered.refresh_token.as_str());
+        let mut result = match refresh {
+            Some(token) => self.refresh_wire(&scope, Some(token)).await,
+            None => Err(ApiError::new("expired")),
+        };
+        if result.as_ref().is_err_and(|error| error.code == "expired")
+            && let Some(password) = remembered.password()
+        {
+            result = self.login_wire(&scope, &remembered.account, password).await;
+        }
         let mut current = self.current();
         current.require(&scope)?;
         match result {
@@ -537,12 +602,12 @@ impl Session {
                 current.identity = Some(Self::identity(&remembered.account));
                 current.remember = true;
                 current.restoring = false;
-                self.persist_rotation(&mut current, &tokens);
+                self.persist_rotation(&mut current, &tokens, remembered.password());
                 current.tokens = Some(Arc::new(tokens));
                 current.phase = Phase::Active;
                 Ok(current.status())
             }
-            Err(error) if error.code == "expired" => {
+            Err(error) if matches!(error.code, "expired" | "login-rejected") => {
                 current.reset(Phase::Expired);
                 self.clear_remembered()?;
                 Err(error)
@@ -626,8 +691,7 @@ impl Session {
         remember: bool,
     ) -> ApiResult<SessionStatus> {
         let account = username.trim();
-        if !valid_account(account) || password.is_empty() || password.encode_utf16().count() > 4096
-        {
+        if !valid_account(account) || !valid_password(password) {
             return Err(ApiError::new("invalid-input"));
         }
         let scope = {
@@ -648,6 +712,22 @@ impl Session {
             session: self,
             scope: scope.clone(),
         };
+        let tokens = self.login_wire(&scope, account, password).await?;
+        let mut current = self.current();
+        current.require(&scope)?;
+        current.identity = Some(Self::identity(account));
+        self.persist_rotation(&mut current, &tokens, Some(password));
+        current.tokens = Some(Arc::new(tokens));
+        current.phase = Phase::Active;
+        Ok(current.status())
+    }
+
+    async fn login_wire(
+        &self,
+        scope: &Arc<Scope>,
+        account: &str,
+        password: &str,
+    ) -> ApiResult<Tokens> {
         for (index, path) in LOGIN_PATHS.into_iter().enumerate() {
             let mut body = json!({
                 "userNameOrEmailAddress": account,
@@ -665,22 +745,14 @@ impl Session {
                 max_response: MAX_AUTH_RESPONSE,
             };
             drop(body);
-            let response = self.wire(&scope, req, None).await?;
+            let response = self.wire(scope, req, None).await?;
             match response.status {
                 404 | 405 | 501 => continue,
                 400 | 401 | 403 | 422 => return Err(ApiError::new("login-rejected")),
                 200..=299 => (),
                 _ => return Err(ApiError::new("http")),
             }
-            let tokens =
-                parse_tokens(&decode(&response, MAX_AUTH_RESPONSE)?, (self.0.now)(), None)?;
-            let mut current = self.current();
-            current.require(&scope)?;
-            current.identity = Some(Self::identity(account));
-            self.persist_rotation(&mut current, &tokens);
-            current.tokens = Some(Arc::new(tokens));
-            current.phase = Phase::Active;
-            return Ok(current.status());
+            return parse_tokens(&decode(&response, MAX_AUTH_RESPONSE)?, (self.0.now)(), None);
         }
         Err(ApiError::new("http"))
     }
@@ -713,7 +785,7 @@ impl Session {
                 current.flight = None;
                 match result {
                     Ok(tokens) => {
-                        session.persist_rotation(&mut current, &tokens);
+                        session.persist_rotation(&mut current, &tokens, None);
                         let tokens = Arc::new(tokens);
                         current.tokens = Some(tokens.clone());
                         current.rejected = false;
@@ -721,11 +793,7 @@ impl Session {
                         Ok(tokens)
                     }
                     Err(error) if error.code == "expired" => {
-                        if current.remember {
-                            // An explicit refresh rejection is definitive. The vault can report a
-                            // storage failure on a later explicit clear if the file is unwritable.
-                            let _ = session.clear_remembered();
-                        }
+                        session.expire_remembered_refresh(&current);
                         current.reset(Phase::Expired);
                         Err(error)
                     }
@@ -936,6 +1004,7 @@ impl Session {
                         .as_ref()
                         .is_some_and(|active| Arc::ptr_eq(active, &token))
                     {
+                        self.expire_remembered_refresh(&current);
                         current.reset(Phase::Expired);
                     }
                     return Err(ApiError::new("expired"));
@@ -1110,10 +1179,11 @@ mod tests {
                 .unwrap()
                 .as_ref()
                 .map(|entry| {
-                    RememberedSession::new(
+                    RememberedSession::with_password(
                         entry.account().to_owned(),
                         entry.device_id().to_owned(),
                         entry.refresh_token().to_owned(),
+                        entry.password().map(str::to_owned),
                     )
                 })
                 .transpose()
@@ -1124,10 +1194,11 @@ mod tests {
             if self.fail_save.load(SeqCst) {
                 return Err(ApiError::new("file"));
             }
-            *self.entry.lock().unwrap() = Some(RememberedSession::new(
+            *self.entry.lock().unwrap() = Some(RememberedSession::with_password(
                 entry.account().to_owned(),
                 entry.device_id().to_owned(),
                 entry.refresh_token().to_owned(),
+                entry.password().map(str::to_owned),
             )?);
             Ok(())
         }
@@ -1310,7 +1381,84 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn active_refresh_rejection_clears_but_transient_failure_preserves_rotation() {
+    async fn opted_in_password_restores_after_expiry_and_never_retries_rejected_credentials() {
+        let vault = Arc::new(Vault::default());
+        let (initial, _, _) =
+            remembered_fixture(vec![ok(auth(FIRST, Some(REFRESH)))], Some(vault.clone()));
+        initial
+            .login_with_remember("Operator", PASSWORD, true)
+            .await
+            .unwrap();
+        let (offline, transport, _) = remembered_fixture(vec![status(503)], Some(vault.clone()));
+        error(offline.restore().await, "auth-unavailable");
+        assert_eq!(transport.paths(), [REFRESH_PATH]);
+        let (app, transport, _) = remembered_fixture(
+            vec![status(400), ok(auth(NEXT, Some(ROTATED)))],
+            Some(vault.clone()),
+        );
+        let restored = app.restore().await.unwrap();
+        assert_eq!(restored.state, "active");
+        assert!(!serde_json::to_string(&restored).unwrap().contains(PASSWORD));
+        assert_eq!(transport.paths(), [REFRESH_PATH, LOGIN_PATHS[0]]);
+        assert_eq!(vault.token().as_deref(), Some(ROTATED));
+        let (changed, transport, _) =
+            remembered_fixture(vec![status(400), status(401)], Some(vault.clone()));
+        error(changed.restore().await, "login-rejected");
+        assert!(vault.load().unwrap().is_none());
+        assert_ne!(changed.restore().await.unwrap().state, "active");
+        assert_eq!(transport.paths(), [REFRESH_PATH, LOGIN_PATHS[0]]);
+    }
+
+    #[tokio::test]
+    async fn logout_during_password_fallback_cannot_restore_credentials() {
+        let vault = Arc::new(Vault::default());
+        vault
+            .save(
+                &RememberedSession::with_password(
+                    "Operator".into(),
+                    "synthetic-device".into(),
+                    REFRESH.into(),
+                    Some(PASSWORD.into()),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let (reply, pending) = tokio::sync::oneshot::channel();
+        let (app, transport, _) = remembered_fixture(
+            vec![status(400), Reply::Later(pending)],
+            Some(vault.clone()),
+        );
+        let restore = tokio::spawn({
+            let app = app.clone();
+            async move { app.restore().await }
+        });
+        transport.reached(2).await;
+        app.logout().await.unwrap();
+        let _ = reply.send(response(200, auth(NEXT, Some(ROTATED))));
+        error(restore.await.unwrap(), "cancelled");
+        assert_eq!(app.status().state, "signed-out");
+        assert!(vault.load().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn password_only_restores_on_restart_and_logout_erases_it() {
+        let vault = Arc::new(Vault::default());
+        let (initial, _, _) = remembered_fixture(vec![ok(auth(FIRST, None))], Some(vault.clone()));
+        initial
+            .login_with_remember("Operator", PASSWORD, true)
+            .await
+            .unwrap();
+        assert_eq!(vault.token().as_deref(), Some(""));
+        let (app, transport, _) =
+            remembered_fixture(vec![ok(auth(NEXT, None))], Some(vault.clone()));
+        assert_eq!(app.restore().await.unwrap().state, "active");
+        assert_eq!(transport.paths(), [LOGIN_PATHS[0]]);
+        app.logout().await.unwrap();
+        assert!(vault.load().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn active_refresh_rejection_drops_token_but_keeps_opted_in_password() {
         let vault = Arc::new(Vault::default());
         let (session, _, clock) = remembered_fixture(
             vec![
@@ -1330,7 +1478,15 @@ mod tests {
         clock.store(NOW + 122, SeqCst);
         error(session.tick().await, "expired");
         assert_eq!(session.status().state, "expired");
-        assert!(vault.token().is_none());
+        assert_eq!(vault.token().as_deref(), Some(""));
+        assert!(
+            vault
+                .load()
+                .unwrap()
+                .unwrap()
+                .password()
+                .is_some_and(|pass| pass == PASSWORD)
+        );
     }
 
     #[tokio::test]

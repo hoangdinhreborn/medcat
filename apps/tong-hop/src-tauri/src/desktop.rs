@@ -433,7 +433,8 @@ async fn medinet(
         }
         "login" => {
             let x = checked_login(payload)?;
-            jobs.login_remembered(&x.username, &x.password, x.remember)
+            let password = zeroize::Zeroizing::new(x.password);
+            jobs.login_remembered(&x.username, &password, x.remember)
                 .await?;
         }
         "restoreSession" => jobs.restore_session().await?,

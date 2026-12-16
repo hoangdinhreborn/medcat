@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "medinet-tong-hop"
-version = "3.0.20"
+version = "3.0.21"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2357,6 +2357,7 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
+ "zeroize",
  "zip 7.4.0",
 ]
 

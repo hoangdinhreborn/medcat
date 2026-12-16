@@ -59,7 +59,7 @@
               <label class="policy-accept"><input type="checkbox" id="policy-accepted" required><span>Tôi đã đọc chính sách và cam kết chỉ xử lý dữ liệu trong phạm vi được giao.</span></label>
             </div>
             <label class="check"><input type="checkbox" id="remember-login" autocomplete="off" aria-describedby="remember-hint"><span>Giữ đăng nhập trên máy này</span></label>
-            <p class="muted date-hint" id="remember-hint">Chỉ bật trên máy và tài khoản Windows cá nhân. Không lưu mật khẩu; đăng xuất sẽ xóa phiên đã lưu.</p>
+            <p class="muted date-hint" id="remember-hint">Lưu tài khoản và mật khẩu bằng mã hóa Windows để tự đăng nhập khi mở app. Chỉ bật trên máy và tài khoản Windows cá nhân. Đăng xuất sẽ xóa thông tin đã lưu.</p>
             <p id="login-alert" class="notice" role="alert" hidden></p>
             <button type="submit" class="btn btn--filled" id="signin" disabled>Đăng nhập</button>
           </form>
@@ -374,8 +374,8 @@
     <div class="modal-panel__body policy-copy">
       <p><strong>Phạm vi:</strong> Chỉ dùng tài khoản được cấp quyền, đúng nhiệm vụ và mục đích của đơn vị. Không tra cứu vì lý do cá nhân, không dùng chung tài khoản, không chia sẻ CCCD, hồ sơ sức khỏe hoặc tệp xuất cho người không có quyền.</p>
       <p><strong>Trước khi ghi:</strong> Đối chiếu đúng người, phiếu và kết quả. Không tự suy diễn ô trống thành kết quả xét nghiệm. Nếu phát hiện sai hồ sơ, mất thiết bị hoặc lộ dữ liệu, dừng thao tác và báo ngay đầu mối phụ trách của đơn vị.</p>
-      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị.</p>
-      <p><strong>Giữ đăng nhập:</strong> Chỉ khi bạn chọn bật, app lưu mã gia hạn phiên và thông tin gắn phiên với tài khoản và thiết bị, mã hóa bằng Windows. Đăng xuất sẽ xóa phiên đã lưu.</p>
+      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; mặc định không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị.</p>
+      <p><strong>Giữ đăng nhập:</strong> Chỉ khi bạn bật Giữ đăng nhập, app lưu tài khoản, mật khẩu và mã gia hạn phiên dưới dạng mã hóa theo tài khoản Windows. Khi mở lại, app ưu tiên gia hạn phiên; nếu mã đã hết hạn, app thử đăng nhập lại một lần. Không bật trên máy dùng chung. Đăng xuất sẽ xóa thông tin đã lưu.</p>
       <p><strong>Căn cứ tham chiếu:</strong> Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP; Luật Khám bệnh, chữa bệnh số 15/2023/QH15 về bảo mật thông tin người bệnh và hồ sơ bệnh án khi áp dụng.</p>
       <p>Việc tích ô không cấp thêm quyền, không thay cho căn cứ xử lý dữ liệu hoặc sự đồng ý của người bệnh khi pháp luật yêu cầu, và không miễn trách nhiệm vi phạm.</p>
     </div>

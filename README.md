@@ -9,7 +9,7 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
 
-[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.20.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.21.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 
@@ -65,7 +65,7 @@ Không có nút ghi phiếu thật. Hợp đồng `SAVE` với `Id=0` mới đư
 
 ### Giữ đăng nhập
 
-Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu bạn dùng tài khoản Windows cá nhân. App lưu mã gia hạn phiên được mã hóa bằng DPAPI, không lưu mật khẩu. Khi mở lại, app chỉ vào màn hình làm việc nếu Medinet chấp nhận gia hạn. **Đăng xuất** để xóa phiên đã lưu. Không bật trên máy dùng chung hoặc tài khoản Windows dùng chung.
+Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu bạn dùng tài khoản Windows cá nhân. App lưu tài khoản, mật khẩu và mã gia hạn phiên được mã hóa bằng DPAPI. Khi mở lại, app ưu tiên gia hạn; nếu mã hết hạn hoặc không có, app thử đăng nhập lại một lần. Nếu đã dùng tính năng này từ bản cũ, cần đăng nhập thủ công một lần với tùy chọn được bật để lưu thêm mật khẩu. **Đăng xuất** để xóa thông tin đã lưu. Không bật trên máy dùng chung hoặc tài khoản Windows dùng chung.
 
 ### Tạm dừng và tiếp tục lô
 
@@ -80,7 +80,7 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 ## Bảo mật và sử dụng đúng quyền
 
 - Chỉ xử lý hồ sơ trong phạm vi được đơn vị giao. Xác nhận trong app không thay cho sự đồng ý của người bệnh hoặc trách nhiệm xác định căn cứ xử lý của đơn vị.
-- App không lưu mật khẩu. Bản sao tệp và lịch sử lô được mã hóa bằng DPAPI của Windows, lưu cục bộ và phân tách theo tài khoản Medinet. Dữ liệu bản Electron 2.x không tự nhập vào Tauri.
+- App chỉ lưu mật khẩu nếu bạn bật **Giữ đăng nhập trên máy này**. Bản sao tệp và lịch sử lô được mã hóa bằng DPAPI của Windows, lưu cục bộ và phân tách theo tài khoản Medinet. Dữ liệu bản Electron 2.x không tự nhập vào Tauri.
 - MedCat chỉ truy cập kênh Cloudflare riêng để kiểm tra bản cập nhật, không gửi danh tính, giấy phép hoặc dữ liệu hồ sơ cho kênh cập nhật. Các yêu cầu Medinet vẫn dùng phiên đăng nhập Medinet được cấp. Bản xuất Excel, PDF và CSV **không được mã hóa**; lưu và chia sẻ theo quy định của đơn vị.
 - Kiểm thử dùng dữ liệu giả. Không đưa hồ sơ, bản xuất, cơ sở dữ liệu, mật khẩu hoặc khóa ký số lên repo hay vào báo cáo lỗi công khai.
 

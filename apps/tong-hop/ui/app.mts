@@ -1857,7 +1857,8 @@ async function init() {
     const restored = typeof api.restoreSession === 'function' ? await api.restoreSession() : undefined;
     restoringSession = false;
     if (restored && !restored.ok) {
-      if (restored.error.code === 'storage') alertAt('login', 'Không đọc được phiên đã lưu. Hãy đăng nhập lại.');
+      if (restored.error.code === 'storage') alertAt('login', 'Không đọc được thông tin đăng nhập đã lưu. Hãy đăng nhập lại.');
+      else if (restored.error.code === 'login-rejected') alertAt('login', 'Medinet không chấp nhận thông tin đã lưu. Hãy nhập lại tài khoản và mật khẩu hiện tại.');
       else if (restored.error.code !== 'expired') alertAt('login', 'Chưa khôi phục được phiên. Hãy kiểm tra kết nối hoặc đăng nhập lại.');
     }
     const sent = updates;

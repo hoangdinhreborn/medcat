@@ -171,6 +171,8 @@ struct BorrowedSession<'a> {
     account: &'a str,
     device_id: &'a str,
     refresh_token: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    password: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -180,6 +182,8 @@ struct DiskSession {
     account: String,
     device_id: String,
     refresh_token: String,
+    #[serde(default)]
+    password: Option<String>,
 }
 
 struct Plaintext(Vec<u8>);
@@ -215,12 +219,19 @@ impl RememberStore for RememberVault {
         };
         let bytes = Plaintext(bytes);
         let session: DiskSession = serde_json::from_slice(&bytes.0).map_err(|_| unavailable())?;
-        if session.version != 1 {
+        if !matches!(session.version, 1 | 2) || (session.version == 1 && session.password.is_some())
+        {
+            // No fallback to an unrecognized payload.
             return Err(unavailable());
         }
-        RememberedSession::new(session.account, session.device_id, session.refresh_token)
-            .map(Some)
-            .map_err(|_| unavailable())
+        RememberedSession::with_password(
+            session.account,
+            session.device_id,
+            session.refresh_token,
+            session.password,
+        )
+        .map(Some)
+        .map_err(|_| unavailable())
     }
 
     fn save(&self, session: &RememberedSession) -> ApiResult<()> {
@@ -228,10 +239,11 @@ impl RememberStore for RememberVault {
         // Vec reallocation. Drop wipes written bytes, including on serde failure.
         let mut bytes = Plaintext(Vec::with_capacity(MAX_REMEMBER_PAYLOAD));
         let disk = BorrowedSession {
-            version: 1,
+            version: if session.password().is_some() { 2 } else { 1 },
             account: session.account(),
             device_id: session.device_id(),
             refresh_token: session.refresh_token(),
+            password: session.password(),
         };
         serde_json::to_writer(&mut bytes, &disk).map_err(|_| unavailable())?;
         RememberVault::save(self, &bytes.0)
@@ -419,6 +431,38 @@ mod tests {
             !bytes
                 .windows(TOKEN.len())
                 .any(|part| part == TOKEN.as_bytes())
+        );
+        RememberStore::clear(&vault).unwrap();
+        assert!(RememberStore::load(&vault).unwrap().is_none());
+    }
+
+    #[test]
+    fn opted_in_password_is_dpapi_encrypted_and_cleared() {
+        const PASS: &str = "synthetic-password-only-fixture";
+        let dir = tempfile::tempdir().unwrap();
+        let vault = RememberVault::open(dir.path()).unwrap();
+        let saved = RememberedSession::with_password(
+            "tester".into(),
+            "fixture-device".into(),
+            "".into(),
+            Some(PASS.into()),
+        )
+        .unwrap();
+        RememberStore::save(&vault, &saved).unwrap();
+        drop(vault);
+        let bytes = fs::read(dir.path().join(FILE_NAME)).unwrap();
+        assert!(
+            !bytes
+                .windows(PASS.len())
+                .any(|part| part == PASS.as_bytes())
+        );
+        let vault = RememberVault::open(dir.path()).unwrap();
+        assert!(
+            RememberStore::load(&vault)
+                .unwrap()
+                .unwrap()
+                .password()
+                .is_some_and(|value| value == PASS)
         );
         RememberStore::clear(&vault).unwrap();
         assert!(RememberStore::load(&vault).unwrap().is_none());
