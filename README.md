@@ -41,7 +41,7 @@ Từ v3.0.17, bấm **Chọn 2–3 tệp** trong một công cụ. Các tệp d�
 
 ### Theo dõi lô từ điện thoại
 
-Ở bản MedCat có tính năng **Điện thoại**, mở lô trên Windows rồi chọn **Điện thoại** để tạo QR ghép cặp. Trình duyệt Android/iOS có thể xem tiến độ, yêu cầu dừng hoặc yêu cầu chạy lô đã đối chiếu. Việc ghi vẫn phải xác nhận trên Windows. Xem [cách thiết lập Cloudflare Access để dùng qua Internet hoặc qua VPN](<docs/mobile-remote.md>).
+Trong bản có [MedCat Remote qua trang chung](<docs/mobile-remote-relay.md>), mở lô trên Windows, bấm **Kết nối điện thoại** rồi quét QR. Điện thoại xem được tiến độ, gửi yêu cầu dừng hoặc yêu cầu bắt đầu; thao tác ghi vẫn xác nhận trên Windows. Dịch vụ chung phải được MedCat triển khai trước khi phát hành bản dùng relay. [Hướng dẫn VPN/Tunnel cho beta trước](<docs/mobile-remote.md>).
 
 ### 01 · Tra cứu
 

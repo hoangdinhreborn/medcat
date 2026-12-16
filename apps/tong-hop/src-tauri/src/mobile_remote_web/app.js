@@ -13,7 +13,10 @@ let pairCode = (() => {
 })();
 
 document.addEventListener("DOMContentLoaded", () => {
-  const POLL_MS = 2000;
+  // Only the exact Worker share path may select a relay; never read an origin or route from the QR token.
+  const scopePath = /^\/s\/[0-9a-f]{32}\/$/.test(window.location.pathname ?? "")
+    ? window.location.pathname.slice(0, -1) : "";
+  const POLL_MS = scopePath ? 3000 : 2000;
   const BACKOFF_MAX_MS = 12000;
   const TIMEOUT_MS = 7000;
   const FRESH_MS = 9000;
@@ -123,19 +126,19 @@ document.addEventListener("DOMContentLoaded", () => {
         options.headers["Content-Type"] = "application/json";
         options.body = JSON.stringify(body);
       }
-      const response = await fetch(path, options);
+      const response = await fetch(`${scopePath}${path}`, options);
       const { status } = response;
       // A Fetch redirect must never forward a credential. Access login only
       // runs as a user-initiated top-level navigation, on the configured host.
       if (response.type === "opaqueredirect" || response.redirected || (status >= 300 && status < 400)) {
-        return { status, ok: false, issue: "access" };
+        return { status, ok: false, issue: scopePath ? "unavailable" : "access" };
       }
       if (status === 429) return { status, ok: false, issue: "limited" };
       if (status === 503) return { status, ok: false, issue: "unavailable" };
       // The local API does not return HTML; a proxy may show an Access page
       // directly rather than redirecting to it.
       if (/^text\/html\b/i.test(response.headers.get("content-type") ?? "")) {
-        return { status, ok: false, issue: "access" };
+        return { status, ok: false, issue: scopePath ? "unavailable" : "access" };
       }
       return { status, ok: response.ok, data: readJson && response.ok ? await response.json() : null };
     } finally {
@@ -193,7 +196,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ui.connection.dataset.tone = tone;
     setText(ui.pairCheck, pairCheck);
     ui.pairComparison.hidden = !pairCheck;
-    const needsAccessHint = connection === "unpaired" || connection === "access";
+    const needsAccessHint = !scopePath && (connection === "unpaired" || connection === "access");
     setText(ui.pairFeedback, showData ? [pairFeedback, needsAccessHint ? accessPairingHint : ""].filter(Boolean).join(" ") : "");
     ui.refresh.disabled = !showData || !foreground() || !online() || Boolean(currentAction) || pairing || Boolean(pollOperation);
     ui.accessLogin.hidden = !showData || connection !== "access";

@@ -32,7 +32,7 @@ function eventTarget() {
   };
 }
 
-function browser({ hash = "", query = "", online = true } = {}) {
+function browser({ hash = "", query = "", pathname = "/", online = true } = {}) {
   const elements = new Map();
   const calls = [];
   const responses = [];
@@ -43,7 +43,7 @@ function browser({ hash = "", query = "", online = true } = {}) {
   let time = 0;
   const window = {
     ...eventTarget(),
-    location: { href: origin + query + hash, hash, replace: (url) => {
+    location: { href: new URL(pathname + query + hash, origin).href, pathname, hash, replace: (url) => {
       navigations.push(new URL(url, window.location.href).href);
     } },
     history: { replaceState: (_state, _title, href) => {
@@ -110,8 +110,8 @@ function browser({ hash = "", query = "", online = true } = {}) {
   };
 }
 
-function assertPairRequest(call, href = origin) {
-  assert.equal(call.url, "/api/pair");
+function assertPairRequest(call, href = origin, path = "/api/pair") {
+  assert.equal(call.url, path);
   assert.equal(call.href, href);
   assert.equal(call.options.redirect, "manual");
   assert.equal(call.options.mode, "same-origin");
@@ -120,6 +120,35 @@ function assertPairRequest(call, href = origin) {
   assert.equal(call.options.referrer, "");
   assert.deepEqual(JSON.parse(call.options.body), { code: qrGrant });
 }
+
+test("relay QR scopes every request and starts paired without Windows comparison", async () => {
+  const share = "/s/" + "0011223344556677".repeat(2) + "/";
+  const b = browser({ hash: qrHash, pathname: share });
+  await b.load(reply(204), reply(200, inReview));
+  await b.tick(550);
+  assertPairRequest(b.posts()[0], new URL(share, origin).href, `${share}api/pair`);
+  assert.equal(b.calls[1].url, `${share}api/status`);
+  assert.equal(b.el("connection-label").textContent, "Đã kết nối");
+  assert.equal(b.el("pair-comparison").hidden, true);
+  assert.equal(b.el("access-login").hidden, true);
+  b.queue(reply(204), reply(200, { ...inReview, startPending: true }));
+  b.el("request-start").dispatch("click");
+  await flush();
+  assert.equal(b.posts()[1].url, `${share}api/request-start`);
+  assert.deepEqual(b.unexpected, []);
+});
+
+test("a relay redirect is never followed and must not offer Cloudflare login", async () => {
+  const share = "/s/" + "aaaa1111".repeat(4) + "/";
+  const b = browser({ pathname: share, hash: qrHash });
+  await b.load(reply(0, null, "opaqueredirect"), reply(503, null));
+  await b.tick(550);
+  assert.equal(b.posts().length, 1);
+  assert.equal(b.posts()[0].url, `${share}api/pair`);
+  assert.equal(b.posts()[0].options.redirect, "manual");
+  assert.deepEqual(b.navigations, []);
+  assert.equal(b.el("access-login").hidden, true);
+});
 
 test("QR-only markup has no entry form and unauthenticated status offers QR instructions", async () => {
   assert.doesNotMatch(html, /<(?:form|input|textarea)\b|type="submit"/i);

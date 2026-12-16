@@ -44,13 +44,12 @@ export type IntakePreview = {
   issues: {line: number; message: string}[];
 };
 export type MobileRemoteState = {
-  enabled: boolean; pairPending: boolean; paired: boolean; startPending: boolean;
-  pairCheck?: string | null; qrSvg?: string | null; pairOrigin?: string | null;
+  enabled: boolean; paired: boolean; startPending: boolean;
+  qrSvg?: string | null;
 };
 export type DesktopApi = {
   mobileState?(): Promise<Result<MobileRemoteState>>;
-  mobileEnable?(input: {origin: string; jobId: string}): Promise<Result<MobileRemoteState>>;
-  mobileApprove?(input: {pairCheck: string}): Promise<Result<MobileRemoteState>>;
+  mobileEnable?(input: {jobId: string}): Promise<Result<MobileRemoteState>>;
   mobileDisable?(): Promise<Result<MobileRemoteState>>;
   mobileDismissStart?(): Promise<Result<MobileRemoteState>>;
   intakeTemplate(): Promise<Result<boolean>>;

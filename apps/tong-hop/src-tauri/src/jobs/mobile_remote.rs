@@ -310,7 +310,7 @@ fn add_counts(view: &mut RemoteProgress, count: &Counts) {
 
 /// The fresh job UUID binds frozen write inputs. Hash it with the ordered row
 /// states, refusal flags, and local choices that determine the current review.
-/// Only the digest reaches the server, where it is internal to notifications.
+/// The digest stays on Windows. The relay sees only a random review token.
 fn revision<'a>(runs: impl Iterator<Item = &'a StoredRun>) -> Option<String> {
     struct HashWriter(Sha256);
     impl Write for HashWriter {

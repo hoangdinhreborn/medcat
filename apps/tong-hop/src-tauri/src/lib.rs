@@ -11,6 +11,9 @@ pub mod licensing;
 pub mod medinet;
 #[cfg(any(feature = "desktop", test))]
 #[cfg_attr(all(test, not(feature = "desktop")), allow(dead_code))]
+mod mobile_relay;
+#[cfg(any(feature = "desktop", test))]
+#[allow(dead_code)] // Shared DTOs remain active; loopback is retained for the previous beta tests.
 mod mobile_remote;
 pub mod models;
 #[cfg(all(windows, any(feature = "desktop", test)))]

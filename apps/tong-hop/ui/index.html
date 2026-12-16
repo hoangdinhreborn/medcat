@@ -21,7 +21,7 @@
         <button type="button" class="btn btn--ghost" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog">Buy me a coffee</button>
         <div class="account" id="account" hidden>
           <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
-          <button type="button" class="btn btn--ghost" id="mobile-open" aria-haspopup="dialog" aria-controls="mobile-dialog" hidden>Điện thoại</button>
+          <button type="button" class="btn btn--ghost" id="mobile-open" aria-haspopup="dialog" aria-controls="mobile-dialog" hidden>Kết nối điện thoại</button>
           <button type="button" class="btn btn--ghost" id="history-toggle" aria-controls="history-view" aria-expanded="false">Lịch sử chạy</button>
           <button type="button" class="btn btn--ghost" id="signout">Đăng xuất</button>
         </div>
@@ -386,23 +386,13 @@
     <h2 id="mobile-title">Điều khiển bằng điện thoại</h2>
     <div class="modal-panel__body stack">
       <p class="muted" id="mobile-scope"></p>
-      <form class="stack" id="mobile-setup">
-        <label class="field"><span>Địa chỉ HTTPS do quản trị viên cấu hình</span><input type="url" class="input" id="mobile-origin" autocomplete="off" spellcheck="false" maxlength="250" placeholder="https://remote.maintaindev.id.vn" aria-describedby="mobile-origin-hint" required></label>
-        <p class="muted" id="mobile-origin-hint">Chỉ dùng địa chỉ HTTPS trên mạng riêng (VPN) hoặc được quản trị viên bảo vệ bằng Cloudflare Access. Không dùng địa chỉ công khai không yêu cầu đăng nhập.</p>
-        <div class="actions"><button class="btn btn--outline" type="submit" id="mobile-enable">Tạo mã QR ghép cặp</button></div>
-      </form>
       <section class="mobile-pairing" id="mobile-pairing" hidden>
-        <h3>Quét mã QR để ghép cặp</h3>
-        <p class="muted"><strong>Mạng riêng (VPN):</strong> Kết nối điện thoại vào mạng riêng trước khi quét.</p>
-        <p class="muted"><strong>Cloudflare Access:</strong> Trước khi quét, mở địa chỉ HTTPS bên dưới bằng Safari hoặc Chrome trên điện thoại và đăng nhập bằng tài khoản được cấp quyền. Sau đó quét mã QR và mở bằng cùng trình duyệt. Nếu thấy màn hình đăng nhập, hãy đăng nhập rồi quét lại.</p>
-        <p class="mobile-pair-origin"><strong>Địa chỉ HTTPS:</strong> <bdi id="mobile-pair-origin"></bdi></p>
-        <p class="muted">Mã QR chỉ dùng một lần và hết hạn sau 5 phút. Nếu hết hạn, hãy tạo mã QR mới trên Windows.</p>
-        <img id="mobile-qr" class="coffee-qr" width="240" height="240" alt="Mã QR ghép cặp điện thoại">
+        <h3>Quét QR để mở trang điều khiển</h3>
+        <p class="muted">Dùng camera trên điện thoại để quét. Mã dùng một lần, hết hạn sau 5 phút. Chỉ quét bằng điện thoại bạn muốn cấp quyền; không gửi ảnh mã cho người khác.</p>
+        <span id="mobile-qr-placeholder" class="skeleton mobile-qr-placeholder" aria-hidden="true" hidden></span>
+        <img id="mobile-qr" class="coffee-qr" width="240" height="240" alt="Mã QR mở trang điều khiển MedCat" hidden>
       </section>
-      <div class="stack" id="mobile-approval" hidden>
-        <p>Chỉ chấp nhận nếu mã trên điện thoại khớp: <strong id="mobile-pair-check"></strong></p>
-        <div class="actions"><button class="btn btn--outline" type="button" id="mobile-approve">Mã khớp · Chấp nhận</button></div>
-      </div>
+      <div class="actions" id="mobile-retry-area" hidden><button class="btn btn--outline" type="button" id="mobile-retry">Tạo QR mới</button></div>
       <div class="stack" id="mobile-request" hidden>
         <p>Điện thoại yêu cầu chạy lô. Hãy xem lại lô và dùng nút ghi trên Windows nếu đồng ý.</p>
         <div class="actions"><button class="btn btn--ghost" type="button" id="mobile-dismiss">Bỏ yêu cầu</button></div>

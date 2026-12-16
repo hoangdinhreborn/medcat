@@ -1,4 +1,6 @@
-# MedCat · điều khiển từ điện thoại
+# MedCat · điều khiển từ điện thoại (beta QR qua VPN/Tunnel)
+
+Hướng dẫn này dành cho beta `medcat-beta-v3.0.21-qr.1`. Bản dùng [trang chung MedCat Remote](<mobile-remote-relay.md>) không dùng cấu hình VPN/Tunnel riêng trên mỗi máy khách.
 
 Điện thoại dùng Safari/Chrome; không cần cài ứng dụng. MedCat trên Windows vẫn chạy lô, lưu dữ liệu và giao tiếp với Medinet. Máy Windows phải bật, không ngủ và giữ phiên Medinet còn hiệu lực.
 

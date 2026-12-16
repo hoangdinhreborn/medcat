@@ -334,7 +334,7 @@ async fn medinet(
     updates: tauri::State<'_, Updates>,
     installer: tauri::State<'_, Installer>,
     license: tauri::State<'_, Arc<crate::licensing::License>>,
-    mobile: tauri::State<'_, crate::mobile_remote::MobileRemote>,
+    mobile: tauri::State<'_, crate::mobile_relay::MobileRelay>,
     action: String,
     payload: Value,
 ) -> ApiResult<Value> {
@@ -349,28 +349,14 @@ async fn medinet(
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase", deny_unknown_fields)]
             struct MobileEnable {
-                origin: String,
                 job_id: String,
             }
             let request: MobileEnable = decode(payload)?;
             let source = jobs.mobile_share(exact_id(&request.job_id)?)?;
             return value(
                 mobile
-                    .enable(&request.origin, source)
+                    .enable(source)
                     .await
-                    .map_err(|message| error("mobile-remote", message))?,
-            );
-        }
-        "mobileApprove" => {
-            #[derive(serde::Deserialize)]
-            #[serde(rename_all = "camelCase", deny_unknown_fields)]
-            struct ApproveMobile {
-                pair_check: String,
-            }
-            let request: ApproveMobile = decode(payload)?;
-            return value(
-                mobile
-                    .approve(&request.pair_check)
                     .map_err(|message| error("mobile-remote", message))?,
             );
         }
@@ -820,7 +806,7 @@ pub fn run() {
                 });
             }
             app.manage(jobs.clone());
-            app.manage(crate::mobile_remote::MobileRemote::default());
+            app.manage(crate::mobile_relay::MobileRelay::default());
             app.manage(Updates::new(update_enabled));
             app.manage(Installer::default());
             let weak = Arc::downgrade(&jobs);
@@ -850,7 +836,7 @@ pub fn run() {
                     });
                 }
                 WindowEvent::CloseRequested { api, .. } => {
-                    if let Some(mobile) = win.try_state::<crate::mobile_remote::MobileRemote>() {
+                    if let Some(mobile) = win.try_state::<crate::mobile_relay::MobileRelay>() {
                         mobile.disable();
                     }
                     match controller.request_window_close() {

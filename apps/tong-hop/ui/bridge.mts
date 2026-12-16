@@ -20,7 +20,7 @@ async function call<T>(action: Action, payload?: unknown): Promise<Result<T>> {
 
 const bridge: DesktopApi = {
   mobileState: () => call('mobileState'), mobileEnable: input => call('mobileEnable', input),
-  mobileApprove: input => call('mobileApprove', input), mobileDisable: () => call('mobileDisable'),
+  mobileDisable: () => call('mobileDisable'),
   mobileDismissStart: () => call('mobileDismissStart'),
   adminWards: input => call('adminWards', input),
   intakeAddresses: input => call('intakeAddresses', input),

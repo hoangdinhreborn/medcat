@@ -141,12 +141,12 @@ windows_companion:
   trigger:
     selector: '#mobile-open'
     el: button
-    label: Điện thoại
+    label: Kết nối điện thoại
     shape: ghost
     intent: neutral
-    action: open(#mobile-dialog)
+    action: open(#mobile-dialog) and create QR for exact share candidate if not connected
     aria: {haspopup: dialog, controls: mobile-dialog}
-    attention_when: pairing or start request awaits Windows operator
+    attention_when: start request awaits Windows operator
   overlay:
     selector: '#mobile-dialog'
     type: dialog
@@ -161,17 +161,13 @@ windows_companion:
       gap: 12
       data_source: desktop mobile remote state
       states:
-        loading: {type: existing-desktop-state, disables_mutations: true}
-        empty: {message: Nhập địa chỉ HTTPS do quản trị viên cấu hình.}
+        loading: {type: skeleton, mirror: true, animation: pulse, selector: '#mobile-qr-placeholder', disables_mutations: true}
+        empty: {message: Mở một lô đang chạy hoặc lô đã xem trước để kết nối.}
         error: {message: Không thể thiết lập hoặc cập nhật kết nối., from: '#mobile-error'}
       children:
         - {el: text, bind: '#mobile-scope'}
-        - {el: input, selector: '#mobile-origin', label: Địa chỉ HTTPS do quản trị viên cấu hình, shape: outline, intent: neutral, action: edit(configured HTTPS origin)}
-        - {el: button, selector: '#mobile-enable', label: Tạo mã QR ghép cặp, shape: outline, intent: neutral, action: submit(configured HTTPS origin)}
-        - {el: image, selector: '#mobile-qr', size: 240, alt: Mã QR ghép cặp điện thoại, visible_when: unclaimed QR grant, single_use: true, expires_minutes: 5}
-        - {el: text, bind: '#mobile-pair-origin', visible_when: unclaimed QR grant, purpose: configured origin without pairing credential}
-        - {el: text, bind: '#mobile-pair-check', purpose: visual-comparison-only}
-        - {el: button, selector: '#mobile-approve', label: Mã khớp · Chấp nhận, shape: outline, intent: neutral, action: approve(pairing locally)}
+        - {el: image, selector: '#mobile-qr', size: 240, alt: Mã QR mở trang điều khiển MedCat, visible_when: unclaimed QR grant, single_use: true, expires_minutes: 5}
+        - {el: button, selector: '#mobile-retry', label: Tạo QR mới, shape: outline, intent: neutral, action: create fresh grant, visible_when: expired or failed}
         - {el: text, bind: '#mobile-request', purpose: review on Windows, implies_write_approval: false}
         - {el: button, selector: '#mobile-dismiss', label: Bỏ yêu cầu, shape: ghost, intent: neutral, action: dismiss(start request)}
         - {el: status, bind: '#mobile-status', aria: polite}
@@ -186,12 +182,12 @@ windows_companion:
 
 behavior:
   pairing:
-    request: 'POST /api/pair {code}'
+    request: 'POST /s/<shareId>/api/pair {code}'
     qr: one-use bootstrap from URL fragment; no automatic resubmission
-    completion: matching comparison code and local approval on Windows are required
-    access: 'Use the configured HTTPS origin (e.g. https://remote.maintaindev.id.vn). Sign in when required, then scan the QR again in the same browser. API requests never follow redirects or replay a code after login.'
-    network: 'Supports private VPN and identity-gated HTTPS; the QR does not grant access to the network or bypass sign-in.'
-  polling: {foreground_only: true, single_flight: true, interval_ms: 2000, max_backoff_ms: 12000, timeout_ms: 7000, freshness_ms: 9000}
+    completion: first valid scan pairs the exact share; starting writes still requires explicit Windows confirmation
+    network: Windows makes an opt-in outbound HTTPS connection to the fixed service; no listener or customer-installed Tunnel
+    legacy_preview: only prior beta builds use a configured VPN or Tunnel/Access and Windows comparison
+  polling: {foreground_only: true, single_flight: true, interval_ms: 3000, max_backoff_ms: 12000, timeout_ms: 7000, freshness_ms: 9000}
   actions:
     require_fresh_paired_status: true
     automatic_post_retry: false

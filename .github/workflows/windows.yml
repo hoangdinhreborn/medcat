@@ -121,6 +121,20 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
+      - name: Xác minh pilot MedCat Remote trước khi phát hành
+        shell: bash
+        env:
+          PILOT_VERIFIED: ${{ vars.MEDCAT_REMOTE_PILOT_VERIFIED }}
+        run: |
+          set -euo pipefail
+          if [[ "$PILOT_VERIFIED" != 'true' ]]; then
+            echo '::error::Chỉ phát hành sau khi đã kiểm tra pilot MedCat Remote và đặt MEDCAT_REMOTE_PILOT_VERIFIED=true.'
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 10 \
+            'https://remote.maintaindev.id.vn/s/00000000000000000000000000000000/' \
+            --output "$RUNNER_TEMP/medcat-remote.html"
+          grep -Fq 'id="connection-title"' "$RUNNER_TEMP/medcat-remote.html"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: medcat-windows-x64
@@ -139,9 +153,9 @@ jobs:
           Bản thử nghiệm Windows x64. Tải **MedCat-Beta-Windows-x64.exe** trong Assets.
 
           - Bản beta không ký và không bật tự cập nhật. Không cài chồng lên bản chính đang dùng nếu cần giữ nguyên môi trường làm việc.
-          - Ghép điện thoại bằng QR, không nhập mã thủ công. Vẫn đối chiếu và duyệt trên Windows; việc ghi hồ sơ phải xác nhận riêng trên Windows.
-          - Để thử từ ngoài mạng, dùng VPN hoặc HTTPS qua Cloudflare Tunnel + Access đã cấu hình. Bản này chưa có relay chung cho nhiều khách hàng.
-          - [Hướng dẫn cấu hình và quét QR](https://github.com/hoangdinhreborn/medcat/blob/beta/docs/mobile-remote.md)
+          - Mở lô, bấm **Kết nối điện thoại**, quét QR để mở trang điều khiển. Việc ghi hồ sơ vẫn phải xác nhận trên Windows.
+          - Dùng dịch vụ relay chung, không cần cài VPN hoặc Tunnel ở máy khách. Bản này dành cho nhóm pilot đã được bật; chỉ dùng dữ liệu giả để thử.
+          - [Hướng dẫn MedCat Remote](https://github.com/hoangdinhreborn/medcat/blob/beta/docs/mobile-remote-relay.md)
           NOTES
           gh release create --verify-tag --prerelease --latest=false \
             --title "MedCat Windows Beta ${RELEASE_TAG#medcat-beta-}" \
