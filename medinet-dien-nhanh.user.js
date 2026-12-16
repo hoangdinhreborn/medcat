@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Medinet · Điền nhanh
 // @namespace    https://github.com/hoangdinhreborn
-// @version      1.8.6
+// @version      1.8.7
 // @description  Điền nhanh form Tiền sử, Hỏi bệnh, Lâm sàng, Cận lâm sàng, Hành chính
 // @author       hoangdinhreborn
 // @homepageURL  https://gist.github.com/hoangdinhreborn/32dc3479d83b93af88bafe23f5c91363
@@ -63,10 +63,6 @@
   };
   const PHAN_LOAI_OVERRIDES = {};
   const SO_LIEU = {
-    Mat_KhongKinh_MP: "10", Mat_KhongKinh_MT: "10",
-    Mat_KinhLo_MP: "10", Mat_KinhLo_MT: "10",   // ← Mẫu 5
-    Mat_CoKinh_MP: "10", Mat_CoKinh_MT: "10",   // ← Mẫu 5
-    ThiLuc_KhongKinh: "10", ThiLuc_CoKinh: "10",   // ← Mẫu 5 (hai mắt)
     TMH_TaiTrai_NoiThuong: "5", TMH_TaiPhai_NoiThuong: "5",
     TMH_TaiTrai_NoiTham: "0,5", TMH_TaiPhai_NoiTham: "0,5"
   };
@@ -661,7 +657,96 @@
     return loi.length ? `Không tìm thấy: ${loi.join(", ")}` : `đã điền ${n} dòng`;
   }
 
-  const fillTienSu = p => runRows(getTienSuValue, p).then(t => "Tiền sử: " + t);
+  const visibleMau2Rows = () => [...document.querySelectorAll(".row.form1000103")].filter(isVisible);
+
+  function getTienSuMau2Form(rows) {
+    const forms = rows.length === 1 ? [...rows[0].querySelectorAll(":scope > .formData > form")].filter(isVisible) : [];
+    return forms.length === 1 ? forms[0] : null;
+  }
+
+  function fillTienSuMau2(form) {
+    const fields = [
+      { field: "TS_BanThan_SanKhoa", value: "Bình thường",
+        details: ".TS_BanThan_SanKhoa_ChiTiet, .TS_BanThan_GhiChu" },
+      { field: "TS_BanThan_MacBenh", value: "Không",
+        details: ".TS_BanThan_MacBenh_DanhSachBenh, .TS_BanThan_MacBenh_Khac_ICD" },
+      { field: "TS_BanThan_DangDieuTriBenh", value: "Không", text: true }
+    ];
+    const writable = el => isVisible(el) && !el.closest(LOCKED_EDITOR);
+    let count = 0;
+    for (const { field, value, details, text } of fields) {
+      if (details && [...form.querySelectorAll(details)].some(el =>
+        el.querySelector('[aria-selected="true"], [aria-checked="true"], option:checked, .dx-tag') ||
+        [...el.querySelectorAll('input[type="text"], textarea')].some(input => input.value.trim()))) continue;
+      if (text) {
+        const inputs = [...form.querySelectorAll(`.${field} input.dx-texteditor-input`)].filter(isVisible);
+        if (inputs.length !== 1) continue;
+        const [input] = inputs;
+        if (!writable(input) || input.matches(":disabled") || input.readOnly || input.value.trim()) continue;
+        setDx(input, value);
+        if (input.value === value) count++;
+      } else {
+        count += pickEmptyRadio(form.querySelectorAll(`.${field} .dx-radiobutton`), value).count;
+      }
+    }
+    return `Tiền sử Mẫu 2: đã điền ${count} ô`;
+  }
+
+  function fillTiemChungMau2(form) {
+    // Chỉ dùng bảng đang hiển thị/chỉnh sửa, không chạm bảng phụ #dx-grid.
+    const grids = [...form.querySelectorAll(".KSKD18_TiemChung_Json .report-editor dx-data-grid")].filter(isVisible);
+    if (grids.length !== 1) return "Tiêm chủng Mẫu 2: không thấy đúng một bảng đang mở";
+    let count = 0;
+    for (const group of grids[0].querySelectorAll('.dx-datagrid-rowsview tr.dx-data-row .editorRadio[role="radiogroup"]')) {
+      if (!group.isConnected || !isVisible(group) || group.closest(".dx-datagrid-readonly")) continue;
+      count += pickEmptyRadio(group.querySelectorAll('[role="radio"]'), "Đã tiêm").count;
+    }
+    return `Tiêm chủng Mẫu 2: đã điền ${count} dòng`;
+  }
+  const TAM_THAN_FORMS = ".row.form1000278, .row.form1000283";
+  const ADHD_QUESTION_COUNT = 18;
+
+  function readTamThanScreen() {
+    const rows = [...document.querySelectorAll(TAM_THAN_FORMS)].filter(isVisible);
+    if (!rows.length) return null;
+    if (rows.length !== 1 || !rows[0].closest('.dx-multiview-item.dx-item-selected[role="tabpanel"]')) return {};
+    const [row] = rows;
+    // Nhận diện cả tab Phổ tự kỷ để Alt+1 không chạy nhầm tác vụ tiền sử cũ tại đó.
+    if (!row.matches(".form1000278")) return {};
+    const grids = [...row.querySelectorAll(":scope > .formData .DanhGiaTamThan_ChiTiet .report-editor dx-data-grid")].filter(isVisible);
+    return { row, grid: grids.length === 1 ? grids[0] : null };
+  }
+
+  function fillAdhdNoSymptoms(expected) {
+    const screen = readTamThanScreen();
+    if (screen?.row !== expected.row || screen.grid !== expected.grid) throw new Error("Tab sàng lọc đã thay đổi; chưa điền.");
+    const questions = [...screen.grid.querySelectorAll('.dx-datagrid-rowsview tr.dx-data-row[aria-rowindex]')].filter(isVisible);
+    const byNumber = new Map(questions.map(row => [Number(row.cells[0]?.textContent.trim()), row]));
+    if (questions.length !== ADHD_QUESTION_COUNT || byNumber.size !== ADHD_QUESTION_COUNT)
+      throw new Error("Bảng sàng lọc chưa tải đủ hoặc số thứ tự không khớp; chưa điền.");
+
+    const plan = [];
+    const locked = el => el.closest(LOCKED_EDITOR + ", .dx-datagrid-readonly");
+    for (let i = 1; i <= ADHD_QUESTION_COUNT; i++) {
+      const row = byNumber.get(i);
+      if (!row) throw new Error(`Bảng sàng lọc thiếu câu ${i}; chưa điền.`);
+      const lists = [...row.querySelectorAll('.dx-editor-cell [role="listbox"]')].filter(isVisible);
+      if (lists.length !== 1 || locked(lists[0])) continue;
+      const options = [...lists[0].querySelectorAll('[role="option"]')];
+      if (options.some(isSel)) continue;
+      const targets = options.filter(x => isVisible(x) && !locked(x) && x.querySelector(".dx-list-item-content")?.textContent.trim() === "Không có");
+      if (targets.length !== 1) throw new Error(`Câu ${i}: không tìm thấy lựa chọn Không có; chưa điền.`);
+      plan.push({ option: targets[0], options });
+    }
+    let count = 0;
+    for (const { option, options } of plan) {
+      if (!option.isConnected || !isVisible(option) || locked(option) || options.some(isSel)) continue;
+      option.click();
+      if (isSel(option)) count++;
+    }
+    return `Giảm chú ý - tăng động: đã điền ${count} câu`;
+  }
+
   const fillMau4 = p => runRows(c => getMau4Value(c) ?? getTienSuValue(c), p).then(t => "Hỏi bệnh: " + t);
 
   const findPhanLoai = k => {
@@ -699,6 +784,24 @@
       maxWait: 8000
     });
     return r.ok;
+  }
+
+  function fillVision() {
+    const find = field => document.querySelector(`.${field} input.dx-texteditor-input`);
+    const combinedUncorrected = find("ThiLuc_KhongKinh");
+    const combinedCorrected = find("ThiLuc_CoKinh");
+    // The paired, combined fields are the Mẫu 5 layout. Do not fill per-eye alternatives there.
+    const inputs = combinedUncorrected && combinedCorrected
+      ? [combinedUncorrected, combinedCorrected]
+      : [find("Mat_KhongKinh_MP"), find("Mat_KhongKinh_MT")];
+    if (!inputs.some(Boolean) && combinedUncorrected) inputs.push(combinedUncorrected);
+    let filled = 0;
+    for (const input of inputs) {
+      if (!input || input.disabled || input.readOnly || input.value.trim()) continue;
+      setText(input, "10");
+      filled++;
+    }
+    return filled;
   }
 
   async function fillLamSang(onProgress) {
@@ -746,7 +849,8 @@
     }
     // MuMau_GiaTri: cố ý để trống = không mù màu (không select gì)
 
-    // (6) Số liệu
+    // (6) Thị lực theo bố cục mẫu; không sửa số đo đã có.
+    n += fillVision();
     for (const [field, val] of Object.entries(SO_LIEU)) {
       const inp = document.querySelector(`.${field} input.dx-texteditor-input`);
       if (inp && inp.value !== String(val)) { setText(inp, String(val)); n++; }
@@ -757,62 +861,98 @@
       : `Lâm sàng: xong ${n} thao tác`;
   }
 
-  async function fillNuocTieu() {
-    if (!document.querySelector(".NuocTieu_BC, .NuocTieu_NiTrit"))
-      return "Không thấy form âm tính";
-    let n = 0;
-    const loi = [];
-    for (const key of NUOC_TIEU_NEG) {
-      const inp = document.querySelector(`.NuocTieu_${key} input.dx-texteditor-input`);
-      if (!inp) { loi.push(key); continue; }
-      if (inp.value !== "Negative") { setDx(inp, "Negative"); n++; }
-    }
-    const radio = [...document.querySelectorAll(".NuocTieu_NiTrit .dx-radiobutton")]
-      .find(x => x.textContent.trim() === NUOC_TIEU_NITRIT);
-    if (!radio) loi.push("NiTrit");
-    else if (radio.getAttribute("aria-checked") !== "true") {
-      radio.click();
-      if (radio.getAttribute("aria-checked") !== "true")
-        fire(radio.querySelector(".dx-radiobutton-icon") || radio);
-      n++;
-    }
-    return loi.length ? `Âm tính: không thấy ${loi.join(", ")}` : `Âm tính: xong ${n} ô`;
+  const CLS_RECRUITMENT = ".DHDL_NuocTieu_BC, .DHDL_NuocTieu_NiTrit";
+  const CLS_PERIODIC = ".NuocTieu_BC, .NuocTieu_NiTrit";
+  const CLS_DRUGS = MA_TUY_LIST.map(key => `.XN_${key}`).join(", ");
+  const LOCKED_EDITOR = '.dx-state-disabled, .dx-state-readonly, [aria-disabled="true"], [aria-readonly="true"], [inert]';
+
+  function isVisible(el) {
+    return el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible" &&
+      !el.closest('[hidden], [aria-hidden="true"]');
   }
 
-  async function fillMaTuy() {
+  function readClsScope() {
+    const forms = new Set([...document.querySelectorAll(`${CLS_RECRUITMENT}, ${CLS_PERIODIC}, ${CLS_DRUGS}`)]
+      .filter(isVisible).map(el => el.closest("form")).filter(Boolean));
+    if (forms.size !== 1) return { error: "Hãy mở đúng một phiếu cận lâm sàng trước khi điền." };
+    const [form] = forms;
+    const fields = [...form.querySelectorAll(".LoaiKham")];
+    let recruitment = false;
+    let periodic = true;
+    if (fields.length || form.querySelector(CLS_RECRUITMENT)) {
+      // ID dx-… là ID sinh động để điều hướng bàn phím, không phải mã loại khám.
+      const lists = fields.length === 1 ? [...fields[0].querySelectorAll('[role="listbox"]')].filter(isVisible) : [];
+      const options = lists.length === 1 ? [...lists[0].querySelectorAll('[role="option"]')] : [];
+      const checked = label => {
+        const matches = options.filter(el => el.querySelector(".dx-list-item-content")?.textContent.trim().toLocaleLowerCase("vi") === label);
+        if (matches.length !== 1) return null;
+        const [option] = matches;
+        const state = option.getAttribute("aria-selected");
+        const box = option.querySelector('[role="checkbox"]')?.getAttribute("aria-checked");
+        if (state === "true" || box === "true") return true;
+        return state === "false" || box === "false" ? false : null;
+      };
+      recruitment = checked("khám tuyển");
+      periodic = checked("khám định kỳ");
+      if (recruitment === null || periodic === null) return { error: "Không đọc được đủ hai lựa chọn trong mục Loại khám của Medinet." };
+    }
+    const label = recruitment === periodic ? "CLS cả hai" : recruitment ? "CLS khám tuyển" : "CLS định kỳ";
+    return { form, recruitment, periodic, label };
+  }
+
+  function fillEmptyRadio(form, field, label) {
+    return pickEmptyRadio(form.querySelectorAll(`.${field} .dx-radiobutton`), label);
+  }
+
+  function pickEmptyRadio(options, label) {
+    const radios = [...options];
+    const targets = radios.filter(el => isVisible(el) && el.textContent.trim() === label);
+    if (targets.length !== 1) return { missing: true, count: 0 };
+    const [radio] = targets;
+    if (!radio.isConnected || radios.some(el => el.getAttribute("aria-checked") !== "false") || radio.closest(LOCKED_EDITOR))
+      return { count: 0 };
+    radio.click();
+    if (radio.getAttribute("aria-checked") !== "true" && radio.isConnected && !radio.closest(LOCKED_EDITOR))
+      fire(radio.querySelector(".dx-radiobutton-icon") || radio);
+    return { count: Number(radio.getAttribute("aria-checked") === "true") };
+  }
+
+  function fillNuocTieu(form, prefix, label) {
     let n = 0;
-    const loi = [];
-    for (const key of MA_TUY_LIST) {
-      const radios = [...document.querySelectorAll(`.XN_${key} .dx-radiobutton`)];
-      const radio = radios.find(x => x.textContent.trim() === MA_TUY_DEFAULT);
-      if (!radio) { loi.push(key); continue; }
-      if (radio.getAttribute("aria-checked") !== "true") {
-        radio.click();
-        if (radio.getAttribute("aria-checked") !== "true")
-          fire(radio.querySelector(".dx-radiobutton-icon") || radio);
-        n++;
+    const missing = [];
+    for (const key of NUOC_TIEU_NEG) {
+      const inputs = [...form.querySelectorAll(`.${prefix}NuocTieu_${key} input.dx-texteditor-input`)].filter(isVisible);
+      if (inputs.length !== 1) { missing.push(key); continue; }
+      const [input] = inputs;
+      if (!input.matches(":disabled") && !input.readOnly && !input.closest(LOCKED_EDITOR) && !input.value.trim()) {
+        setDx(input, "Negative");
+        if (input.value === "Negative") n++;
       }
     }
-    return loi.length
-      ? `Ma túy: không thấy ${loi.join(", ")}`
-      : `Ma túy: xong ${n} ô`;
+    const nitrit = fillEmptyRadio(form, `${prefix}NuocTieu_NiTrit`, NUOC_TIEU_NITRIT);
+    if (nitrit.missing) missing.push("NiTrit");
+    return `${label}: điền ${n + nitrit.count} ô${missing.length ? `; thiếu ${missing.join(", ")}` : ""}`;
   }
 
-  // Hàm tổng: điền cả nước tiểu + ma túy (dùng cho nút "Cận lâm sàng")
-  async function fillCanLamSang(onProgress) {
+  function fillCanLamSang(onProgress, requested) {
+    const { form, recruitment, periodic } = readClsScope();
+    if (form !== requested.form || recruitment !== requested.recruitment || periodic !== requested.periodic)
+      throw new Error("Phiếu hoặc Loại khám đã thay đổi. Hãy kiểm tra rồi bấm điền lại.");
     const parts = [];
-
-    if (document.querySelector(".NuocTieu_BC, .NuocTieu_NiTrit")) {
-      onProgress?.("Điền nước tiểu...");
-      parts.push(await fillNuocTieu());
+    const addUrine = (selector, prefix, label) => {
+      onProgress?.(`Đang xử lý ${label.toLowerCase()}...`);
+      parts.push([...form.querySelectorAll(selector)].some(isVisible)
+        ? fillNuocTieu(form, prefix, label) : `${label}: không thấy nhóm nước tiểu`);
+    };
+    if (recruitment || !periodic) addUrine(CLS_RECRUITMENT, "DHDL_", "Nước tiểu khám tuyển");
+    if (periodic || !recruitment) {
+      addUrine(CLS_PERIODIC, "", "Nước tiểu định kỳ");
+      if ([...form.querySelectorAll(CLS_DRUGS)].some(isVisible)) {
+        let count = 0;
+        for (const key of MA_TUY_LIST) count += fillEmptyRadio(form, `XN_${key}`, MA_TUY_DEFAULT).count;
+        parts.push(`Ma túy: điền ${count} ô`);
+      }
     }
-
-    if (document.querySelector(".XN_Amphetamin, .XN_Marijuana")) {
-      onProgress?.("Điền xét nghiệm ma túy...");
-      parts.push(await fillMaTuy());
-    }
-
-    if (!parts.length) return "Không thấy form cận lâm sàng";
     return parts.join(" | ");
   }
 
@@ -1008,15 +1148,19 @@
       console.log("[fill] Địa điểm khám:", r);
     }
 
+    let provinceVerified = false;
     if (HANH_CHINH.tinhThanh) {
       onProgress?.("Tỉnh/Thành phố...");
       const r = await pickSelectBox(".DiaChiHienTai_Tinh", HANH_CHINH.tinhThanh, null,
         { label: "Tỉnh/Thành phố", maxWait: 15000 });
-      if (r.ok) n++; else loi.push("Tỉnh/Thành phố");
+      provinceVerified = r.ok;
+      if (provinceVerified) n++; else loi.push("Tỉnh/Thành phố");
       console.log("[fill] Tỉnh:", r);
     }
 
-    if (HANH_CHINH.xaPhuong) {
+    if (HANH_CHINH.xaPhuong && !provinceVerified) {
+      loi.push("Xã/Phường: chưa xác nhận được tỉnh/thành; giữ nguyên");
+    } else if (HANH_CHINH.xaPhuong) {
       onProgress?.("Xã/Phường...");
       const r = await pickSelectBox(".DiaChiHienTai_XaPhuong", HANH_CHINH.xaPhuong, null,
         { label: "Xã/Phường", maxWait: 30000 });
@@ -1224,10 +1368,10 @@
         <div class="mtf-body">
             <div id="mtfStatus" class="mtf-status">${ICONS.info}<span>Sẵn sàng.</span></div>
             <div class="mtf-actions">
-                <button id="mtfTienSuBtn" class="mtf-btn">${ICONS.history}<span>Tiền sử</span><kbd class="mtf-kbd">Alt+1</kbd></button>
+                <button id="mtfTienSuBtn" class="mtf-btn" title="Chỉ dùng sau khi đối chiếu hồ sơ: Mẫu 2 ghi Đã tiêm cho các mũi trống; tab Giảm chú ý - tăng động ghi Không có cho các câu trống.">${ICONS.history}<span>Tiền sử</span><kbd class="mtf-kbd">Alt+1</kbd></button>
                 <button id="mtfMau4Btn" class="mtf-btn">${ICONS.inquiry}<span>Hỏi bệnh</span><kbd class="mtf-kbd">Alt+2</kbd></button>
                 <button id="mtfLamSangBtn" class="mtf-btn">${ICONS.clinical}<span>Lâm sàng</span><kbd class="mtf-kbd">Alt+3</kbd></button>
-                <button id="mtfNuocTieuBtn" class="mtf-btn">${ICONS.lab}<span>Cận lâm sàng (Âm tính)</span><kbd class="mtf-kbd">Alt+4</kbd></button>
+                <button id="mtfNuocTieuBtn" class="mtf-btn" title="Chỉ dùng khi các kết quả cần điền đã được xác nhận âm tính">${ICONS.lab}<span>Điền cận lâm sàng · Âm tính</span><kbd class="mtf-kbd">Alt+4</kbd></button>
                 <button id="mtfHanhChinhBtn" class="mtf-btn">${ICONS.admin}<span>Hành chính</span><kbd class="mtf-kbd">Alt+5</kbd></button>
                 <button id="mtfConfigBtn" class="mtf-btn">${ICONS.settings}<span>Cấu hình hành chính</span></button>
             </div>
@@ -1442,18 +1586,18 @@
 
   let isRunning = false;
 
-  async function runTask(label, fn) {
+  async function runTask(label, fn, { toast = true, quiet = false } = {}) {
     if (isRunning) {
-      showToast("Đang chạy một tác vụ khác, vui lòng đợi xong.", "info");
+      if (toast && !quiet) showToast("Đang chạy một tác vụ khác, vui lòng đợi xong.", "info");
       return;
     }
     isRunning = true;
-    setStatus(`${label} đang chạy...`, "running");
+    if (!quiet) setStatus(`${label} đang chạy...`, "running");
     if (ui.autoHide.checked) { panel.style.display = "none"; await sleep(100); }
 
     let text, isError = false;
     try {
-      text = await fn(t => { setStatus(t, "running"); });
+      text = await fn(quiet ? undefined : t => { setStatus(t, "running"); });
       console.log(`[Điền nhanh] ${label}: ${text}`);
     } catch (e) {
       console.error(e);
@@ -1463,6 +1607,7 @@
       isRunning = false;
     }
 
+    if (quiet) return;
     setStatus(text, isError ? "error" : "success");
 
     if (ui.autoHide.checked) {
@@ -1470,20 +1615,52 @@
       setTimeout(() => { fab.style.background = "#0f766e"; }, 2500);
     }
 
-    showToast(`${isError ? "Lỗi " : "Xong "}${label}: ${text}`,
+    if (toast) showToast(`${isError ? "Lỗi " : "Xong "}${label}: ${text}`,
       isError ? "error" : "success");
   }
 
   const TASKS = [
-    { key: "Digit1", btn: ui.tienSuBtn, label: "Tiền sử", fn: fillTienSu },
+    { key: "Digit1", btn: ui.tienSuBtn, run: runTienSu },
     { key: "Digit2", btn: ui.mau4Btn, label: "Hỏi bệnh", fn: fillMau4 },
     { key: "Digit3", btn: ui.lamSangBtn, label: "Lâm sàng", fn: fillLamSang },
-    { key: "Digit4", btn: ui.nuocTieuBtn, label: "Cận lâm sàng", fn: fillCanLamSang },
+    { key: "Digit4", btn: ui.nuocTieuBtn, run: runSelectedCls },
     { key: "Digit5", btn: ui.hanhChinhBtn, label: "Hành chính", fn: fillHanhChinh }
   ];
 
+  function runTienSu() {
+    const screen = readTamThanScreen();
+    if (screen) {
+      if (!screen.grid) return;
+      return runTask("Giảm chú ý - tăng động", () => fillAdhdNoSymptoms(screen), { quiet: true });
+    }
+    const rows = visibleMau2Rows();
+    if (!rows.length) return runTask("Tiền sử", async p => "Tiền sử: " + await runRows(getTienSuValue, p));
+    const form = getTienSuMau2Form(rows);
+    if (!form) return;
+    return runTask("Tiền sử Mẫu 2", () => {
+      if (getTienSuMau2Form(visibleMau2Rows()) !== form) return "Phiếu đã thay đổi; không điền";
+      const history = fillTienSuMau2(form);
+      if (getTienSuMau2Form(visibleMau2Rows()) !== form) return history;
+      return `${history} | ${fillTiemChungMau2(form)}`;
+    }, { quiet: true });
+  }
+
+  function runSelectedCls() {
+    const scope = readClsScope();
+    if (scope.error) {
+      setStatus(scope.error, "error");
+      return;
+    }
+    return runTask(scope.label, onProgress => fillCanLamSang(onProgress, scope), { toast: false });
+  }
+
+  function startTask(task) {
+    if (isRunning) return;
+    return task.run ? task.run() : runTask(task.label, task.fn);
+  }
+
   for (const t of TASKS) {
-    t.btn.onclick = () => runTask(t.label, t.fn);
+    t.btn.onclick = () => startTask(t);
   }
 
   window.addEventListener("keydown", e => {
@@ -1491,8 +1668,9 @@
     const task = TASKS.find(t => t.key === e.code);
     if (!task) return;
     e.preventDefault();
-    runTask(task.label, task.fn);
+    if (e.repeat && (task.run === runTienSu || task.run === runSelectedCls)) return;
+    startTask(task);
   }, true);
 
-  console.log("[Medinet · Điền nhanh v1.8.6] Đã load.");
+  console.log("[Medinet · Điền nhanh v1.8.7] Đã load.");
 })();
