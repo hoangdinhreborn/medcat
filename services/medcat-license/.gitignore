@@ -1,6 +1,7 @@
 __pycache__/
 node_modules/
 .wrangler/
+admin-dist/
 wrangler.jsonc
 .dev.vars
 .dev.vars.*

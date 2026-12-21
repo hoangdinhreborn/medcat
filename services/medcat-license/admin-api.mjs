@@ -5,8 +5,10 @@ import {decryptSharedCode, encryptSharedCode, isSharedCode, rootKey, sharedCodeH
 const MAX_BODY = 1024;
 const MAX_DAYS = 3650;
 const DAY_MS = 86_400_000;
+const VN_OFFSET_MS = 7 * 3_600_000;
 const DEFAULT_DAYS = 14;
 const FULL_ID = /^mcl_[A-Za-z0-9_-]{22}$/u;
+const TOOLS = ['lookup', 'conclusion', 'cls', 'workplace', 'intake'];
 const ALLOWED_KEYS = new Set(['action', 'licenseId', 'days', 'code', 'expiresAt', 'activationRequired']);
 const STATUS_SQL = `CASE
   WHEN revoked_at IS NOT NULL THEN 'revoked'
@@ -193,10 +195,137 @@ async function mutate(db, input, now, secret, time) {
   throw new Error('action');
 }
 
+function vnDay(ms) {
+  return new Date(ms + VN_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+async function readAnalytics(db, now) {
+  const startDay = vnDay(now - 29 * DAY_MS);
+  const deviceSummary = await db.prepare(`SELECT
+      COUNT(*) AS totalDevices,
+      COALESCE(SUM(CASE WHEN last_seen_at >= ?1 THEN 1 ELSE 0 END), 0) AS activeDevices24h,
+      COALESCE(SUM(CASE WHEN last_seen_at >= ?2 THEN 1 ELSE 0 END), 0) AS activeDevices7d,
+      COALESCE(SUM(CASE WHEN last_seen_at >= ?3 THEN 1 ELSE 0 END), 0) AS activeDevices30d
+    FROM device_activity`).bind(now - DAY_MS, now - 7 * DAY_MS, now - 30 * DAY_MS).first();
+  const licenseSummary = await db.prepare(`WITH all_lic AS (
+      SELECT ${STATUS_SQL} AS status FROM licenses
+      UNION ALL
+      SELECT CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at <= ?1 THEN 'expired' ELSE 'active' END AS status FROM shared_licenses
+    ) SELECT
+      COUNT(*) AS total,
+      COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active,
+      COALESCE(SUM(CASE WHEN status = 'unactivated' THEN 1 ELSE 0 END), 0) AS unactivated,
+      COALESCE(SUM(CASE WHEN status = 'expired' THEN 1 ELSE 0 END), 0) AS expired,
+      COALESCE(SUM(CASE WHEN status = 'unbound' THEN 1 ELSE 0 END), 0) AS unbound,
+      COALESCE(SUM(CASE WHEN status = 'revoked' THEN 1 ELSE 0 END), 0) AS revoked
+    FROM all_lic`).bind(now).first();
+  const sharedDevices = await db.prepare(`SELECT COUNT(*) AS count
+    FROM shared_license_devices AS d
+    JOIN shared_licenses AS s ON s.id = d.license_id
+    WHERE s.revoked_at IS NULL AND s.expires_at > ?1`).bind(now).first();
+  const versions = (await db.prepare(`SELECT app_version AS version, COUNT(*) AS devices
+    FROM device_activity GROUP BY app_version ORDER BY devices DESC, app_version DESC LIMIT 12`).all()).results;
+  const licenseModes = (await db.prepare(`SELECT license_mode AS mode, COUNT(*) AS devices
+    FROM device_activity GROUP BY license_mode ORDER BY devices DESC`).all()).results;
+  const dauRows = (await db.prepare(`SELECT day, COUNT(*) AS activeDevices
+    FROM daily_active_devices WHERE day >= ?1 GROUP BY day`).bind(startDay).all()).results;
+  const dailyRunRows = (await db.prepare(`SELECT day,
+      COALESCE(SUM(runs_count), 0) AS runs,
+      COALESCE(SUM(rows_done), 0) AS rowsDone,
+      COALESCE(SUM(rows_failed), 0) AS rowsFailed
+    FROM daily_usage_stats WHERE day >= ?1 GROUP BY day`).bind(startDay).all()).results;
+  const toolRows = (await db.prepare(`SELECT tool,
+      COALESCE(SUM(runs_count), 0) AS runs,
+      COALESCE(SUM(finished_count), 0) AS finished,
+      COALESCE(SUM(failed_runs_count), 0) AS failedRuns,
+      COALESCE(SUM(rows_total), 0) AS rowsTotal,
+      COALESCE(SUM(rows_done), 0) AS rowsDone,
+      COALESCE(SUM(rows_failed), 0) AS rowsFailed,
+      COALESCE(SUM(rows_skipped), 0) AS rowsSkipped
+    FROM daily_usage_stats GROUP BY tool`).all()).results;
+
+  const dauMap = new Map(dauRows.map(row => [row.day, Number(row.activeDevices) || 0]));
+  const runMap = new Map(dailyRunRows.map(row => [row.day, row]));
+  const dailyActivity = [];
+  for (let offset = 29; offset >= 0; offset -= 1) {
+    const day = vnDay(now - offset * DAY_MS);
+    const run = runMap.get(day);
+    dailyActivity.push({
+      day,
+      activeDevices: dauMap.get(day) ?? 0,
+      runs: Number(run?.runs) || 0,
+      rowsDone: Number(run?.rowsDone) || 0,
+      rowsFailed: Number(run?.rowsFailed) || 0,
+    });
+  }
+
+  const toolMap = new Map(toolRows.map(row => [row.tool, row]));
+  const byTool = TOOLS.map(tool => {
+    const row = toolMap.get(tool);
+    return {
+      tool,
+      runs: Number(row?.runs) || 0,
+      finished: Number(row?.finished) || 0,
+      failedRuns: Number(row?.failedRuns) || 0,
+      rowsTotal: Number(row?.rowsTotal) || 0,
+      rowsDone: Number(row?.rowsDone) || 0,
+      rowsFailed: Number(row?.rowsFailed) || 0,
+      rowsSkipped: Number(row?.rowsSkipped) || 0,
+    };
+  });
+
+  const totals = byTool.reduce((acc, item) => ({
+    runs: acc.runs + item.runs,
+    rowsTotal: acc.rowsTotal + item.rowsTotal,
+    rowsDone: acc.rowsDone + item.rowsDone,
+    rowsFailed: acc.rowsFailed + item.rowsFailed,
+  }), {runs: 0, rowsTotal: 0, rowsDone: 0, rowsFailed: 0});
+
+  return {
+    generatedAt: now,
+    summary: {
+      totalDevices: Number(deviceSummary?.totalDevices) || 0,
+      activeDevices24h: Number(deviceSummary?.activeDevices24h) || 0,
+      activeDevices7d: Number(deviceSummary?.activeDevices7d) || 0,
+      activeDevices30d: Number(deviceSummary?.activeDevices30d) || 0,
+      totalRuns: totals.runs,
+      totalRowsTotal: totals.rowsTotal,
+      totalRowsDone: totals.rowsDone,
+      totalRowsFailed: totals.rowsFailed,
+      licenses: {
+        total: Number(licenseSummary?.total) || 0,
+        active: Number(licenseSummary?.active) || 0,
+        unactivated: Number(licenseSummary?.unactivated) || 0,
+        expired: Number(licenseSummary?.expired) || 0,
+        unbound: Number(licenseSummary?.unbound) || 0,
+        revoked: Number(licenseSummary?.revoked) || 0,
+        sharedActiveDevices: Number(sharedDevices?.count) || 0,
+      },
+    },
+    versions: versions.map(row => ({version: row.version, devices: Number(row.devices) || 0})),
+    licenseModes: licenseModes.map(row => ({mode: row.mode, devices: Number(row.devices) || 0})),
+    dailyActivity,
+    byTool,
+  };
+}
+
 export async function handleAdminApi(request, env, {origin, time = Date.now} = {}) {
   const url = new URL(request.url);
   if (url.protocol !== 'https:' || url.origin !== origin) return json(403, {error: 'forbidden'});
-  if (url.pathname !== '/admin/api/licenses' || url.search) return json(404, {error: 'not_found'});
+  const isLicenses = url.pathname === '/admin/api/licenses';
+  const isAnalytics = url.pathname === '/admin/api/analytics';
+  if (url.search || (!isLicenses && !isAnalytics)) return json(404, {error: 'not_found'});
+  if (isAnalytics) {
+    if (request.method !== 'GET') return json(405, {error: 'invalid_request'});
+    try {
+      const now = time();
+      if (!Number.isSafeInteger(now) || now < 0) throw new Error('time');
+      const db = env.DB.withSession('first-primary');
+      return json(200, await readAnalytics(db, now));
+    } catch {
+      return json(503, {error: 'unavailable'});
+    }
+  }
   if (request.method !== 'GET' && request.method !== 'POST') return json(405, {error: 'invalid_request'});
 
   let input;

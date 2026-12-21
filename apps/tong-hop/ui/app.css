@@ -68,9 +68,10 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: .5; }
 .brand-caption { margin-top: 3px; font-size: 11px; line-height: 1.2; font-weight: 600; color: var(--secondary); }
 .header-actions, .account { display: flex; align-items: center; flex-wrap: wrap; gap: var(--x4) var(--x8); min-width: 0; }
 .header-actions { justify-content: flex-end; padding-block: var(--x4); }
-.update-trigger { position: relative; }
-.update-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--radius-full); font-size: 10px; line-height: 16px; font-weight: 700; white-space: nowrap; }
+.update-trigger, .coming-trigger { position: relative; }
+.update-badge, .coming-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: var(--radius-full); font-size: 10px; line-height: 16px; font-weight: 700; white-space: nowrap; }
 .update-badge { background: var(--primary-mist); color: var(--primary-dark); }
+.coming-badge { background: var(--quiet); color: var(--secondary); font-weight: 600; }
 .update-notes { margin: 0; font: inherit; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .coffee-body { display: grid; justify-items: center; text-align: center; gap: var(--x8); }
 .coffee-qr { display: block; width: min(248px, 100%); height: auto; padding: var(--x12); background: var(--paper); border: 1px solid var(--quiet); border-radius: var(--radius-xl); }

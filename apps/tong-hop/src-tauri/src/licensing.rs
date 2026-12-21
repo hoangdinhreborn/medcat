@@ -55,6 +55,45 @@ struct CheckRequest<'a> {
     device_id: &'a str,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunMetric {
+    pub tool: &'static str,
+    pub outcome: &'static str,
+    pub total: usize,
+    pub done: usize,
+    pub failed: usize,
+    pub skipped: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TelemetryHeartbeat<'a> {
+    kind: &'static str,
+    device_id: &'a str,
+    app_version: &'a str,
+    license_mode: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TelemetryRun<'a> {
+    kind: &'static str,
+    device_id: &'a str,
+    app_version: &'a str,
+    license_mode: &'a str,
+    tool: &'a str,
+    outcome: &'a str,
+    total: usize,
+    done: usize,
+    failed: usize,
+    skipped: usize,
+}
+
+#[derive(Deserialize)]
+struct TelemetryAck {
+    ok: bool,
+}
+
 #[derive(Serialize)]
 struct EmptyRequest {}
 
@@ -353,6 +392,7 @@ impl Endpoint {
                 Method::Mode => "/v1/mode",
                 Method::Activate => "/v1/activate",
                 Method::Check => "/v1/check",
+                Method::Telemetry => "/v1/telemetry",
             })
             .map_err(|_| RemoteFailure::Unavailable)?;
         let mut response = self
@@ -405,6 +445,7 @@ enum Method {
     Mode,
     Activate,
     Check,
+    Telemetry,
 }
 
 #[derive(Deserialize)]
@@ -703,6 +744,61 @@ impl License {
             return state.view(now);
         }
         self.status()
+    }
+
+    fn telemetry_license_mode(&self) -> &'static str {
+        match self.state.lock().map(|state| state.view(Instant::now()).state) {
+            Ok(LicenseState::OpenPreview) => "free",
+            Ok(LicenseState::Active) => "active",
+            _ => "other",
+        }
+    }
+
+    /// Best-effort anonymous heartbeat. Never blocks Medinet work or sends PHI.
+    pub async fn send_heartbeat(&self) {
+        let Some(endpoint) = &self.endpoint else {
+            return;
+        };
+        if !device(&self.device_id) {
+            return;
+        }
+        let body = TelemetryHeartbeat {
+            kind: "heartbeat",
+            device_id: &self.device_id,
+            app_version: env!("CARGO_PKG_VERSION"),
+            license_mode: self.telemetry_license_mode(),
+        };
+        let ack: Result<TelemetryAck, RemoteFailure> =
+            endpoint.post(Method::Telemetry, &body).await;
+        let _ = ack.map(|response| response.ok);
+    }
+
+    /// Best-effort anonymous tool run summary. Contains only enum labels and counts.
+    pub async fn send_run_metric(&self, metric: RunMetric) {
+        let Some(endpoint) = &self.endpoint else {
+            return;
+        };
+        if !device(&self.device_id)
+            || metric.total > 100_000
+            || metric.done.saturating_add(metric.failed).saturating_add(metric.skipped) > metric.total
+        {
+            return;
+        }
+        let body = TelemetryRun {
+            kind: "run",
+            device_id: &self.device_id,
+            app_version: env!("CARGO_PKG_VERSION"),
+            license_mode: self.telemetry_license_mode(),
+            tool: metric.tool,
+            outcome: metric.outcome,
+            total: metric.total,
+            done: metric.done,
+            failed: metric.failed,
+            skipped: metric.skipped,
+        };
+        let ack: Result<TelemetryAck, RemoteFailure> =
+            endpoint.post(Method::Telemetry, &body).await;
+        let _ = ack.map(|response| response.ok);
     }
 }
 
@@ -1025,5 +1121,37 @@ mod tests {
         assert!(check_pair.is_some());
         assert!(!state.allowed(expired));
         assert_eq!(state.view(expired).state, LicenseState::Unavailable);
+    }
+
+    #[test]
+    fn telemetry_payloads_contain_only_counts_and_enums() {
+        let heartbeat = serde_json::to_value(TelemetryHeartbeat {
+            kind: "heartbeat",
+            device_id: "A1234567890_fake_id",
+            app_version: "3.0.21",
+            license_mode: "free",
+        })
+        .unwrap();
+        assert_eq!(
+            heartbeat.as_object().unwrap().len(),
+            4,
+            "heartbeat should only send 4 fields"
+        );
+        let run = serde_json::to_value(TelemetryRun {
+            kind: "run",
+            device_id: "A1234567890_fake_id",
+            app_version: "3.0.21",
+            license_mode: "active",
+            tool: "cls",
+            outcome: "finished",
+            total: 10,
+            done: 8,
+            failed: 1,
+            skipped: 1,
+        })
+        .unwrap();
+        assert_eq!(run.as_object().unwrap().len(), 10);
+        assert_eq!(run["tool"], "cls");
+        assert_eq!(run["done"], 8);
     }
 }

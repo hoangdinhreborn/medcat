@@ -47,16 +47,18 @@ npx --no-install wrangler deploy --config wrangler.jsonc
 
 Để phát triển tách khỏi cloud, dùng cùng mẫu cấu hình với môi trường dev, thay `--remote` bằng `--local` để nạp schema, đặt secret giả trong `.dev.vars` và chạy Wrangler dev. Luồng MedCat production yêu cầu HTTPS; kiểm thử dưới đây giả lập request HTTPS, không biến HTTP dev thành ngoại lệ production.
 
-## Trang quản trị web
+## Trang quản trị web (Next.js) & Thống kê sử dụng
 
-[MedCat Admin](https://medcat.maintaindev.id.vn/admin/) và API cấp phép chạy trên Worker **`medcat-license`**, dùng chung D1 và giữ nguyên secret cấp phép đang có. Mã thử một máy chỉ hiện một lần; mã chung có thể xem lại qua **Hiện mã** khi còn hiệu lực. Dùng ngày hết hạn cố định cho mọi máy. Gia hạn có thể làm mã chung đã hết hạn dùng lại; thu hồi là vĩnh viễn. CLI vẫn dùng được cho mã thử một máy; quản lý mã chung qua trang web.
+[MedCat Admin](https://medcat.maintaindev.id.vn/admin/) được build từ `apps/admin` (Next.js + Tailwind CSS + shadcn/ui + React Hook Form + Zod + Recharts), xuất tĩnh sang `services/medcat-license/admin-dist` và chạy trên Worker **`medcat-license`** cùng D1. Trang gồm:
 
-1. Dùng [cấu hình production](<wrangler.production.jsonc>) để cập nhật **Worker hiện có**. Với DB tạo trước khi có mã chung, chạy `npx --no-install wrangler d1 execute DB --remote --config wrangler.production.jsonc --file migrations/0002_shared_licenses.sql` trước khi deploy. Migration chỉ thêm bảng, không sửa mã thử cũ. Sau đó deploy bằng `npx --no-install wrangler deploy --config wrangler.production.jsonc` (cấu hình có binding `LICENSE_ACTIVATION_LIMITER`). Hostname duy nhất là `medcat.maintaindev.id.vn`; giữ nguyên `MEDCAT_LICENSE_SECRET` và D1.
-2. Trong [Cloudflare Zero Trust](https://one.dash.cloudflare.com/), tạo **một** ứng dụng **Access → Applications → Self-hosted** cho `medcat.maintaindev.id.vn`, với hai đường dẫn `/admin` và `/admin/*`. Không bảo vệ toàn bộ hostname hoặc `/v1/*`, cũng không thêm `license.maintaindev.id.vn` vào ứng dụng Access. Chọn One-time PIN và duy nhất một rule **Allow → Emails** cho đúng email chủ quản trị; không dùng Bypass hoặc Everyone. Cloudflare xử lý đăng xuất qua `https://medcat.maintaindev.id.vn/cdn-cgi/access/logout`, không phải đường dẫn dưới `/admin`.
-3. Lấy **Team name** (phần đứng trước `.cloudflareaccess.com`) và **Application Audience (AUD) Tag** từ ứng dụng Access mới. Trong thư mục dịch vụ, chạy `node configure-admin-access.mjs` bằng Wrangler đã đăng nhập. Lệnh kiểm tra `/admin/` chuyển hướng tới đúng Access team rồi mới cấu hình **`MEDCAT_ADMIN_ACCESS`** cho Worker `medcat-license`; không thay secret cấp phép. Worker độc lập kiểm tra chữ ký, email, issuer và audience. Không gửi OTP, cookie, API token hay mật khẩu.
-4. Mở cửa sổ ẩn danh để kiểm tra `/admin/` chuyển tới Access, chỉ chủ quản trị vào được danh sách; đăng xuất rồi kiểm tra lại. Tệp giao diện và API quản trị đều bị khóa khi không có cấu hình hoặc assertion hợp lệ. Kiểm tra `/v1/check` vẫn trả JSON và không chuyển sang Access. Người dùng v3.0.9 cần cài đè v3.0.10 để dùng địa chỉ mới.
+- **Thống kê sử dụng ẩn danh (`/admin/api/analytics`):** đếm máy hoạt động theo 24 giờ / 7 ngày / 30 ngày, phân bổ phiên bản app, chế độ sử dụng và tổng lượt chạy/số dòng theo từng công cụ (01–05). App Windows chỉ gửi mã thiết bị ngẫu nhiên (được băm một chiều trên máy chủ), phiên bản, loại giấy phép và tổng số lượng; không gửi tên bệnh nhân, CCCD, tên tệp hay tài khoản Medinet.
+- **Quản lý giấy phép (`/admin/api/licenses`):** cấp mã thử, tạo mã dùng chung, đổi hạn, gia hạn, đổi máy, thu hồi và bật/tắt chế độ kích hoạt.
 
-Kiểm thử: `node --test services/medcat-license/test-admin-api.mjs services/medcat-license/test-admin-worker.mjs`.
+1. Với DB đã có trước khi thêm bảng thống kê, chạy migration trước khi deploy: `npx --no-install wrangler d1 execute DB --remote --config wrangler.production.jsonc --file migrations/0003_usage_telemetry.sql`.
+2. Build giao diện Next.js và đóng gói vào `admin-dist`: `npm --prefix services/medcat-license run build:admin`.
+3. Deploy bằng `npx --no-install wrangler deploy --config wrangler.production.jsonc` (cấu hình đã gồm `LICENSE_ACTIVATION_LIMITER` và `TELEMETRY_LIMITER`). Giữ nguyên `MEDCAT_LICENSE_SECRET`, D1 và chính sách Cloudflare Access chỉ bảo vệ `/admin` và `/admin/*` (không chặn `/v1/*`).
+
+Kiểm thử: `npm --prefix services/medcat-license test`.
 
 ## Cấp mã và gia hạn (CLI cục bộ)
 

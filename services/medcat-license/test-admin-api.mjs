@@ -25,10 +25,13 @@ function fixture(t) {
   const env = {
     MEDCAT_LICENSE_SECRET: randomBytes(32).toString('hex'),
     LICENSE_ACTIVATION_LIMITER: {async limit({key}) {rateKeys.push(key); return {success: true};}},
+    TELEMETRY_LIMITER: {async limit({key}) {rateKeys.push(key); return {success: true};}},
     DB: {
       withSession(mode) {
         sessions.push(mode);
-        return {prepare: sql => ({bind: (...values) => {
+        return {prepare: sql => ({
+          all: async () => ({results: db.prepare(sql).all()}),
+          bind: (...values) => {
           const stmt = db.prepare(sql);
           const args = sql.includes('?1') ? [Object.fromEntries(values.map((val, i) => [`?${i + 1}`, val]))] : values;
           return {
@@ -318,4 +321,86 @@ test('admin can toggle global activation mode and public /v1/mode reflects it fa
   f.db.prepare("UPDATE settings SET value = 'corrupt' WHERE key = 'activation_required'").run();
   assert.deepEqual(await expect(f.publicApi('mode', {}), 503), {error: 'unavailable'});
   assert.deepEqual(await expect(f.admin(), 503), {error: 'unavailable'});
+});
+
+test('usage telemetry hashes devices, tracks tool runs and serves aggregated admin analytics', async t => {
+  const f = fixture(t);
+  const trial = await expect(f.admin({action: 'create', days: 7}), 201);
+  const granted = await expect(activate(f, trial.code, deviceA), 200);
+  await expect(check(f, granted.licenseToken, deviceA), 200);
+
+  assert.deepEqual(await expect(f.publicApi('telemetry', {
+    kind: 'heartbeat',
+    deviceId: deviceA,
+    appVersion: '3.0.21',
+    licenseMode: 'active',
+  }), 200), {ok: true});
+
+  assert.deepEqual(await expect(f.publicApi('telemetry', {
+    kind: 'run',
+    deviceId: deviceB,
+    appVersion: '3.0.21',
+    licenseMode: 'free',
+    tool: 'cls',
+    outcome: 'finished',
+    total: 50,
+    done: 45,
+    failed: 2,
+    skipped: 3,
+  }), 200), {ok: true});
+
+  // Shift forward 2 days and record another run on deviceB.
+  f.shift(2 * day);
+  assert.deepEqual(await expect(f.publicApi('telemetry', {
+    kind: 'run',
+    deviceId: deviceB,
+    appVersion: '3.0.22',
+    licenseMode: 'free',
+    tool: 'lookup',
+    outcome: 'failed',
+    total: 10,
+    done: 0,
+    failed: 10,
+    skipped: 0,
+  }), 200), {ok: true});
+
+  // Raw deviceId must never appear in telemetry storage.
+  const storedDevices = f.db.prepare('SELECT device_hash, app_version, license_mode FROM device_activity').all();
+  assert.equal(storedDevices.length, 2);
+  assert.ok(storedDevices.every(row => row.device_hash !== deviceA && row.device_hash !== deviceB && row.device_hash.length === 64));
+  // deviceA stays 'trial' rather than downgrading to 'other'.
+  assert.ok(storedDevices.some(row => row.license_mode === 'trial' && row.app_version === '3.0.21'));
+  assert.ok(storedDevices.some(row => row.license_mode === 'free' && row.app_version === '3.0.22'));
+
+  // Reject invalid telemetry shapes/counts without writing.
+  for (const bad of [
+    {kind: 'heartbeat', deviceId: 'short', appVersion: '3.0.21', licenseMode: 'free'},
+    {kind: 'run', deviceId: deviceB, appVersion: '3.0.21', licenseMode: 'free', tool: 'cls', outcome: 'finished', total: 5, done: 4, failed: 2, skipped: 0},
+    {kind: 'run', deviceId: deviceB, appVersion: '3.0.21', licenseMode: 'free', tool: 'unknown', outcome: 'finished', total: 5, done: 5, failed: 0, skipped: 0},
+    {kind: 'heartbeat', deviceId: deviceB, appVersion: '3.0.21', licenseMode: 'free', patientName: 'leak'},
+  ]) {
+    await expect(f.publicApi('telemetry', bad), 400);
+  }
+
+  const analytics = await expect(f.admin(undefined, {url: `${origin}/admin/api/analytics`, method: 'GET'}), 200);
+  assert.equal(analytics.summary.totalDevices, 2);
+  assert.equal(analytics.summary.activeDevices24h, 1);
+  assert.equal(analytics.summary.activeDevices7d, 2);
+  assert.equal(analytics.summary.totalRuns, 2);
+  assert.equal(analytics.summary.totalRowsTotal, 60);
+  assert.equal(analytics.summary.totalRowsDone, 45);
+  assert.equal(analytics.summary.totalRowsFailed, 12);
+  assert.equal(analytics.summary.licenses.total, 1);
+  assert.equal(analytics.summary.licenses.active, 1);
+  assert.equal(analytics.dailyActivity.length, 30);
+  assert.equal(analytics.byTool.length, 5);
+  const clsStats = analytics.byTool.find(t => t.tool === 'cls');
+  assert.deepEqual({runs: clsStats.runs, finished: clsStats.finished, rowsDone: clsStats.rowsDone, rowsFailed: clsStats.rowsFailed, rowsSkipped: clsStats.rowsSkipped},
+    {runs: 1, finished: 1, rowsDone: 45, rowsFailed: 2, rowsSkipped: 3});
+  const lookupStats = analytics.byTool.find(t => t.tool === 'lookup');
+  assert.deepEqual({runs: lookupStats.runs, failedRuns: lookupStats.failedRuns, rowsFailed: lookupStats.rowsFailed},
+    {runs: 1, failedRuns: 1, rowsFailed: 10});
+
+  await expect(f.admin(undefined, {url: `${origin}/admin/api/analytics?days=7`, method: 'GET'}), 404);
+  await expect(f.admin({kind: 'run'}, {url: `${origin}/admin/api/analytics`, method: 'POST'}), 405);
 });

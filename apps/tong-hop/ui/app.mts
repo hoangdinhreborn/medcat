@@ -824,6 +824,12 @@ coffeeOpen.addEventListener('click', () => { if (!coffeeDialog.open) coffeeDialo
 dom('coffee-close').addEventListener('click', () => coffeeDialog.close());
 coffeeDialog.addEventListener('close', () => coffeeOpen.focus());
 
+const mobileComingDialog = dom<HTMLDialogElement>('mobile-coming-dialog');
+const mobileComingOpen = dom<HTMLButtonElement>('mobile-coming-open');
+mobileComingOpen.addEventListener('click', () => { if (!mobileComingDialog.open) mobileComingDialog.showModal(); });
+dom('mobile-coming-close').addEventListener('click', () => mobileComingDialog.close());
+mobileComingDialog.addEventListener('close', () => mobileComingOpen.focus());
+
 const policyDialog = dom<HTMLDialogElement>('policy-dialog');
 const policyOpen = dom<HTMLButtonElement>('policy-open');
 policyOpen.addEventListener('click', () => { if (!policyDialog.open) policyDialog.showModal(); });

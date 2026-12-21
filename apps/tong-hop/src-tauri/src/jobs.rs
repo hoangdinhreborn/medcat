@@ -224,6 +224,8 @@ pub struct Controller {
     store: Store,
     state: Mutex<State>,
     changed: Box<dyn Fn() + Send + Sync>,
+    #[cfg(any(feature = "desktop", test))]
+    on_run_metric: Option<Box<dyn Fn(crate::licensing::RunMetric) + Send + Sync>>,
 }
 impl Controller {
     pub fn new(
@@ -248,7 +250,52 @@ impl Controller {
             store,
             state: Mutex::new(State::default()),
             changed: Box::new(changed),
+            #[cfg(any(feature = "desktop", test))]
+            on_run_metric: None,
         }
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub fn with_run_metric(
+        mut self,
+        callback: impl Fn(crate::licensing::RunMetric) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_run_metric = Some(Box::new(callback));
+        self
+    }
+
+    fn emit_run_metric(&self, run: &StoredRun, cancelled: bool) {
+        #[cfg(any(feature = "desktop", test))]
+        if let Some(callback) = &self.on_run_metric {
+            let tool = match run.header.tool {
+                Tool::Lookup => "lookup",
+                Tool::Conclusion => "conclusion",
+                Tool::Cls => "cls",
+                Tool::Workplace => "workplace",
+            };
+            let outcome = match run.header.phase {
+                Phase::Finished => "finished",
+                Phase::Failed => "failed",
+                Phase::Paused if cancelled => "stopped",
+                Phase::Paused => "paused",
+                _ => return,
+            };
+            let skipped = run
+                .rows
+                .iter()
+                .filter(|row| row.state == Mark::Skipped)
+                .count();
+            callback(crate::licensing::RunMetric {
+                tool,
+                outcome,
+                total: run.header.count.total,
+                done: run.header.count.done,
+                failed: run.header.count.failed,
+                skipped,
+            });
+        }
+        #[cfg(not(any(feature = "desktop", test)))]
+        let _ = (run, cancelled);
     }
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("job state mutex poisoned")
@@ -801,6 +848,9 @@ impl Controller {
             {
                 run.header.message = text_error(&e);
             }
+            if tool == Tool::Lookup {
+                me.emit_run_metric(&run, cancel.load(Ordering::Acquire));
+            }
             me.finish(run);
         });
         Ok(())
@@ -1071,6 +1121,7 @@ impl Controller {
     }
     async fn execute(self: Arc<Self>, run: StoredRun, cancel: Arc<AtomicBool>) {
         let (run, _) = self.execute_one(run, &cancel, false).await;
+        self.emit_run_metric(&run, cancel.load(Ordering::Acquire));
         self.finish(run);
     }
 

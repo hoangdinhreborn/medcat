@@ -21,6 +21,7 @@
       <div class="header-actions">
         <button type="button" class="btn btn--ghost btn--compact" id="license-open" aria-haspopup="dialog" aria-controls="license-dialog" hidden><svg class="icon" aria-hidden="true"><use href="#icon-key-round"/></svg><span class="btn-label">Giấy phép</span></button>
         <button type="button" class="btn btn--ghost btn--compact update-trigger" id="update-open" aria-haspopup="dialog" aria-controls="update-dialog" title="Kiểm tra cập nhật" aria-label="Kiểm tra cập nhật"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="update-badge" id="update-badge" hidden>Mới</span></button>
+        <button type="button" class="btn btn--ghost btn--compact coming-trigger" id="mobile-coming-open" aria-haspopup="dialog" aria-controls="mobile-coming-dialog" title="Kết nối điện thoại · Sắp ra mắt" aria-label="Kết nối điện thoại · Sắp ra mắt"><svg class="icon" aria-hidden="true"><use href="#icon-smartphone"/></svg><span class="coming-badge">Sắp có</span></button>
         <button type="button" class="btn btn--ghost btn--icon" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog" title="Mời tác giả cà phê" aria-label="Mời tác giả cà phê"><svg class="icon" aria-hidden="true"><use href="#icon-coffee"/></svg></button>
         <div class="account" id="account" hidden>
           <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
@@ -378,12 +379,20 @@
     <div class="modal-panel__body policy-copy">
       <p><strong>Phạm vi:</strong> Chỉ dùng tài khoản được cấp quyền, đúng nhiệm vụ và mục đích của đơn vị. Không tra cứu vì lý do cá nhân, không dùng chung tài khoản, không chia sẻ CCCD, hồ sơ sức khỏe hoặc tệp xuất cho người không có quyền.</p>
       <p><strong>Trước khi ghi:</strong> Đối chiếu đúng người, phiếu và kết quả. Không tự suy diễn ô trống thành kết quả xét nghiệm. Nếu phát hiện sai hồ sơ, mất thiết bị hoặc lộ dữ liệu, dừng thao tác và báo ngay đầu mối phụ trách của đơn vị.</p>
-      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; mặc định không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị.</p>
+      <p><strong>Dữ liệu của app:</strong> App gửi yêu cầu đến Medinet để đăng nhập và xử lý hồ sơ; mặc định không lưu mật khẩu. Bản sao tệp và lịch sử được mã hóa cục bộ bằng Windows. Tệp Excel, PDF và CSV xuất ra không được app mã hóa: chỉ lưu tại vị trí được phép và tuân thủ thời hạn lưu trữ của đơn vị. Bản phát hành chính thức có thể gửi thống kê sử dụng ẩn danh (mã thiết bị ngẫu nhiên, phiên bản app, số lượt chạy và số dòng tổng hợp theo công cụ) về máy chủ quản trị của dự án; không gửi CCCD, tên người bệnh, tên tệp hay tài khoản Medinet.</p>
       <p><strong>Giữ đăng nhập:</strong> Chỉ khi bạn bật Giữ đăng nhập, app lưu tài khoản, mật khẩu và mã gia hạn phiên dưới dạng mã hóa theo tài khoản Windows. Khi mở lại, app ưu tiên gia hạn phiên; nếu mã đã hết hạn, app thử đăng nhập lại một lần. Không bật trên máy dùng chung. Đăng xuất sẽ xóa thông tin đã lưu.</p>
       <p><strong>Căn cứ tham chiếu:</strong> Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP; Luật Khám bệnh, chữa bệnh số 15/2023/QH15 về bảo mật thông tin người bệnh và hồ sơ bệnh án khi áp dụng.</p>
       <p>Việc tích ô không cấp thêm quyền, không thay cho căn cứ xử lý dữ liệu hoặc sự đồng ý của người bệnh khi pháp luật yêu cầu, và không miễn trách nhiệm vi phạm.</p>
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="policy-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
+  </dialog>
+  <dialog id="mobile-coming-dialog" class="modal-panel" aria-labelledby="mobile-coming-title">
+    <h2 id="mobile-coming-title">Kết nối điện thoại · Sắp ra mắt</h2>
+    <div class="modal-panel__body stack">
+      <p>Tính năng theo dõi tiến độ lô từ điện thoại đang được hoàn thiện và sẽ ra mắt ở bản cập nhật sắp tới.</p>
+      <p class="muted">Hiện tại mọi thao tác đối chiếu, xác nhận ghi và theo dõi tiến độ đều thực hiện trực tiếp trên máy Windows.</p>
+    </div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="mobile-coming-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="safety-dialog" class="modal-panel" aria-labelledby="safety-title" aria-describedby="safety-text">
     <h2 id="safety-title"></h2>

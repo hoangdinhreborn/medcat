@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --paper: #ffffff;
+  --canvas: #f5f5f5;
+  --soft: #ebebeb;
+  --line: #d9d9d9;
+  --edge: #8c8c8c;
+  --muted-fg: #595959;
+  --ink: #1a1a1a;
+  --primary: #4338ca;
+  --primary-hover: #312e81;
+  --primary-mist: #eef2ff;
+  --primary-ink: #ffffff;
+  --success: #15803d;
+  --success-bg: #dcfce7;
+  --warning: #78350f;
+  --warning-bg: #fef9c3;
+  --danger: #991b1b;
+  --danger-bg: #fee2e2;
+  --danger-solid: #dc2626;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --shadow-overlay: 0 4px 8px rgba(0, 0, 0, 0.08), 0 16px 36px rgba(0, 0, 0, 0.12);
+  --skeleton-base: rgba(0, 0, 0, 0.06);
+  --font-sans: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --color-card: var(--paper);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--paper);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-ink);
+  --color-secondary: var(--soft);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--soft);
+  --color-muted-foreground: var(--muted-fg);
+  --color-accent: var(--primary-mist);
+  --color-accent-foreground: var(--primary-hover);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--primary-ink);
+  --color-border: var(--line);
+  --color-input: var(--edge);
+  --color-ring: var(--primary);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:root:hover,
+.soft-scroll:hover {
+  scrollbar-color: var(--edge) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: var(--radius-xs);
+}
+
+:hover::-webkit-scrollbar-thumb {
+  background: var(--edge);
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+body {
+  margin: 0;
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.soft-scroll {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none !important;
+  }
+}

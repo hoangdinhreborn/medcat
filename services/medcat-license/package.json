@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.13.0" },
-  "scripts": { "test": "node --test test-license.mjs" },
+  "scripts": {
+    "build:admin": "npm --prefix ../../apps/admin run build && node stage-admin.mjs",
+    "test": "node --test test-license.mjs test-admin-api.mjs test-admin-worker.mjs"
+  },
   "devDependencies": { "wrangler": "4.173.1" }
 }

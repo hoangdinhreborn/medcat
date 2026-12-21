@@ -482,7 +482,28 @@ async fn medinet(
         "intakeAddresses" => {
             let x: IntakeFile = decode(payload)?;
             let owner = jobs.account_key()?;
-            return value(jobs.intake_addresses(exact_id(&x.file_id)?, &owner).await?);
+            let report = jobs.intake_addresses(exact_id(&x.file_id)?, &owner).await?;
+            let total = report.verified_rows.saturating_add(report.rejected_rows);
+            if total > 0 && license.uses_remote() {
+                let telemetry_license = license.inner().clone();
+                let outcome = if report.rejected_rows == 0 {
+                    "finished"
+                } else {
+                    "paused"
+                };
+                let metric = crate::licensing::RunMetric {
+                    tool: "intake",
+                    outcome,
+                    total,
+                    done: report.verified_rows,
+                    failed: report.rejected_rows,
+                    skipped: 0,
+                };
+                tauri::async_runtime::spawn(async move {
+                    telemetry_license.send_run_metric(metric).await;
+                });
+            }
+            return value(report);
         }
         "intakeExport" => {
             let x: IntakeExport = decode(payload)?;
@@ -771,26 +792,47 @@ pub fn run() {
                 license_device_id(&base).unwrap_or_default()
             }));
             let gate = license.clone();
+            let metric_license = license.clone();
             let vault = crate::remember_vault::RememberVault::open(&base)?;
             let session = Arc::new(Session::new_with_remember_store(device, Arc::new(vault))?);
             let handle = app.handle().clone();
-            let jobs = Arc::new(Controller::new_with_license(session, store, move || {
-                if let Some(controller) = handle.try_state::<Arc<Controller>>()
-                    && let Ok(payload) = serde_json::to_value(controller.snapshot())
-                {
-                    let _ = handle.emit_to("main", "medinet-state", payload);
-                }
-            }, move || gate.allowed()));
+            let jobs = Arc::new(
+                Controller::new_with_license(
+                    session,
+                    store,
+                    move || {
+                        if let Some(controller) = handle.try_state::<Arc<Controller>>()
+                            && let Ok(payload) = serde_json::to_value(controller.snapshot())
+                        {
+                            let _ = handle.emit_to("main", "medinet-state", payload);
+                        }
+                    },
+                    move || gate.allowed(),
+                )
+                .with_run_metric(move |metric| {
+                    if metric_license.uses_remote() {
+                        let client = metric_license.clone();
+                        tauri::async_runtime::spawn(async move {
+                            client.send_run_metric(metric).await;
+                        });
+                    }
+                }),
+            );
             app.manage(license.clone());
             if license.uses_remote() {
                 let license_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let mut check = tokio::time::interval(Duration::from_secs(60));
                     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut tick_count: u64 = 0;
                     loop {
                         check.tick().await;
                         let status = license.refresh().await;
                         let _ = license_handle.emit_to("main", "medcat-license-state", &status);
+                        if tick_count % 15 == 0 {
+                            license.send_heartbeat().await;
+                        }
+                        tick_count = tick_count.wrapping_add(1);
                     }
                 });
             }

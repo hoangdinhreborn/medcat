@@ -6,7 +6,7 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "assets": {
-    "directory": "./admin-ui",
+    "directory": "./admin-dist",
     "binding": "ASSETS",
     "run_worker_first": true,
     "html_handling": "none",
@@ -16,7 +16,8 @@
     { "pattern": "medcat.maintaindev.id.vn", "custom_domain": true }
   ],
   "ratelimits": [
-    { "name": "LICENSE_ACTIVATION_LIMITER", "namespace_id": "90731011", "simple": { "limit": 30, "period": 60 } }
+    { "name": "LICENSE_ACTIVATION_LIMITER", "namespace_id": "90731011", "simple": { "limit": 30, "period": 60 } },
+    { "name": "TELEMETRY_LIMITER", "namespace_id": "90731013", "simple": { "limit": 120, "period": 60 } }
   ],
   "d1_databases": [
     { "binding": "DB", "database_name": "medcat-license", "database_id": "046a222d-701a-4662-aaac-e4d7b8f8f2f5" }

@@ -101,8 +101,8 @@ fn checks(row: &IntakeRow) -> Vec<&'static str> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AddressCheck {
-    verified_rows: usize,
-    rejected_rows: usize,
+    pub(crate) verified_rows: usize,
+    pub(crate) rejected_rows: usize,
     issues: Vec<Notice>,
 }
 

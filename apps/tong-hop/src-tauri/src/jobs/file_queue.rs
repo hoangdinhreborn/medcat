@@ -391,6 +391,7 @@ impl Controller {
                     run.header.phase = Phase::Failed;
                     run.header.message = text_error(&error);
                 }
+                self.emit_run_metric(&run, cancel.load(Ordering::Acquire));
                 lookup_failed = run.header.phase == Phase::Failed || run.header.count.failed > 0;
             }
             self.state().file_queue.as_mut().expect("active queue").runs[index] = run;
@@ -591,6 +592,7 @@ impl Controller {
     async fn execute_file_queue(&self, mut run: StoredRun, cancel: Arc<AtomicBool>) {
         for index in 0..LIMIT {
             let (finished, stored) = self.execute_one(run, &cancel, true).await;
+            self.emit_run_metric(&finished, cancel.load(Ordering::Acquire));
             let mut s = self.state();
             s.live.insert(finished.header.tool, finished.clone());
             let queue = s.file_queue.as_mut().expect("active queue");

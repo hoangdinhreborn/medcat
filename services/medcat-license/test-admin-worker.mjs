@@ -43,7 +43,7 @@ test('only a signed application assertion for the configured owner and audience 
 
 test('unconfigured and anonymous routes cannot access D1 or static assets', async () => {
   const poison = new Proxy({}, {get(){throw new Error('unexpected binding access');}});
-  for (const path of ['/admin/', '/admin/app.js','/admin/style.css','/admin/api/licenses']) {
+  for (const path of ['/admin/', '/admin/_next/static/chunks/app.js','/admin/_next/static/chunks/style.css','/admin/api/licenses','/admin/api/analytics']) {
     for (const method of path.endsWith('/api/licenses') ? ['GET','POST'] : ['GET']) {
       const request = new Request(ORIGIN+path,{method});
       assert.equal((await worker.fetch(request,{ASSETS:poison,DB:poison})).status,503);
@@ -60,7 +60,7 @@ test('unconfigured and anonymous routes cannot access D1 or static assets', asyn
     assert.equal((await worker.fetch(new Request(ORIGIN+path),{...env, ASSETS:poison, DB:poison})).status,404);
   }
   for (const origin of [LEGACY_ORIGIN,'https://other.example.test']) {
-    for (const path of ['/admin','/admin/','/admin/app.js','/admin/style.css','/admin/api/licenses']) {
+    for (const path of ['/admin','/admin/','/admin/_next/static/chunks/app.js','/admin/_next/static/chunks/style.css','/admin/api/licenses','/admin/api/analytics']) {
       assert.equal((await worker.fetch(new Request(origin+path),{...env, ASSETS:poison, DB:poison})).status,404);
     }
   }
@@ -94,13 +94,13 @@ test('valid owner reaches static assets and API, with security headers on both',
     assert.equal((await get('/admin/',{Cookie:`CF_Authorization=${token}`,'Cf-Access-Jwt-Assertion':'invalid'})).status,403);
     assert.equal((await get('/admin/',{Cookie:'CF_Authorization=invalid'})).status,403);
     openedAssets.length = 0;
-    for (const path of ['/admin/', '/admin/app.js', '/admin/style.css']) {
+    for (const path of ['/admin/', '/admin/_next/static/chunks/app.js', '/admin/_next/static/chunks/style.css']) {
       const response = await get(path);
       assert.equal(await response.text(),'protected asset');
       assert.match(response.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
       assert.equal(response.headers.get('Cache-Control'),'no-store');
     }
-    assert.deepEqual(openedAssets,['/index.html','/app.js','/style.css']);
+    assert.deepEqual(openedAssets,['/index.html','/_next/static/chunks/app.js','/_next/static/chunks/style.css']);
     const response = await get('/admin/api/licenses');
     assert.equal(response.status,200);
     assert.deepEqual(await response.json(),{activationRequired:false,licenses:[]});

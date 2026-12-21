@@ -3,14 +3,21 @@ import {handleAdminApi} from './admin-api.mjs';
 export const ORIGIN = 'https://medcat.maintaindev.id.vn';
 export const ADMIN_ROOT = '/admin/';
 const encoder = new TextEncoder();
-const assets = new Map([
-  [ADMIN_ROOT, ['/index.html', 'text/html; charset=utf-8']],
-  ['/admin/app.js', ['/app.js', 'text/javascript; charset=utf-8']],
-  ['/admin/style.css', ['/style.css', 'text/css; charset=utf-8']],
+const CONTENT_TYPES = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.ico', 'image/x-icon'],
+  ['.woff2', 'font/woff2'],
 ]);
 const security = {
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  // Next.js App Router static export embeds bootstrap hydration scripts inside HTML.
+  'Content-Security-Policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -80,14 +87,29 @@ async function accessProblem(jwt, cfg, keys = loadKeys, now = Math.floor(Date.no
   } catch { return 'A02'; }
 }
 
+function resolveAdminAsset(pathname) {
+  if (!pathname.startsWith(ADMIN_ROOT)) return null;
+  const sub = pathname.slice(ADMIN_ROOT.length);
+  if (!sub) return ['/index.html', CONTENT_TYPES.get('.html')];
+  if (sub.includes('..') || sub.includes('\\') || sub === 'index.html' || sub.endsWith('/')) return null;
+  const extMatch = /\.[a-z0-9]+$/iu.exec(sub);
+  if (!extMatch) return null;
+  const mime = CONTENT_TYPES.get(extMatch[0].toLowerCase());
+  if (!mime) return null;
+  if (!/^(?:_next\/static\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+|favicon\.ico)$/u.test(sub)) {
+    return null;
+  }
+  return [`/${sub}`, mime];
+}
+
 export async function handleAdmin(request, env) {
   const url = new URL(request.url);
   if (url.origin !== ORIGIN || url.search) return reject(404,'Không tìm thấy.');
   if (url.pathname === '/admin' && request.method === 'GET') {
     return new Response(null,{status:308,headers:{...security,Location:ADMIN_ROOT}});
   }
-  const asset = request.method === 'GET' && assets.get(url.pathname);
-  const api = url.pathname === '/admin/api/licenses';
+  const asset = request.method === 'GET' ? resolveAdminAsset(url.pathname) : null;
+  const api = url.pathname === '/admin/api/licenses' || url.pathname === '/admin/api/analytics';
   if (!asset && !api) return reject(404,'Không tìm thấy.');
   const cfg = accessConfig(env);
   if (!cfg) return reject(503,'Trang quản trị chưa cấu hình đăng nhập.');

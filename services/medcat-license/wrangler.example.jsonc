@@ -7,7 +7,8 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "ratelimits": [
-    { "name": "LICENSE_ACTIVATION_LIMITER", "namespace_id": "90731012", "simple": { "limit": 30, "period": 60 } }
+    { "name": "LICENSE_ACTIVATION_LIMITER", "namespace_id": "90731012", "simple": { "limit": 30, "period": 60 } },
+    { "name": "TELEMETRY_LIMITER", "namespace_id": "90731014", "simple": { "limit": 120, "period": 60 } }
   ],
   "d1_databases": [
     {
