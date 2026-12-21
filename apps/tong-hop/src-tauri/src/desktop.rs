@@ -431,6 +431,10 @@ async fn medinet(
             let x: JobId = decode(payload)?;
             return value(jobs.history_details(exact_id(&x.job_id)?)?);
         }
+        "deleteHistory" => {
+            let x: JobId = decode(payload)?;
+            jobs.delete_history(exact_id(&x.job_id)?)?;
+        }
         "login" => {
             let x = checked_login(payload)?;
             let password = zeroize::Zeroizing::new(x.password);
@@ -578,6 +582,14 @@ async fn medinet(
                 return Err(ApiError::new("invalid-input"));
             }
             jobs.choose(exact_id(&x.job_id)?, exact_id(&x.row_id)?, &x.candidate_id)?;
+        }
+        "skipRow" => {
+            let x: LookupRow = decode(payload)?;
+            jobs.skip_row(exact_id(&x.job_id)?, exact_id(&x.row_id)?)?;
+        }
+        "restoreRow" => {
+            let x: LookupRow = decode(payload)?;
+            jobs.restore_row(exact_id(&x.job_id)?, exact_id(&x.row_id)?)?;
         }
         "start" => {
             let x: Start = decode(payload)?;

@@ -130,12 +130,35 @@ const historyState = dom<HTMLSelectElement>('history-state');
 const historyList = dom('history-list');
 const historyRows = dom<HTMLTableSectionElement>('history-row-body');
 
+function alertTarget(where: keyof typeof alerts) {
+  return where === 'work' && historyOpen ? dom('history-alert') : alerts[where];
+}
 function alertAt(where: keyof typeof alerts, value = '', isError = true) {
-  const target = where === 'work' && historyOpen ? dom('history-alert') : alerts[where];
+  const target = alertTarget(where);
   target.hidden = !value;
   target.dataset.intent = isError ? 'error' : 'info';
   target.setAttribute('role', isError ? 'alert' : 'status');
   text(target, value);
+}
+function revealAlert(where: keyof typeof alerts) {
+  const target = alertTarget(where);
+  if (target.hidden) return;
+  if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+  target.scrollIntoView({block: 'nearest'});
+  target.focus({preventScroll: true});
+}
+function focusIfDisabled(button: HTMLButtonElement, fallback: HTMLButtonElement) {
+  if (button.disabled) fallback.focus({preventScroll: true});
+}
+function duplicateQueueTarget(message: string): {id: string; index: number} | undefined {
+  if (!message.startsWith('Trùng phiếu')) return undefined;
+  const queue = snapshot?.fileQueue?.tool === tool ? snapshot.fileQueue : undefined;
+  if (!queue) return undefined;
+  const match = /Tệp\s+(\d+)/u.exec(message);
+  if (!match) return undefined;
+  const index = Number(match[1]) - 1;
+  const entry = queue.entries[index];
+  return entry && entry.id !== snapshot?.jobs[tool]?.id ? {id: entry.id, index} : undefined;
 }
 function withButton(id: string, hidden: boolean, disabled = false, title?: string) {
   const button = dom<HTMLButtonElement>(id);
@@ -163,12 +186,30 @@ async function perform<T>(task: string, call: () => Promise<Result<T>>, success?
         reportLicenseGuard();
         alertAt(where, 'Cần giấy phép còn hiệu lực. Hãy mở Giấy phép trên thanh công cụ để kiểm tra.');
       } else {
+        if (task === 'start' && where === 'work') {
+          const target = duplicateQueueTarget(message);
+          if (target) {
+            try {
+              const selected = await api.selectFileQueue({jobId: target.id});
+              if (selected.ok) {
+                if (tool === origin) {
+                  forms[tool].page = 0;
+                  main.scrollTop = 0;
+                }
+              }
+            } catch { /* The duplicate warning below remains actionable. */ }
+          }
+        }
         const detail = where === 'work' && (code === 'invalid-input' || code === 'checkpoint' || ((code === 'file' || code === 'retry-unavailable') && task === 'export')) ? message : undefined;
         alertAt(where, detail || outcome(code));
       }
+      if (where === 'work') revealAlert(where);
     }
   } catch {
-    if (where === 'login' || (tool === origin && visibleView === 'work')) alertAt(where, defaultError);
+    if (where === 'login' || (tool === origin && visibleView === 'work')) {
+      alertAt(where, defaultError);
+      if (where === 'work') revealAlert(where);
+    }
   } finally {
     busy = '';
     pendingChoice = undefined;
@@ -1097,7 +1138,9 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   const status = document.createElement('span');
   status.className = 'row-status';
   const explain = document.createElement('small');
-  item.cells[2].append(status, explain);
+  const duplicate = document.createElement('small');
+  duplicate.className = 'row-duplicate';
+  item.cells[2].append(status, explain, duplicate);
   const select = document.createElement('select');
   select.className = 'input row-choice';
   select.addEventListener('change', () => {
@@ -1106,6 +1149,25 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
     pendingChoice = row.id;
     void perform('choose', () => api.choose({jobId: job.id, rowId: row.id, candidateId}));
   });
+  const edit = document.createElement('div');
+  edit.className = 'actions row-actions row-edit-actions';
+  const skip = document.createElement('button');
+  skip.type = 'button';
+  skip.className = 'btn btn--ghost btn--risk row-skip';
+  text(skip, 'Bỏ qua dòng này');
+  skip.addEventListener('click', () => {
+    if (busy) return;
+    void perform('skip-row', () => api.skipRow({jobId: job.id, rowId: row.id}));
+  });
+  const restore = document.createElement('button');
+  restore.type = 'button';
+  restore.className = 'btn btn--ghost row-restore';
+  text(restore, 'Khôi phục dòng');
+  restore.addEventListener('click', () => {
+    if (busy) return;
+    void perform('restore-row', () => api.restoreRow({jobId: job.id, rowId: row.id}));
+  });
+  edit.append(skip, restore);
   const decisions = document.createElement('div');
   decisions.className = 'actions row-actions';
   for (const [outcome, label] of [['done', 'Đã ghi'], ['skipped', 'Bỏ qua']] as const) {
@@ -1137,7 +1199,7 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
     admin.addEventListener('click', () => void showAdminDetails(job.id, row.id, admin));
     item.cells[3].append(admin);
   }
-  item.cells[3].append(decisions);
+  item.cells[3].append(edit, decisions);
   return item;
 }
 function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
@@ -1151,9 +1213,14 @@ function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
   const kind = status.firstElementChild as HTMLElement;
   kind.dataset.state = row.state;
   text(kind, row.state === 'ready' && row.choice ? 'Đã chọn phiếu' : job.tool === 'lookup' && row.state === 'done' ? row.message || 'Đã tra cứu' : rowLabels[row.state]);
-  const explanation = status.lastElementChild as HTMLElement;
+  const explanation = status.querySelector<HTMLElement>('small:not(.row-duplicate)')!;
   text(explanation, (job.tool === 'lookup' && row.state === 'done') || (row.state === 'ready' && target) ? '' : row.message);
   explanation.hidden = !explanation.textContent || explanation.textContent === kind.textContent;
+  const duplicate = status.querySelector<HTMLElement>('.row-duplicate')!;
+  const duplicateText = row.duplicateWith?.length ? `Cùng phiếu với ${row.duplicateWith.join('; ')}` : '';
+  text(duplicate, duplicateText);
+  duplicate.hidden = !duplicateText;
+  action.closest('tr')?.toggleAttribute('data-duplicate', Boolean(duplicateText));
   const select = action.firstElementChild as HTMLSelectElement;
   const choicesCurrent = row.candidates.length && (row.state === 'choose' || Boolean(row.choice));
   select.hidden = !choicesCurrent;
@@ -1184,6 +1251,19 @@ function updateRow(item: HTMLTableRowElement, job: JobView, row: RowView) {
     adminButton.disabled = !administrativeAccount();
     adminButton.setAttribute('aria-label', `Thông tin hành chính: ${row.label}`);
   }
+  const queue = snapshot?.fileQueue?.tool === job.tool ? snapshot.fileQueue : undefined;
+  const canSkip = job.tool !== 'lookup' && (queue ? queue.phase === 'review' : ['review', 'paused'].includes(job.phase));
+  const canRestore = job.tool !== 'lookup' && (queue ? queue.phase === 'review' : ['review', 'paused', 'finished'].includes(job.phase));
+  const skipButton = action.querySelector<HTMLButtonElement>('.row-skip')!;
+  skipButton.hidden = !canSkip || !['ready', 'choose'].includes(row.state);
+  skipButton.disabled = Boolean(busy);
+  skipButton.setAttribute('aria-label', `Bỏ qua dòng này: ${row.label}`);
+  const restoreButton = action.querySelector<HTMLButtonElement>('.row-restore')!;
+  restoreButton.hidden = !canRestore || row.state !== 'skipped' || !row.candidates.length;
+  restoreButton.disabled = Boolean(busy);
+  restoreButton.setAttribute('aria-label', `Khôi phục dòng: ${row.label}`);
+  const editActions = action.querySelector<HTMLElement>('.row-edit-actions')!;
+  editActions.hidden = skipButton.hidden && restoreButton.hidden;
   const decisions = action.lastElementChild as HTMLElement;
   decisions.hidden = row.state !== 'unknown';
   if (!decisions.hidden) for (const button of decisions.querySelectorAll('button')) {
@@ -1197,7 +1277,7 @@ function normalize(value: string) {
 function showRows(job: JobView) {
   const f = forms[tool];
   const needle = normalize(f.filter.trim());
-  const rows = !needle ? job.rows : job.rows.filter(row => normalize([row.label, row.detail, row.message, rowLabels[row.state], ...row.candidates.map(candidate => candidate.label)].join(' ')).includes(needle));
+  const rows = !needle ? job.rows : job.rows.filter(row => normalize([row.label, row.detail, row.message, rowLabels[row.state], ...(row.duplicateWith ?? []), ...row.candidates.map(candidate => candidate.label)].join(' ')).includes(needle));
   if (!rows.length) {
     if (job.phase === 'preparing') {
       if (loadingVisible) skeletalResults();
@@ -1259,7 +1339,7 @@ function drawFileQueue() {
       return item;
     });
     list.replaceChildren(...entries);
-    if (focusId) Array.from(list.querySelectorAll<HTMLButtonElement>('button')).find(b => b.dataset.queueId === focusId)?.focus();
+    if (focusId) Array.from(list.querySelectorAll<HTMLButtonElement>('button')).find(b => b.dataset.queueId === focusId)?.focus({preventScroll: true});
   }
   return queue;
 }
@@ -1269,7 +1349,7 @@ dom('file-queue-files').addEventListener('click', event => {
   if (id && queue?.tool === tool && id !== snapshot?.jobs[tool]?.id &&
     (queue.phase === 'review' || (tool === 'lookup' && (queue.phase === 'finished' || queue.phase === 'stopped')))) {
     const selected = forms[tool];
-    void perform('select-queue', () => api.selectFileQueue({jobId: id}), () => { selected.page = 0; });
+    void perform('select-queue', () => api.selectFileQueue({jobId: id}), () => { selected.page = 0; main.scrollTop = 0; });
   }
 });
 dom('clear-file-queue').addEventListener('click', () => {
@@ -1405,9 +1485,20 @@ filter.addEventListener('input', () => {
   forms[tool].filter = filter.value;
   forms[tool].page = 0;
   updateResults();
+  main.scrollTop = 0;
 });
-dom('page-prev').addEventListener('click', () => { forms[tool].page--; updateResults(); });
-dom('page-next').addEventListener('click', () => { forms[tool].page++; updateResults(); });
+dom('page-prev').addEventListener('click', () => {
+  forms[tool].page--;
+  updateResults();
+  main.scrollTop = 0;
+  focusIfDisabled(dom<HTMLButtonElement>('page-prev'), dom<HTMLButtonElement>('page-next'));
+});
+dom('page-next').addEventListener('click', () => {
+  forms[tool].page++;
+  updateResults();
+  main.scrollTop = 0;
+  focusIfDisabled(dom<HTMLButtonElement>('page-next'), dom<HTMLButtonElement>('page-prev'));
+});
 
 function clearHistory() {
   historyOpen = false;
@@ -1451,6 +1542,7 @@ function syncHistory() {
 }
 function historyError(value: string) {
   const alert = dom('history-alert');
+  if (!value && alert.dataset.intent === 'info' && !alert.hidden) return;
   text(alert, value);
   alert.hidden = !value || historySection !== 'runs';
 }
@@ -1561,6 +1653,8 @@ function renderHistoryDetails() {
   resumeButton.title = canResume && active ? 'Dừng lô đang hoạt động trước khi tiếp tục lô khác.' : '';
   withButton('history-resume', !canResume, active || Boolean(busy) || !historyJob || historyDetailFetching || historyDetailError);
   withButton('history-export', !canExportReport(currentExport()), Boolean(busy));
+  const running = entry ? entry.phase === 'preparing' || entry.phase === 'running' : false;
+  withButton('history-delete', !entry || historySection !== 'runs', Boolean(busy || active || running || historyFetching || historyDetailFetching || historyDetailError));
   dom('history-details').setAttribute('aria-busy', String(historyDetailFetching));
   dom('history-state-field').hidden = !historyJob?.rows.length;
   dom('history-lookup-hint').hidden = historyJob?.tool !== 'lookup' || !historyJob.rows.some(row => row.hasLookupDetails);
@@ -1608,6 +1702,12 @@ function renderHistoryDetails() {
     tr.insertCell().append(status);
     const note = tr.insertCell();
     text(note, row.message || '—');
+    if (row.duplicateWith?.length) {
+      const duplicate = document.createElement('small');
+      duplicate.className = 'row-duplicate';
+      text(duplicate, `Cùng phiếu với ${row.duplicateWith.join('; ')}`);
+      note.append(duplicate);
+    }
     if (historyJob.tool === 'lookup' && row.hasLookupDetails) {
       const jobId = historyJob.id;
       const lookupButton = makeLookupButton(() => historyJob?.id === jobId ? row : undefined, jobId);
@@ -1630,6 +1730,7 @@ async function openHistoryDetails(jobId: string, refresh = false) {
     historyJob = undefined;
     historyPage = 0;
     historyState.value = 'all';
+    main.scrollTop = 0;
   }
   historySelected = jobId;
   historyDetailFetching = true;
@@ -1711,6 +1812,7 @@ dom('history-toggle').addEventListener('click', () => {
 function showHistorySection(section: typeof historySection) {
   if (!historyOpen || historySection === section) return;
   historySection = section;
+  main.scrollTop = 0;
   render();
 }
 dom('history-show-runs').addEventListener('click', () => showHistorySection('runs'));
@@ -1724,12 +1826,53 @@ dom('history-resume').addEventListener('click', () => {
   changeTool(item.tool, true);
   restoreDraft(item.tool, item.id);
 });
-historySearch.addEventListener('input', () => { historyListPage = 0; renderHistoryList(); });
-historyState.addEventListener('change', () => { historyPage = 0; renderHistoryDetails(); });
-dom('history-list-prev').addEventListener('click', () => { historyListPage--; renderHistoryList(); });
-dom('history-list-next').addEventListener('click', () => { historyListPage++; renderHistoryList(); });
-dom('history-prev').addEventListener('click', () => { historyPage--; renderHistoryDetails(); });
-dom('history-next').addEventListener('click', () => { historyPage++; renderHistoryDetails(); });
+dom('history-delete').addEventListener('click', () => {
+  if (!historyOpen || historySection !== 'runs' || busy) return;
+  const item = historyItems.find(entry => entry.id === historySelected);
+  if (!item || item.phase === 'preparing' || item.phase === 'running') return;
+  ask('Xóa lô khỏi lịch sử?',
+    `${historySource(item)} · Chỉ xóa lô này khỏi lịch sử lưu trên máy này. Không thể hoàn tác. Dữ liệu trên Medinet không bị ảnh hưởng; bản đối chiếu hành chính đã lưu là mục riêng và vẫn còn.`,
+    'Xóa lô', 'Hủy', () => {
+      if (!historyOpen || historySection !== 'runs' || busy) return;
+      void perform('delete-history', () => api.deleteHistory({jobId: item.id}), () => {
+        historyItems = historyItems.filter(entry => entry.id !== item.id);
+        if (historySelected === item.id) {
+          historySelected = '';
+          historyJob = undefined;
+          historyDetailVersion++;
+          historyDetailFetching = historyDetailError = false;
+        }
+        void loadHistory(true);
+        alertAt('work', 'Đã xóa lô khỏi lịch sử.', false);
+      });
+    }, true);
+});
+historySearch.addEventListener('input', () => { historyListPage = 0; renderHistoryList(); main.scrollTop = 0; });
+historyState.addEventListener('change', () => { historyPage = 0; renderHistoryDetails(); main.scrollTop = 0; });
+dom('history-list-prev').addEventListener('click', () => {
+  historyListPage--;
+  renderHistoryList();
+  main.scrollTop = 0;
+  focusIfDisabled(dom<HTMLButtonElement>('history-list-prev'), dom<HTMLButtonElement>('history-list-next'));
+});
+dom('history-list-next').addEventListener('click', () => {
+  historyListPage++;
+  renderHistoryList();
+  main.scrollTop = 0;
+  focusIfDisabled(dom<HTMLButtonElement>('history-list-next'), dom<HTMLButtonElement>('history-list-prev'));
+});
+dom('history-prev').addEventListener('click', () => {
+  historyPage--;
+  renderHistoryDetails();
+  main.scrollTop = 0;
+  focusIfDisabled(dom<HTMLButtonElement>('history-prev'), dom<HTMLButtonElement>('history-next'));
+});
+dom('history-next').addEventListener('click', () => {
+  historyPage++;
+  renderHistoryDetails();
+  main.scrollTop = 0;
+  focusIfDisabled(dom<HTMLButtonElement>('history-next'), dom<HTMLButtonElement>('history-prev'));
+});
 
 function renderSessionClock() {
   const status = snapshot?.session;

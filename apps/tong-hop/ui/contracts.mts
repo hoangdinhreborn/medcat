@@ -15,6 +15,7 @@ export type RowView = {
   candidates: { id: string; label: string }[];
   state: 'ready' | 'choose' | 'skipped' | 'failed' | 'done' | 'working' | 'unknown';
   message: string; choice?: string; comparisons?: CandidateComparison[];
+  duplicateWith?: string[];
   hasLookupDetails?: boolean;
 };
 export type JobView = { id: string; tool: Tool; phase: 'preparing' | 'review' | 'running' | 'paused' | 'finished' | 'failed'; rows: RowView[]; completed: number; total: number; message: string; requiresRefusalConfirmation: boolean };
@@ -72,6 +73,8 @@ export type DesktopApi = {
   preview(input: PreviewInput): Promise<Result<void>>;
   exportRetry(input: {jobId: string}): Promise<Result<boolean>>;
   choose(input: { jobId: string; rowId: string; candidateId: string }): Promise<Result<void>>;
+  skipRow(input: { jobId: string; rowId: string }): Promise<Result<void>>;
+  restoreRow(input: { jobId: string; rowId: string }): Promise<Result<void>>;
   start(input: { jobId: string; confirmRefusal: boolean }): Promise<Result<void>>;
   stop(input: { jobId: string }): Promise<Result<void>>;
   restore(input: { tool: Tool; fileId?: string; jobId?: string }): Promise<Result<void>>;
@@ -81,6 +84,7 @@ export type DesktopApi = {
   downloadTemplate(input: { tool: Tool }): Promise<Result<boolean>>;
   history(): Promise<Result<HistoryInfo[]>>;
   historyDetails(input: { jobId: string }): Promise<Result<JobView>>;
+  deleteHistory(input: { jobId: string }): Promise<Result<void>>;
   lookupDetails(input: { jobId: string; rowId: string }): Promise<Result<LookupDetails>>;
   adminDetails(input: AdminDetailsInput): Promise<Result<AdminDetails>>;
   listAdminSnapshots(): Promise<Result<AdminSnapshotInfo[]>>;

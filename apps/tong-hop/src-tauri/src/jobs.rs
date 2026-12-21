@@ -355,7 +355,7 @@ impl Controller {
         let same = session.key.is_some()
             && session.key == s.owner
             && matches!(session.state.as_str(), "active" | "refreshing");
-        let jobs = if same {
+        let mut jobs: BTreeMap<Tool, JobView> = if same {
             s.live
                 .iter()
                 .map(|(tool, run)| (*tool, run.into()))
@@ -363,6 +363,13 @@ impl Controller {
         } else {
             BTreeMap::new()
         };
+        if same
+            && let Some(queue) = &s.file_queue
+            && let Some(live) = s.live.get(&queue.tool())
+            && let Some(view) = jobs.get_mut(&queue.tool())
+        {
+            queue.annotate_duplicates(view, live);
+        }
         let drafts = if same {
             s.drafts
                 .iter()
@@ -844,10 +851,131 @@ impl Controller {
             self.store.update_row(&run.header, idx, &run.rows[idx])?;
             s.drafts.insert(run.header.tool, run.header.clone());
         }
-        s.live.insert(run.header.tool, run);
+        let tool = run.header.tool;
+        if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
+            queue.save_selection(run.clone());
+        }
+        s.live.insert(tool, run);
         drop(s);
         self.publish();
         Ok(())
+    }
+    fn set_row_skipped(&self, id: &str, row_id: &str, skip: bool) -> ApiResult<()> {
+        let mut s = self.state();
+        Self::idle(&s)?;
+        self.owner(&s)?;
+        let mut run = Self::live_by_id(&s, id)?;
+        let tool = run.header.tool;
+        if tool == Tool::Lookup
+            || !matches!(
+                run.header.phase,
+                Phase::Review | Phase::Paused | Phase::Finished
+            )
+        {
+            return Err(bad(
+                "Chỉ có thể bỏ qua hoặc khôi phục dòng khi lô đang xem xét, tạm dừng hoặc đã xử lý xong.",
+            ));
+        }
+        if s.file_queue
+            .as_ref()
+            .is_some_and(|queue| queue.tool() == tool && !queue.editable())
+        {
+            return Err(bad(
+                "Chỉ có thể bỏ qua hoặc khôi phục dòng khi hàng đợi đang xem xét.",
+            ));
+        }
+        let idx = run
+            .rows
+            .iter()
+            .position(|row| {
+                row.record.id == row_id
+                    && if skip {
+                        matches!(row.state, Mark::Ready | Mark::Choose)
+                    } else {
+                        row.state == Mark::Skipped && !row.record.candidates.is_empty()
+                    }
+            })
+            .ok_or_else(|| {
+                if skip {
+                    bad("Chỉ có thể bỏ qua dòng sẵn sàng hoặc cần chọn phiếu.")
+                } else {
+                    bad("Chỉ có thể khôi phục dòng đã bỏ qua có phiếu đã đối chiếu.")
+                }
+            })?;
+        let persisted = self.store.has_run(&run.header.owner, &run.header.id)?;
+        let queued = s
+            .file_queue
+            .as_ref()
+            .is_some_and(|queue| queue.tool() == tool);
+        let (new_phase, new_message) = if skip {
+            let mut phase = run.header.phase;
+            let mut message = run.header.message.clone();
+            run.rows[idx].state = Mark::Skipped;
+            run.rows[idx].message = "Đã bỏ qua dòng này.".into();
+            let probe = {
+                let mut probe = run.clone();
+                probe.update_counts();
+                probe.header.count.remaining
+            };
+            if probe == 0 && !queued && persisted {
+                phase = Phase::Finished;
+                message = "Đã bỏ qua tất cả dòng còn chờ ghi.".into();
+            } else if probe == 0 && !queued {
+                message = "Đã bỏ qua tất cả dòng còn chờ ghi.".into();
+            } else if probe == 0 {
+                message = "Đã bỏ qua tất cả dòng còn chờ ghi của tệp này.".into();
+            } else if !persisted && run.header.phase == Phase::Finished {
+                phase = Phase::Review;
+            }
+            (phase, message)
+        } else {
+            let row = &mut run.rows[idx];
+            row.state = if row.choice.is_some() || row.record.candidates.len() <= 1 {
+                Mark::Ready
+            } else {
+                Mark::Choose
+            };
+            row.message = if row.state == Mark::Choose {
+                "Chọn đúng phiếu trước khi ghi.".into()
+            } else {
+                "Đã khôi phục dòng.".into()
+            };
+            let phase = match run.header.phase {
+                Phase::Finished => {
+                    if persisted {
+                        Phase::Paused
+                    } else {
+                        Phase::Review
+                    }
+                }
+                _ => run.header.phase,
+            };
+            (phase, "Đã khôi phục dòng để xem lại trước khi ghi.".into())
+        };
+        run.header.phase = new_phase;
+        run.header.message = new_message;
+        run.update_counts();
+        if persisted {
+            self.store.update_row(&run.header, idx, &run.rows[idx])?;
+            if is_draft(&run.header) {
+                s.drafts.insert(tool, run.header.clone());
+            } else {
+                s.drafts.remove(&tool);
+            }
+        }
+        if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
+            queue.save_selection(run.clone());
+        }
+        s.live.insert(tool, run);
+        drop(s);
+        self.publish();
+        Ok(())
+    }
+    pub fn skip_row(&self, id: &str, row_id: &str) -> ApiResult<()> {
+        self.set_row_skipped(id, row_id, true)
+    }
+    pub fn restore_row(&self, id: &str, row_id: &str) -> ApiResult<()> {
+        self.set_row_skipped(id, row_id, false)
     }
     pub fn start(self: &Arc<Self>, id: &str, confirm_refusal: bool) -> ApiResult<()> {
         if !(self.license_allowed)() {
@@ -883,24 +1011,38 @@ impl Controller {
             if run.rows.iter().any(|r| r.state == Mark::Choose) {
                 return Err(bad("Cần chọn đúng hồ sơ ở các dòng còn mơ hồ."));
             }
-            let mut ids = BTreeSet::new();
+            let mut ready = 0usize;
             for r in run.rows.iter().filter(|r| r.state == Mark::Ready) {
                 if r.record.requires_refusal_confirmation && !confirm_refusal {
                     return Err(bad("Cần xác nhận riêng các dòng Từ chối xét nghiệm."));
                 }
-                let selected = r
-                    .choice
+                if r.choice
                     .as_deref()
                     .or_else(|| r.record.candidates.first().map(|c| c.id.as_str()))
-                    .ok_or_else(|| bad("Thiếu thông tin phiếu."))?;
-                if !ids.insert(selected) {
-                    return Err(bad(
-                        "Một phiếu xuất hiện nhiều lần. Hãy kiểm tra danh sách.",
-                    ));
+                    .is_none()
+                {
+                    return Err(bad("Thiếu thông tin phiếu."));
                 }
+                ready += 1;
             }
-            if ids.is_empty() {
+            if ready == 0 {
                 return Err(bad("Không có dòng sẵn sàng để ghi."));
+            }
+            let contexts: Vec<_> = run
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| crate::duplicates::RowContext {
+                    file: None,
+                    index,
+                    row,
+                })
+                .collect();
+            let groups = crate::duplicates::find_duplicates(tool, &contexts, true, true);
+            if !groups.is_empty() {
+                return Err(bad(&crate::duplicates::duplicate_message(
+                    &contexts, &groups, false,
+                )));
             }
             run.header.phase = Phase::Running;
             run.header.message = "Đang ghi các dòng đã xác nhận…".into();
@@ -1162,12 +1304,78 @@ impl Controller {
             run.header.phase = Phase::Finished;
         }
         self.store.update_row(&run.header, idx, &run.rows[idx])?;
+        let tool = run.header.tool;
         if is_draft(&run.header) {
-            s.drafts.insert(run.header.tool, run.header.clone());
+            s.drafts.insert(tool, run.header.clone());
         } else {
-            s.drafts.remove(&run.header.tool);
+            s.drafts.remove(&tool);
         }
-        s.live.insert(run.header.tool, run);
+        if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
+            queue.save_selection(run.clone());
+        }
+        s.live.insert(tool, run);
+        drop(s);
+        self.publish();
+        Ok(())
+    }
+    pub fn delete_history(&self, id: &str) -> ApiResult<()> {
+        let mut s = self.state();
+        Self::idle(&s)?;
+        let owner = self.owner(&s)?;
+        if s.active.as_ref().is_some_and(|active| active.id == id) {
+            return Err(busy());
+        }
+        let queue_entry_busy = s.file_queue.as_ref().is_some_and(|queue| {
+            queue.runs().any(|run| {
+                run.header.id == id
+                    && matches!(run.header.phase, Phase::Preparing | Phase::Running)
+            })
+        });
+        if queue_entry_busy {
+            return Err(bad("Không thể xóa lô đang chạy. Hãy dừng lô trước."));
+        }
+        if let Some(live) = s.live.values().find(|run| run.header.id == id) {
+            if matches!(live.header.phase, Phase::Preparing | Phase::Running) {
+                return Err(bad("Không thể xóa lô đang chạy. Hãy dừng lô trước."));
+            }
+            if live.header.owner != owner {
+                return Err(signed_out());
+            }
+        }
+        let removed = self.store.delete_run(&owner, id)?;
+        let live_tool = s
+            .live
+            .values()
+            .find(|run| run.header.id == id)
+            .map(|run| run.header.tool);
+        if !removed && live_tool.is_none() {
+            return Err(bad("Không tìm thấy lô của tài khoản này."));
+        }
+        let mut close_queue = false;
+        let mut next_live = None;
+        if let Some(tool) = live_tool {
+            s.live.remove(&tool);
+            if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
+                queue.remove_run(id);
+                if queue.is_empty() {
+                    close_queue = true;
+                } else {
+                    next_live = queue.selected_run().map(|run| (tool, run));
+                }
+            }
+        } else if let Some(queue) = s.file_queue.as_mut() {
+            if queue.remove_run(id) && queue.is_empty() {
+                close_queue = true;
+            }
+        }
+        if close_queue {
+            s.file_queue = None;
+        }
+        if let Some((tool, run)) = next_live {
+            s.live.insert(tool, run);
+        }
+        s.drafts.retain(|_, header| header.id != id);
+        s.missing_sources.remove(id);
         drop(s);
         self.publish();
         Ok(())

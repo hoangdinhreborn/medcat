@@ -47,6 +47,7 @@ export function renderAdminFields(table: HTMLTableElement, groups: AdminDetails[
 
 export function initAdminSnapshots(api: DesktopApi | undefined) {
   const panel = dom('history-snapshots');
+  const scroller = dom('main');
   const list = dom('history-snapshot-list');
   const retry = dom('history-snapshots-retry');
   const search = dom<HTMLInputElement>('history-snapshot-search');
@@ -217,9 +218,9 @@ export function initAdminSnapshots(api: DesktopApi | undefined) {
   deletion.addEventListener('cancel', event => { event.preventDefault(); if (!confirm.disabled) closeDelete(); });
   deletion.addEventListener('close', () => { if (!deletion.open && deleteOpener) closeDelete(false); });
   retry.addEventListener('click', () => { switchButton.focus(); void load(); });
-  search.addEventListener('input', () => { page = 0; renderList(); });
-  prev.addEventListener('click', () => { page--; renderList(); if (prev.disabled) next.focus(); });
-  next.addEventListener('click', () => { page++; renderList(); if (next.disabled) prev.focus(); });
+  search.addEventListener('input', () => { page = 0; renderList(); scroller.scrollTop = 0; });
+  prev.addEventListener('click', () => { page--; renderList(); scroller.scrollTop = 0; if (prev.disabled) next.focus({preventScroll: true}); });
+  next.addEventListener('click', () => { page++; renderList(); scroller.scrollTop = 0; if (next.disabled) prev.focus({preventScroll: true}); });
   confirm.addEventListener('click', async () => {
     if (!target || !account || !api || !deletion.open || confirm.disabled) return;
     const current = ++deletionVersion;

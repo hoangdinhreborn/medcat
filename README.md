@@ -9,7 +9,7 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
 
-[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.21.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.22.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 

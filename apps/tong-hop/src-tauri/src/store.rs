@@ -503,6 +503,82 @@ impl Store {
             .map_err(|_| storage())
     }
 
+    pub fn has_run(&self, owner: &str, id: &str) -> ApiResult<bool> {
+        check_owner(owner)?;
+        check_id(id)?;
+        let exists: i64 = self
+            .lock()?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE owner = ?1 AND id = ?2)",
+                params![owner, id],
+                |row| row.get(0),
+            )
+            .map_err(|_| storage())?;
+        Ok(exists == 1)
+    }
+
+    /// Remove one run and its encrypted rows. Administrative snapshots are separate and
+    /// never removed here. The original source copy is pruned only when no remaining run
+    /// of the same account references it.
+    pub fn delete_run(&self, owner: &str, id: &str) -> ApiResult<bool> {
+        check_owner(owner)?;
+        check_id(id)?;
+        let mut connection = self.lock()?;
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| storage())?;
+        let header = {
+            let mut query = tx
+                .prepare("SELECT body FROM runs WHERE owner = ?1 AND id = ?2")
+                .map_err(|_| storage())?;
+            let mut rows = query.query(params![owner, id]).map_err(|_| storage())?;
+            match rows.next().map_err(|_| storage())? {
+                Some(row) => Some(read_header(row, 0, owner, id)?),
+                None => None,
+            }
+        };
+        let Some(header) = header else {
+            return Ok(false);
+        };
+        let deleted = tx
+            .execute(
+                "DELETE FROM runs WHERE owner = ?1 AND id = ?2",
+                params![owner, id],
+            )
+            .map_err(|_| storage())?;
+        if deleted != 1 {
+            return Err(storage());
+        }
+        if let Some(hash) = header.source_hash.as_deref() {
+            let referenced = {
+                let mut query = tx
+                    .prepare("SELECT id,body FROM runs WHERE owner = ?1")
+                    .map_err(|_| storage())?;
+                let mut rows = query.query(params![owner]).map_err(|_| storage())?;
+                let mut referenced = false;
+                while let Some(row) = rows.next().map_err(|_| storage())? {
+                    let other_id: String = row.get(0).map_err(|_| storage())?;
+                    check_id(&other_id).map_err(|_| storage())?;
+                    let other = read_header(row, 1, owner, &other_id)?;
+                    if other.source_hash.as_deref() == Some(hash) {
+                        referenced = true;
+                        break;
+                    }
+                }
+                referenced
+            };
+            if !referenced {
+                tx.execute(
+                    "DELETE FROM sources WHERE owner = ?1 AND fingerprint = ?2",
+                    params![owner, hash],
+                )
+                .map_err(|_| storage())?;
+            }
+        }
+        tx.commit().map_err(|_| storage())?;
+        Ok(true)
+    }
+
     fn lock(&self) -> ApiResult<MutexGuard<'_, Connection>> {
         self.connection.lock().map_err(|_| storage())
     }
@@ -1128,6 +1204,75 @@ mod tests {
                 .save_admin_snapshot(&owner, &job, &row, "m3:1:3", "Form", "", &details)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn delete_run_is_owner_scoped_cascades_rows_prunes_sources_and_keeps_snapshots() {
+        let temp = tempdir().unwrap();
+        let store = Store::open(&temp.path().join("jobs.sqlite3")).unwrap();
+        let a = fingerprint(b"account-a");
+        let b = fingerprint(b"account-b");
+        let h1 = fingerprint(SOURCE);
+        let h2 = fingerprint(b"other synthetic source bytes");
+        let first = Uuid::new_v4().to_string();
+        let second = Uuid::new_v4().to_string();
+        let unique = Uuid::new_v4().to_string();
+        let foreign = Uuid::new_v4().to_string();
+        store.save_source(&a, &h1, SOURCE).unwrap();
+        store
+            .save_source(&a, &h2, b"other synthetic source bytes")
+            .unwrap();
+        store.save_source(&b, &h1, SOURCE).unwrap();
+        let first_run = make_run(&a, &first);
+        let second_run = make_run(&a, &second);
+        let mut unique_run = make_run(&a, &unique);
+        unique_run.header.source_hash = Some(h2.clone());
+        let foreign_run = make_run(&b, &foreign);
+        for run in [&first_run, &second_run, &unique_run, &foreign_run] {
+            store.create_run(&run.header, &run.rows).unwrap();
+        }
+        let snapshot = store
+            .save_admin_snapshot(
+                &a,
+                &first,
+                &Uuid::new_v4().to_string(),
+                "m3:1:2",
+                PATIENT,
+                WORKBOOK,
+                &admin_fixture("keep-after-delete"),
+            )
+            .unwrap();
+        assert!(store.delete_run(&a, &first).unwrap());
+        assert!(!store.has_run(&a, &first).unwrap());
+        assert!(store.load_run(&a, &first).unwrap().is_none());
+        let rows_left: i64 = store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM run_rows WHERE owner = ?1 AND id = ?2",
+                params![a, first],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows_left, 0);
+        assert!(store.verify_source(&a, &h1).unwrap());
+        assert!(
+            store
+                .load_admin_snapshot(&a, &snapshot.id)
+                .unwrap()
+                .is_some()
+        );
+        assert!(store.delete_run(&a, &second).unwrap());
+        assert!(!store.verify_source(&a, &h1).unwrap());
+        assert!(store.verify_source(&b, &h1).unwrap());
+        assert!(!store.delete_run(&a, &foreign).unwrap());
+        assert!(store.has_run(&b, &foreign).unwrap());
+        assert!(!store.delete_run(&b, &first).unwrap());
+        assert!(!store.has_run(&b, &first).unwrap());
+        assert!(store.delete_run(&a, &unique).unwrap());
+        assert!(!store.verify_source(&a, &h2).unwrap());
+        assert!(store.delete_run("invalid-owner", &first).is_err());
+        assert!(store.delete_run(&a, "invalid-id").is_err());
     }
 
     #[test]

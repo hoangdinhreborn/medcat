@@ -32,6 +32,39 @@ impl Queue {
             && self.runs.iter().any(|r| r.header.id == active)
     }
 
+    pub(super) fn runs(&self) -> impl Iterator<Item = &StoredRun> {
+        self.runs.iter()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    pub(super) fn editable(&self) -> bool {
+        self.mode == Mode::Review
+    }
+
+    pub(super) fn remove_run(&mut self, id: &str) -> bool {
+        let before = self.runs.len();
+        self.runs.retain(|run| run.header.id != id);
+        if self.runs.len() == before {
+            return false;
+        }
+        if self.mode == Mode::Review
+            && let Some(first) = self.runs.iter().find(|run| run.header.phase != Phase::Discarded)
+        {
+            self.seen.insert(first.header.id.clone());
+        }
+        true
+    }
+
+    pub(super) fn selected_run(&self) -> Option<StoredRun> {
+        self.runs
+            .iter()
+            .find(|run| run.header.phase != Phase::Discarded)
+            .cloned()
+    }
+
     pub(super) fn view(&self, live: Option<&StoredRun>) -> FileQueueView {
         FileQueueView {
             tool: self.tool(),
@@ -66,20 +99,61 @@ impl Queue {
         }
     }
 
-    fn save_selection(&mut self, live: StoredRun) {
+    pub(super) fn save_selection(&mut self, live: StoredRun) {
         if let Some(previous) = self.runs.iter_mut().find(|r| r.header.id == live.header.id) {
             *previous = live;
         }
     }
 
+    pub(super) fn annotate_duplicates(&self, view: &mut JobView, live: &StoredRun) {
+        let Some(selected_file) = self
+            .runs
+            .iter()
+            .position(|run| run.header.id == live.header.id)
+        else {
+            return;
+        };
+        let contexts: Vec<_> = self
+            .runs
+            .iter()
+            .enumerate()
+            .flat_map(|(file, run)| {
+                let run = if run.header.id == live.header.id {
+                    live
+                } else {
+                    run
+                };
+                run.rows.iter().enumerate().map(move |(index, row)| {
+                    crate::duplicates::RowContext {
+                        file: Some((file, run.header.source_name.as_str())),
+                        index,
+                        row,
+                    }
+                })
+            })
+            .collect();
+        let markers = crate::duplicates::duplicate_markers(self.tool(), &contexts, false, false);
+        let start = self
+            .runs
+            .iter()
+            .take(selected_file)
+            .map(|run| run.rows.len())
+            .sum::<usize>();
+        for (index, row) in view.rows.iter_mut().enumerate() {
+            row.duplicate_with = markers.get(start + index).cloned().unwrap_or_default();
+        }
+    }
+
     fn verify(&self, confirm_refusal: bool) -> ApiResult<()> {
-        let mut selected = BTreeMap::new();
+        let mut ready_anywhere = false;
         for (file, run) in self.runs.iter().enumerate() {
             if !self.seen.contains(&run.header.id) {
                 return Err(bad("Hãy mở xem trước từng tệp rồi mới xác nhận hàng đợi."));
             }
-            if run.header.phase != Phase::Review || !run.rows.iter().any(|r| r.state == Mark::Ready)
-            {
+            let any_ready = run.rows.iter().any(|r| r.state == Mark::Ready);
+            let all_skipped = !run.rows.is_empty()
+                && run.rows.iter().all(|r| r.state == Mark::Skipped);
+            if run.header.phase != Phase::Review || (!any_ready && !all_skipped) {
                 return Err(bad(&format!(
                     "Tệp {} chưa có dòng sẵn sàng. Hãy kiểm tra lại hàng đợi.",
                     file + 1
@@ -88,6 +162,7 @@ impl Queue {
             for row in &run.rows {
                 match row.state {
                     Mark::Ready => {
+                        ready_anywhere = true;
                         if row.record.requires_refusal_confirmation && !confirm_refusal {
                             return Err(bad("Cần xác nhận riêng các dòng Từ chối xét nghiệm."));
                         }
@@ -97,29 +172,12 @@ impl Queue {
                                 _ => None,
                             }
                         });
-                        let keys = id
-                            .and_then(|id| {
-                                domain::queue_write_keys(run.header.tool, &row.record, id)
-                            })
-                            .ok_or_else(|| {
-                                bad("Chưa xác minh được phiếu đã chọn. Không ghi hàng đợi.")
-                            })?;
-                        for key in keys.into_iter().flatten() {
-                            if let Some(previous) = selected.insert(key, file) {
-                                return Err(bad(&if previous == file {
-                                    format!(
-                                        "Tệp {} có phiếu bị trùng. Không ghi hàng đợi.",
-                                        file + 1
-                                    )
-                                } else {
-                                    format!(
-                                        "Trùng phiếu giữa tệp {} và tệp {}. Không ghi hàng đợi.",
-                                        previous + 1,
-                                        file + 1
-                                    )
-                                }));
-                            }
-                        }
+                        id.and_then(|id| {
+                            domain::queue_write_keys(run.header.tool, &row.record, id)
+                        })
+                        .ok_or_else(|| {
+                            bad("Chưa xác minh được phiếu đã chọn. Không ghi hàng đợi.")
+                        })?;
                     }
                     Mark::Skipped => (),
                     _ => {
@@ -130,6 +188,29 @@ impl Queue {
                     }
                 }
             }
+        }
+        if !ready_anywhere {
+            return Err(bad("Không có dòng sẵn sàng để ghi. Không ghi hàng đợi."));
+        }
+        let contexts: Vec<_> = self
+            .runs
+            .iter()
+            .enumerate()
+            .flat_map(|(file, run)| {
+                run.rows.iter().enumerate().map(move |(index, row)| {
+                    crate::duplicates::RowContext {
+                        file: Some((file, run.header.source_name.as_str())),
+                        index,
+                        row,
+                    }
+                })
+            })
+            .collect();
+        let groups = crate::duplicates::find_duplicates(self.tool(), &contexts, false, false);
+        if !groups.is_empty() {
+            return Err(bad(&crate::duplicates::duplicate_message(
+                &contexts, &groups, true,
+            )));
         }
         Ok(())
     }

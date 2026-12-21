@@ -143,6 +143,8 @@ pub struct RowView {
     pub candidates: Vec<Candidate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comparisons: Vec<CandidateComparison>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub duplicate_with: Vec<String>,
     pub has_lookup_details: bool,
     pub choice: Option<String>,
 }
@@ -161,6 +163,17 @@ pub struct JobView {
 impl From<&StoredRun> for JobView {
     fn from(run: &StoredRun) -> Self {
         let h = &run.header;
+        let contexts: Vec<_> = run
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| crate::duplicates::RowContext {
+                file: None,
+                index,
+                row,
+            })
+            .collect();
+        let duplicates = crate::duplicates::duplicate_markers(h.tool, &contexts, true, true);
         Self {
             id: h.id.clone(),
             tool: h.tool,
@@ -172,7 +185,8 @@ impl From<&StoredRun> for JobView {
             rows: run
                 .rows
                 .iter()
-                .map(|r| RowView {
+                .zip(duplicates)
+                .map(|(r, duplicate_with)| RowView {
                     id: r.record.id.clone(),
                     label: r.record.label.clone(),
                     detail: r.record.detail.clone(),
@@ -180,6 +194,7 @@ impl From<&StoredRun> for JobView {
                     message: r.message.clone(),
                     candidates: r.record.candidates.clone(),
                     comparisons: r.record.comparisons.clone(),
+                    duplicate_with,
                     has_lookup_details: h.tool == Tool::Lookup
                         && r.record
                             .lookup

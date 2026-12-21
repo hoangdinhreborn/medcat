@@ -100,6 +100,22 @@ fn run(n: u64, form: u64, sample: &str) -> StoredRun {
     run
 }
 
+fn single_controller(run: StoredRun) -> (tempfile::TempDir, Arc<Fake>, Arc<Controller>) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::default());
+    let controller = Arc::new(Controller::new(
+        fake.clone(),
+        Store::open(&root.path().join("jobs.sqlite3")).unwrap(),
+        || {},
+    ));
+    {
+        let mut state = controller.state();
+        state.owner = Some(OWNER.into());
+        state.live.insert(run.header.tool, run);
+    }
+    (root, fake, controller)
+}
+
 fn fixture(runs: Vec<StoredRun>) -> (tempfile::TempDir, Arc<Fake>, Arc<Controller>, Vec<String>) {
     let ids: Vec<_> = runs.iter().map(|r| r.header.id.clone()).collect();
     let root = tempfile::tempdir().unwrap();
@@ -434,6 +450,430 @@ async fn runs_three_in_order_and_persists_history_separately() {
         );
     }
     assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "finished");
+}
+
+#[tokio::test]
+async fn queue_duplicate_error_names_rows_files_and_skipping_row_unblocks_queue() {
+    let mut first = run(1, 81, "m3");
+    first.header.source_name = "ho-so-a.csv".into();
+    first.rows[0].record.label = "Nguyễn Văn A".into();
+    first.rows[0].record.detail = "Dòng 7 · CCCD 001".into();
+    let mut second = run(2, 81, "m3");
+    second.header.source_name = "ho-so-b.csv".into();
+    second.rows[0].record.label = "Trần Thị B".into();
+    second.rows[0].record.detail = "Dòng 9 · CCCD 002".into();
+    let (_root, fake, jobs, ids) = fixture(vec![first, second]);
+    let first_row = jobs.state().live[&Tool::Workplace].rows[0].record.id.clone();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(
+            job.rows[0].duplicate_with,
+            ["Tệp 2 (ho-so-b.csv) · Dòng 9 (Trần Thị B)"]
+        );
+    }
+    jobs.select_file_queue(&ids[1]).unwrap();
+    let second_row = jobs.state().live[&Tool::Workplace].rows[0].record.id.clone();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(
+            job.rows[0].duplicate_with,
+            ["Tệp 1 (ho-so-a.csv) · Dòng 7 (Nguyễn Văn A)"]
+        );
+    }
+    jobs.select_file_queue(&ids[0]).unwrap();
+    let error = jobs.start_file_queue(&ids[0], false).unwrap_err();
+    assert_eq!(error.code, "invalid-input");
+    assert_eq!(
+        error.message,
+        "Trùng phiếu: Tệp 1 (ho-so-a.csv) · Dòng 7 (Nguyễn Văn A) và Tệp 2 (ho-so-b.csv) · Dòng 9 (Trần Thị B) cùng trỏ tới phiếu “Phiếu giả”. Chọn phiếu khác hoặc bỏ qua một dòng. Không ghi hàng đợi."
+    );
+    assert!(fake.writes.lock().unwrap().is_empty());
+    assert!(jobs.store.list_runs(OWNER).unwrap().is_empty());
+
+    jobs.skip_row(&ids[0], &first_row).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.rows[0].state, Mark::Skipped);
+        assert_eq!(job.rows[0].message, "Đã bỏ qua dòng này.");
+        assert!(job.rows[0].duplicate_with.is_empty());
+        assert!(job.message.contains("Đã bỏ qua tất cả dòng còn chờ ghi của tệp này."));
+        assert_eq!(snap.file_queue.as_ref().unwrap().entries[0].phase, Phase::Review);
+    }
+    jobs.select_file_queue(&ids[1]).unwrap();
+    assert!(
+        jobs.snapshot().jobs[&Tool::Workplace].rows[0]
+            .duplicate_with
+            .is_empty()
+    );
+    jobs.select_file_queue(&ids[0]).unwrap();
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    let skipped = jobs.store.load_run(OWNER, &ids[0]).unwrap().unwrap();
+    assert_eq!(skipped.header.phase, Phase::Finished);
+    assert_eq!(skipped.rows[0].state, Mark::Skipped);
+    let written = jobs.store.load_run(OWNER, &ids[1]).unwrap().unwrap();
+    assert_eq!(written.header.phase, Phase::Finished);
+    assert_eq!(written.rows[0].state, Mark::Done);
+    assert_eq!(written.rows[0].record.id, second_row);
+}
+
+#[tokio::test]
+async fn queue_skip_restore_updates_markers_and_rejects_empty_or_finished_queue_edits() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 81, "m3")]);
+    let first_row = jobs.state().live[&Tool::Workplace].rows[0].record.id.clone();
+    jobs.select_file_queue(&ids[1]).unwrap();
+    let second_row = jobs.state().live[&Tool::Workplace].rows[0].record.id.clone();
+    jobs.skip_row(&ids[1], &second_row).unwrap();
+    assert!(
+        jobs.snapshot().jobs[&Tool::Workplace].rows[0]
+            .duplicate_with
+            .is_empty()
+    );
+    jobs.restore_row(&ids[1], &second_row).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.rows[0].state, Mark::Ready);
+        assert_eq!(job.rows[0].message, "Đã khôi phục dòng.");
+        assert_eq!(
+            job.rows[0].duplicate_with,
+            ["Tệp 1 (fixture-1.csv) · Dòng 1 (Phiếu giả)"]
+        );
+    }
+    jobs.select_file_queue(&ids[0]).unwrap();
+    jobs.skip_row(&ids[0], &first_row).unwrap();
+    jobs.select_file_queue(&ids[1]).unwrap();
+    jobs.skip_row(&ids[1], &second_row).unwrap();
+    jobs.select_file_queue(&ids[0]).unwrap();
+    let error = jobs.start_file_queue(&ids[0], false).unwrap_err();
+    assert_eq!(
+        error.message,
+        "Không có dòng sẵn sàng để ghi. Không ghi hàng đợi."
+    );
+    assert!(fake.writes.lock().unwrap().is_empty());
+    assert!(jobs.store.list_runs(OWNER).unwrap().is_empty());
+
+    jobs.select_file_queue(&ids[1]).unwrap();
+    jobs.restore_row(&ids[1], &second_row).unwrap();
+    jobs.select_file_queue(&ids[0]).unwrap();
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "finished");
+    let live_id = jobs.snapshot().jobs[&Tool::Workplace].id.clone();
+    let error = jobs.skip_row(&live_id, &second_row).unwrap_err();
+    assert!(error.message.contains("hàng đợi đang xem xét"), "{}", error.message);
+    let error = jobs.restore_row(&live_id, &first_row).unwrap_err();
+    assert!(error.message.contains("hàng đợi đang xem xét"), "{}", error.message);
+}
+
+#[test]
+fn skip_and_restore_choose_row_returns_to_choose_or_ready() {
+    let mut choose = run(1, 81, "m3");
+    choose.rows[0].state = Mark::Choose;
+    choose.rows[0].message = "Chọn đúng phiếu trước khi ghi.".into();
+    choose.rows[0].record.candidates.push(domain::Candidate {
+        id: "m3:2:82".into(),
+        label: "Phiếu khác".into(),
+    });
+    choose.update_counts();
+    let (_root, _fake, jobs, ids) = fixture(vec![choose]);
+    let row_id = jobs.state().live[&Tool::Workplace].rows[0].record.id.clone();
+    jobs.skip_row(&ids[0], &row_id).unwrap();
+    {
+        let state = jobs.state();
+        let run = &state.live[&Tool::Workplace];
+        assert_eq!(run.rows[0].state, Mark::Skipped);
+        assert_eq!(run.header.phase, Phase::Review);
+    }
+    assert_eq!(jobs.snapshot().jobs[&Tool::Workplace].phase, Phase::Review);
+    jobs.restore_row(&ids[0], &row_id).unwrap();
+    {
+        let state = jobs.state();
+        let run = &state.live[&Tool::Workplace];
+        assert_eq!(run.rows[0].state, Mark::Choose);
+        assert_eq!(run.rows[0].message, "Chọn đúng phiếu trước khi ghi.");
+    }
+    jobs.choose(&ids[0], &row_id, "m3:2:82").unwrap();
+    assert_eq!(
+        jobs.state().live[&Tool::Workplace].rows[0].state,
+        Mark::Ready
+    );
+    jobs.skip_row(&ids[0], &row_id).unwrap();
+    jobs.restore_row(&ids[0], &row_id).unwrap();
+    {
+        let state = jobs.state();
+        let run = &state.live[&Tool::Workplace];
+        assert_eq!(run.rows[0].state, Mark::Ready);
+        assert_eq!(run.rows[0].choice.as_deref(), Some("m3:2:82"));
+        assert_eq!(run.header.phase, Phase::Review);
+    }
+    assert!(jobs.skip_row(&ids[0], "missing").is_err());
+    assert!(jobs.restore_row(&ids[0], &row_id).is_err());
+}
+
+#[tokio::test]
+async fn single_start_duplicate_error_names_rows_and_skip_clears_markers() {
+    let mut base = run(1, 81, "m3");
+    base.rows[0].record.label = "Nguyễn Văn A".into();
+    base.rows[0].record.detail = "Dòng 7 · CCCD 001".into();
+    let mut extra = run(2, 81, "m3");
+    extra.rows[0].record.label = "Trần Thị B".into();
+    extra.rows[0].record.detail = "Dòng 9 · CCCD 002".into();
+    let second_row = extra.rows[0].record.id.clone();
+    base.rows.push(extra.rows.remove(0));
+    base.update_counts();
+    let (_root, fake, jobs) = single_controller(base);
+    let job_id = jobs.state().live[&Tool::Workplace].header.id.clone();
+    let error = jobs.start(&job_id, false).unwrap_err();
+    assert_eq!(error.code, "invalid-input");
+    assert_eq!(
+        error.message,
+        "Trùng phiếu: Dòng 7 (Nguyễn Văn A) và Dòng 9 (Trần Thị B) cùng trỏ tới phiếu “Phiếu giả”. Chọn phiếu khác hoặc bỏ qua một dòng."
+    );
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.rows[0].duplicate_with, ["Dòng 9 (Trần Thị B)"]);
+        assert_eq!(job.rows[1].duplicate_with, ["Dòng 7 (Nguyễn Văn A)"]);
+    }
+    assert!(fake.writes.lock().unwrap().is_empty());
+    jobs.skip_row(&job_id, &second_row).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.phase, Phase::Review);
+        assert_eq!(job.rows[1].state, Mark::Skipped);
+        assert!(job.rows.iter().all(|row| row.duplicate_with.is_empty()));
+    }
+    jobs.start(&job_id, false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    let saved = jobs.store.load_run(OWNER, &job_id).unwrap().unwrap();
+    assert_eq!(saved.header.phase, Phase::Finished);
+    assert_eq!(saved.rows[0].state, Mark::Done);
+    assert_eq!(saved.rows[1].state, Mark::Skipped);
+}
+
+#[tokio::test]
+async fn single_skip_all_rows_keeps_unsaved_preview_in_review_and_blocks_start() {
+    let (_root, fake, jobs) = single_controller(run(1, 81, "m3"));
+    let job_id = jobs.state().live[&Tool::Workplace].header.id.clone();
+    let row_id = jobs.state().live[&Tool::Workplace].rows[0].record.id.clone();
+    assert!(jobs.history().unwrap().is_empty());
+    jobs.skip_row(&job_id, &row_id).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.phase, Phase::Review);
+        assert_eq!(job.rows[0].state, Mark::Skipped);
+        assert_eq!(job.rows[0].message, "Đã bỏ qua dòng này.");
+        assert_eq!(job.message, "Đã bỏ qua tất cả dòng còn chờ ghi.");
+        assert_eq!(job.completed, job.total);
+    }
+    assert!(jobs.history().unwrap().is_empty());
+    let error = jobs.start(&job_id, false).unwrap_err();
+    assert!(error.message.contains("Không có dòng sẵn sàng để ghi."));
+    assert!(fake.writes.lock().unwrap().is_empty());
+    jobs.restore_row(&job_id, &row_id).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.phase, Phase::Review);
+        assert_eq!(job.rows[0].state, Mark::Ready);
+        assert_eq!(job.rows[0].message, "Đã khôi phục dòng.");
+    }
+    assert!(jobs.restore_row(&job_id, &row_id).is_err());
+}
+
+#[test]
+fn single_skip_and_restore_persist_phase_and_draft_state() {
+    let mut paused = run(1, 81, "m3");
+    paused.header.phase = Phase::Paused;
+    paused.header.message = "Đã tạm dừng.".into();
+    paused.update_counts();
+    let id = paused.header.id.clone();
+    let row_id = paused.rows[0].record.id.clone();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(&root.path().join("jobs.sqlite3")).unwrap();
+    store.create_run(&paused.header, &paused.rows).unwrap();
+    let jobs = Arc::new(Controller::new(Arc::new(Fake::default()), store, || {}));
+    {
+        let mut state = jobs.state();
+        state.owner = Some(OWNER.into());
+        state.live.insert(Tool::Workplace, paused.clone());
+        state.drafts.insert(Tool::Workplace, paused.header.clone());
+    }
+    assert!(
+        jobs.history()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == id && entry.resumable)
+    );
+    jobs.skip_row(&id, &row_id).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.phase, Phase::Finished);
+        assert_eq!(job.rows[0].state, Mark::Skipped);
+        assert!(snap.drafts.is_empty());
+        let saved = jobs.store.load_run(OWNER, &id).unwrap().unwrap();
+        assert_eq!(saved.header.phase, Phase::Finished);
+        assert_eq!(saved.header.count.remaining, 0);
+        assert_eq!(saved.rows[0].state, Mark::Skipped);
+        let entry = jobs
+            .history()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        assert_eq!(entry.phase, Phase::Finished);
+        assert!(!entry.resumable);
+    }
+    jobs.restore_row(&id, &row_id).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let job = &snap.jobs[&Tool::Workplace];
+        assert_eq!(job.phase, Phase::Paused);
+        assert_eq!(job.rows[0].state, Mark::Ready);
+        assert_eq!(job.rows[0].message, "Đã khôi phục dòng.");
+        assert!(snap.drafts.contains_key(&Tool::Workplace));
+        let saved = jobs.store.load_run(OWNER, &id).unwrap().unwrap();
+        assert_eq!(saved.header.phase, Phase::Paused);
+        assert_eq!(saved.rows[0].state, Mark::Ready);
+        let entry = jobs
+            .history()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        assert_eq!(entry.phase, Phase::Paused);
+        assert!(entry.resumable);
+    }
+}
+
+#[test]
+fn delete_history_is_owner_scoped_and_cleans_live_state() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(&root.path().join("jobs.sqlite3")).unwrap();
+    let first = run(1, 81, "m3");
+    let mut second = run(2, 82, "m3");
+    second.header.phase = Phase::Paused;
+    second.update_counts();
+    const FOREIGN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut foreign = run(3, 83, "m3");
+    foreign.header.owner = FOREIGN.into();
+    let first_id = first.header.id.clone();
+    let second_id = second.header.id.clone();
+    let foreign_id = foreign.header.id.clone();
+    store.create_run(&first.header, &first.rows).unwrap();
+    store.create_run(&second.header, &second.rows).unwrap();
+    store.create_run(&foreign.header, &foreign.rows).unwrap();
+    let jobs = Arc::new(Controller::new(Arc::new(Fake::default()), store, || {}));
+    {
+        let mut state = jobs.state();
+        state.owner = Some(OWNER.into());
+        state.live.insert(Tool::Workplace, second.clone());
+        state
+            .drafts
+            .insert(Tool::Workplace, second.header.clone());
+        state.missing_sources.insert(second_id.clone());
+    }
+    assert!(jobs.history_details(&first_id).is_ok());
+    jobs.delete_history(&first_id).unwrap();
+    assert!(jobs.store.load_run(OWNER, &first_id).unwrap().is_none());
+    assert!(jobs.history_details(&first_id).is_err());
+    assert!(!jobs.history().unwrap().iter().any(|item| item.id == first_id));
+    assert!(jobs.store.load_run(OWNER, &second_id).unwrap().is_some());
+
+    assert!(jobs.delete_history(&foreign_id).is_err());
+    assert!(jobs.store.has_run(FOREIGN, &foreign_id).unwrap());
+    assert!(jobs.store.load_run(OWNER, &foreign_id).unwrap().is_none());
+    assert!(jobs.delete_history("missing").is_err());
+
+    jobs.delete_history(&second_id).unwrap();
+    assert!(jobs.store.load_run(OWNER, &second_id).unwrap().is_none());
+    {
+        let state = jobs.state();
+        assert!(!state.live.contains_key(&Tool::Workplace));
+        assert!(!state.drafts.contains_key(&Tool::Workplace));
+        assert!(!state.missing_sources.contains(&second_id));
+    }
+    let snap = jobs.snapshot();
+    assert!(snap.jobs.is_empty());
+    assert!(snap.drafts.is_empty());
+    assert!(jobs.delete_history(&second_id).is_err());
+
+    let third = run(4, 84, "m3");
+    let third_id = third.header.id.clone();
+    jobs.store.create_run(&third.header, &third.rows).unwrap();
+    jobs.state().active = Some(Active {
+        id: "other".into(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    assert_eq!(jobs.delete_history(&third_id).unwrap_err().code, "busy");
+    assert!(jobs.store.has_run(OWNER, &third_id).unwrap());
+    jobs.state().active = None;
+    let mut running = third.clone();
+    running.header.phase = Phase::Running;
+    jobs.state().live.insert(Tool::Workplace, running);
+    let error = jobs.delete_history(&third_id).unwrap_err();
+    assert!(
+        error.message.contains("Không thể xóa lô đang chạy"),
+        "{}",
+        error.message
+    );
+    assert!(jobs.store.has_run(OWNER, &third_id).unwrap());
+
+    let preview = run(5, 85, "m3");
+    let preview_id = preview.header.id.clone();
+    jobs.state().live.insert(Tool::Workplace, preview);
+    jobs.delete_history(&preview_id).unwrap();
+    assert!(!jobs.state().live.contains_key(&Tool::Workplace));
+    assert!(jobs.store.load_run(OWNER, &preview_id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn delete_history_updates_queue_selection_and_clears_empty_queue() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    jobs.delete_history(&ids[0]).unwrap();
+    {
+        let snap = jobs.snapshot();
+        let queue = snap.file_queue.unwrap();
+        assert_eq!(queue.entries.len(), 1);
+        assert_eq!(queue.entries[0].id, ids[1]);
+        assert_eq!(snap.jobs[&Tool::Workplace].id, ids[1]);
+    }
+    jobs.start_file_queue(&ids[1], false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["82"]);
+    assert_eq!(jobs.store.list_runs(OWNER).unwrap().len(), 1);
+
+    let (_root2, _fake2, jobs2, ids2) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    jobs2.delete_history(&ids2[0]).unwrap();
+    jobs2.delete_history(&ids2[1]).unwrap();
+    let snap = jobs2.snapshot();
+    assert!(snap.file_queue.is_none());
+    assert!(snap.jobs.is_empty());
+    assert!(jobs2.store.list_runs(OWNER).unwrap().is_empty());
+
+    let (_root3, _fake3, jobs3, ids3) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    {
+        let mut state = jobs3.state();
+        state.file_queue.as_mut().unwrap().runs[0].header.phase = Phase::Running;
+        state.live.get_mut(&Tool::Workplace).unwrap().header.phase = Phase::Running;
+    }
+    let error = jobs3.delete_history(&ids3[0]).unwrap_err();
+    assert!(
+        error.message.contains("Không thể xóa lô đang chạy"),
+        "{}",
+        error.message
+    );
+    assert!(jobs3.snapshot().file_queue.is_some());
 }
 
 #[tokio::test]

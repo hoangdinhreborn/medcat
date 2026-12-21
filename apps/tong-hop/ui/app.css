@@ -176,8 +176,12 @@ progress::-moz-progress-bar { background: var(--primary); }
 .row-status { font-weight: 600; }
 .row-status[data-state='unknown'], .row-status[data-state='failed'] { color: var(--danger-ink); }
 .row-status[data-state='choose'] { color: var(--primary-dark); }
+.row-status[data-state='skipped'] { color: var(--secondary); }
 .row-choice { padding-inline: var(--x8); }
 .row-actions .btn { font-size: 12px; min-height: 32px; border-radius: var(--radius-sm); }
+.row-duplicate { display: inline-block; margin-top: var(--x4); padding: 2px var(--x6, 6px); border-radius: var(--radius-xs); background: var(--danger-mist); color: var(--danger-ink); font-size: 12px; line-height: 16px; font-weight: 600; }
+.results-table tr[data-duplicate] td { background: color-mix(in srgb, var(--danger-mist) 35%, transparent); }
+.history-row-table .row-duplicate { margin-top: var(--x4); }
 .pagination { display: flex; justify-content: space-between; align-items: center; gap: var(--x8); flex-wrap: wrap; padding: var(--x12) var(--x4) 0; }
 .skeleton { display: block; height: var(--x12); width: 76%; border-radius: var(--radius-xs); background: var(--skeleton-lightBase, var(--quiet)); animation: pulse var(--motion-skeletonDuration, 1400ms) infinite alternate ease-in-out; }
 .skeleton-row td { border: 0; }
