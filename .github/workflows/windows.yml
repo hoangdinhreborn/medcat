@@ -19,9 +19,8 @@ jobs:
         shell: bash
         run: |
           case "$GITHUB_REF" in
-            refs/tags/medcat-v*) apps='["tong-hop"]' ;;
             refs/tags/dien-nhanh-v*) apps='["dien-nhanh"]' ;;
-            *) apps='["tong-hop","dien-nhanh"]' ;;
+            *) apps='["tong-hop"]' ;;
           esac
           echo "value=$apps" >> "$GITHUB_OUTPUT"
 

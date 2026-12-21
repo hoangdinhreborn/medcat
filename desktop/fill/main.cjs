@@ -11,7 +11,7 @@ const HOME = `${ORIGIN}/`;
 const PARTITION = "persist:medinet-dien-nhanh";
 const SCRIPT_NAME = "medinet-dien-nhanh.user.js";
 // Hash of the reviewed userscript, normalized to LF and without a UTF-8 BOM.
-const SCRIPT_SHA256 = "a7ce7a43b77654591d4e845e66d3fdfe9f467f251364342879f7eba2d04ddd7b";
+const SCRIPT_SHA256 = "37783e4c4203e57e2c28239c37880e71dd56c47e53b2aff543e49f22c2fe5687";
 
 function isMedinetURL(value) {
   try {
