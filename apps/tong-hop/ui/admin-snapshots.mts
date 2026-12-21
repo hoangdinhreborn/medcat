@@ -1,4 +1,5 @@
 import type { AdminDetails, AdminSnapshotInfo, DesktopApi } from './contracts.mjs';
+import { icon } from './icons.mjs';
 
 function dom<T extends HTMLElement = HTMLElement>(id: string) {
   const element = document.getElementById(id);
@@ -152,14 +153,20 @@ export function initAdminSnapshots(api: DesktopApi | undefined) {
     const view = document.createElement('button');
     view.type = 'button';
     view.className = 'btn btn--outline';
-    view.textContent = 'Xem bản lưu';
+    const viewLabel = document.createElement('span');
+    viewLabel.className = 'btn-label';
+    viewLabel.textContent = 'Xem bản lưu';
+    view.append(icon('file-search', 16), viewLabel);
     view.setAttribute('aria-haspopup', 'dialog');
     view.setAttribute('aria-label', `Xem bản lưu: ${row.label}`);
     view.addEventListener('click', () => void open(row, view));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'btn btn--ghost btn--risk';
-    remove.textContent = 'Xóa bản lưu';
+    const removeLabel = document.createElement('span');
+    removeLabel.className = 'btn-label';
+    removeLabel.textContent = 'Xóa bản lưu';
+    remove.append(icon('trash-2', 16), removeLabel);
     remove.setAttribute('aria-haspopup', 'dialog');
     remove.setAttribute('aria-label', `Xóa bản lưu: ${row.label}`);
     remove.addEventListener('click', () => promptDelete(row, remove));

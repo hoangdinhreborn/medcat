@@ -1,10 +1,13 @@
 import './bridge.mjs';
 import { adminSavedTime, clearAdminFields, initAdminSnapshots, renderAdminFields } from './admin-snapshots.mjs';
+import { icon, installIconSprite, type IconName } from './icons.mjs';
 import { setIntakeAccount, setIntakeLicense } from './intake.mjs';
 import { bootLicense, isLicenseError, licenseAllowsRemote, reportLicenseGuard } from './license.mjs';
 import type { AdminDetailsInput, DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
 
 declare global { interface Window { medinet: DesktopApi } }
+
+installIconSprite();
 
 function dom<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -14,13 +17,32 @@ function dom<T extends HTMLElement = HTMLElement>(id: string): T {
 function text(element: HTMLElement, value: string) {
   if (element.textContent !== value) element.textContent = value;
 }
+function setLabel(button: HTMLElement, value: string) {
+  const caption = button.querySelector<HTMLElement>(':scope > .btn-label');
+  if (caption) text(caption, value);
+  else text(button, value);
+}
+function makeButton(className: string, iconName: IconName, label: string, size = 16): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  const caption = document.createElement('span');
+  caption.className = 'btn-label';
+  caption.textContent = label;
+  button.append(icon(iconName, size), caption);
+  return button;
+}
+function setButtonIcon(button: HTMLButtonElement, iconName: IconName) {
+  button.querySelector(':scope > svg.icon')?.replaceWith(icon(iconName));
+}
 const toolIds: readonly Tool[] = ['lookup', 'conclusion', 'cls', 'workplace'];
 const tools = {
-  lookup: { title: 'Tra cứu hồ sơ', description: 'Tìm phiếu khám và xem trạng thái hồ sơ theo số định danh.', mode: 'Chỉ đọc', source: 'Nhập CCCD/CMND, chọn tệp hoặc kết hợp cả hai. Có thể để trống cả hai ngày.', options: 'Chọn mẫu phiếu cần tra cứu. Công cụ này không ghi dữ liệu.', samples: ['m3', 'all', 'm2', 'm4'] },
-  conclusion: { title: 'Cập nhật kết luận', description: 'Đối chiếu đề nghị từ tệp với đúng phiếu khám trước khi ghi.', mode: 'Có ghi dữ liệu', source: 'Tệp cần có cột CCCD, Đề nghị (1–4) và Tuổi hoặc Ngày sinh.', options: 'Chọn mẫu phiếu hoặc để ứng dụng xác định mẫu theo độ tuổi.', samples: ['auto', 'm2', 'm3', 'm4'] },
-  cls: { title: 'Cập nhật cận lâm sàng', description: 'Đối chiếu dữ liệu xét nghiệm từ tệp với phiếu khám M3 hoặc M4.', mode: 'Có ghi dữ liệu', source: 'Tệp cần có họ tên, tuổi hoặc ngày sinh và các cột kết quả. Thêm CCCD để đối chiếu chính xác hơn.', options: 'Chọn mẫu phiếu và cách xử lý các dòng không có kết quả xét nghiệm.', samples: ['auto', 'm3', 'm4'] },
-  workplace: { title: 'Cập nhật hành chính', description: 'Đối chiếu phiếu theo CCCD/CMND trước khi đổi nơi công tác, hình thức khám hoặc hình thức chi trả.', mode: 'Có ghi dữ liệu', source: 'Dán CCCD/CMND hoặc chọn tệp Excel/CSV có cột định danh. Trong tệp, để trống Hình thức khám hoặc Hình thức chi trả nếu muốn giữ nguyên trường đó.', options: 'Mặc định chỉ áp dụng cho phiếu mới nhất của mỗi người.', samples: [] },
+  lookup: { title: 'Tra cứu hồ sơ', description: 'Tìm phiếu khám và xem trạng thái hồ sơ theo số định danh.', mode: 'Chỉ đọc', source: 'Nhập CCCD/CMND, chọn tệp hoặc kết hợp cả hai. Có thể bỏ trống ngày.', options: 'Chọn mẫu phiếu cần tra cứu. Công cụ này chỉ đọc.', samples: ['m3', 'all', 'm2', 'm4'] },
+  conclusion: { title: 'Cập nhật kết luận', description: 'Đối chiếu đề nghị trong tệp với đúng phiếu khám trước khi ghi.', mode: 'Có ghi dữ liệu', source: 'Tệp cần cột CCCD, Đề nghị (1–4) và Tuổi hoặc Ngày sinh.', options: 'Chọn mẫu phiếu hoặc để app tự xác định theo tuổi.', samples: ['auto', 'm2', 'm3', 'm4'] },
+  cls: { title: 'Cập nhật cận lâm sàng', description: 'Đối chiếu kết quả xét nghiệm trong tệp với phiếu M3 hoặc M4.', mode: 'Có ghi dữ liệu', source: 'Tệp cần họ tên, tuổi hoặc ngày sinh và các cột kết quả. Thêm CCCD để đối chiếu chính xác hơn.', options: 'Chọn mẫu phiếu và cách xử lý dòng không có kết quả.', samples: ['auto', 'm3', 'm4'] },
+  workplace: { title: 'Cập nhật hành chính', description: 'Đổi nơi công tác, hình thức khám hoặc chi trả sau khi đối chiếu phiếu.', mode: 'Có ghi dữ liệu', source: 'Dán CCCD/CMND hoặc chọn tệp Excel/CSV có cột định danh. Để trống Hình thức khám/chi trả nếu muốn giữ nguyên.', options: 'Mặc định chỉ áp dụng cho phiếu mới nhất của mỗi người.', samples: [] },
 } as const satisfies Record<Tool, { title: string; description: string; mode: string; source: string; options: string; samples: readonly string[] }>;
+const toolIcons: Record<Tool, IconName> = { lookup: 'search', conclusion: 'clipboard-check', cls: 'flask-conical', workplace: 'building-2' };
 const sampleLabels: Readonly<Record<string, string>> = { auto: 'Tự xác định theo độ tuổi', all: 'Tất cả mẫu (M2, M3, M4)', m2: 'Mẫu M2', m3: 'Mẫu M3', m4: 'Mẫu M4' };
 const phaseLabels: Record<JobView['phase'], string> = { preparing: 'Đang đối chiếu', review: 'Chờ xác nhận', running: 'Đang ghi', paused: 'Đã tạm dừng', finished: 'Đã xử lý xong', failed: 'Chưa hoàn tất' };
 const rowLabels: Record<RowView['state'], string> = { ready: 'Sẵn sàng', choose: 'Cần chọn phiếu', skipped: 'Đã bỏ qua', failed: 'Không xử lý được', done: 'Đã xử lý', working: 'Đang ghi', unknown: 'Cần kiểm tra' };
@@ -164,7 +186,7 @@ function withButton(id: string, hidden: boolean, disabled = false, title?: strin
   const button = dom<HTMLButtonElement>(id);
   button.hidden = hidden;
   button.disabled = disabled;
-  if (title !== undefined) text(button, title);
+  if (title !== undefined) setLabel(button, title);
 }
 function outcome(error: string): string { return Object.hasOwn(errors, error) ? errors[error] : defaultError; }
 async function perform<T>(task: string, call: () => Promise<Result<T>>, success?: (value: T) => void) {
@@ -220,8 +242,9 @@ function ask(title: string, message: string, affirmative: string, cancel: string
   if (dialog.open || busy) return;
   text(dom('safety-title'), title);
   text(dom('safety-text'), message);
-  text(confirmButton, affirmative);
-  text(cancelButton, cancel);
+  setButtonIcon(confirmButton, risk ? 'trash-2' : 'check');
+  setLabel(confirmButton, affirmative);
+  setLabel(cancelButton, cancel);
   confirmButton.classList.toggle('btn--risk', risk);
   dialogOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   confirmAction = action;
@@ -401,7 +424,7 @@ function updateForm() {
     text(dom('admin-input-hint'), fileOnly ? `${sourceRule} Nơi công tác chọn ở đây áp dụng chung.` : sourceRule);
     dom('admin-payment-hint').hidden = !fileOnly && f.payment !== '4042';
   }
-  text(finish, stepOne ? 'Tiếp theo' : busy === 'preview' ? 'Đang gửi yêu cầu…' : hasQueueFiles && tool === 'lookup' ? 'Tra cứu cả hàng đợi' : 'Xem trước');
+  setLabel(finish, stepOne ? 'Tiếp theo' : busy === 'preview' ? 'Đang gửi yêu cầu…' : hasQueueFiles && tool === 'lookup' ? 'Tra cứu cả hàng đợi' : 'Xem trước');
 }
 function updateWorkplaces() {
   const values = snapshot?.workplaces ?? [];
@@ -996,12 +1019,9 @@ async function showLookupDetails(jobId: string, row: RowView, opener: HTMLButton
   }
 }
 function makeLookupButton(getRow: () => RowView | undefined, jobId: string): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'btn btn--ghost row-lookup-details';
+  const button = makeButton('btn btn--ghost row-lookup-details', 'info', 'Chi tiết');
   button.setAttribute('aria-haspopup', 'dialog');
   button.setAttribute('aria-controls', 'lookup-details-dialog');
-  text(button, 'Chi tiết');
   button.addEventListener('click', () => {
     const item = getRow();
     if (item) void showLookupDetails(jobId, item, button);
@@ -1151,18 +1171,12 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   });
   const edit = document.createElement('div');
   edit.className = 'actions row-actions row-edit-actions';
-  const skip = document.createElement('button');
-  skip.type = 'button';
-  skip.className = 'btn btn--ghost btn--risk row-skip';
-  text(skip, 'Bỏ qua dòng này');
+  const skip = makeButton('btn btn--ghost btn--risk row-skip', 'skip-forward', 'Bỏ qua');
   skip.addEventListener('click', () => {
     if (busy) return;
     void perform('skip-row', () => api.skipRow({jobId: job.id, rowId: row.id}));
   });
-  const restore = document.createElement('button');
-  restore.type = 'button';
-  restore.className = 'btn btn--ghost row-restore';
-  text(restore, 'Khôi phục dòng');
+  const restore = makeButton('btn btn--ghost row-restore', 'rotate-ccw', 'Khôi phục');
   restore.addEventListener('click', () => {
     if (busy) return;
     void perform('restore-row', () => api.restoreRow({jobId: job.id, rowId: row.id}));
@@ -1170,19 +1184,13 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
   edit.append(skip, restore);
   const decisions = document.createElement('div');
   decisions.className = 'actions row-actions';
-  for (const [outcome, label] of [['done', 'Đã ghi'], ['skipped', 'Bỏ qua']] as const) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn--outline';
-    text(button, label);
+  for (const [outcome, iconName, label] of [['done', 'check', 'Đã ghi'], ['skipped', 'skip-forward', 'Bỏ qua']] as const) {
+    const button = makeButton('btn btn--outline', iconName, label);
     button.addEventListener('click', () => reconcileRow(job.id, row.id, outcome));
     decisions.append(button);
   }
-  const compare = document.createElement('button');
-  compare.type = 'button';
-  compare.className = 'btn btn--ghost row-compare';
+  const compare = makeButton('btn btn--ghost row-compare', 'git-compare', 'So sánh');
   compare.setAttribute('aria-haspopup', 'dialog');
-  text(compare, 'So sánh');
   compare.addEventListener('click', () => showComparison(job.id, row.id));
   item.cells[3].append(select, compare);
   if (job.tool === 'lookup') item.cells[3].append(makeLookupButton(() => {
@@ -1190,12 +1198,9 @@ function makeRow(job: JobView, row: RowView): HTMLTableRowElement {
     return active?.id === job.id ? active.rows.find(candidate => candidate.id === row.id) : undefined;
   }, job.id));
   if (job.tool === 'workplace') {
-    const admin = document.createElement('button');
-    admin.type = 'button';
-    admin.className = 'btn btn--ghost row-admin-details';
+    const admin = makeButton('btn btn--ghost row-admin-details', 'building-2', 'Hành chính');
     admin.setAttribute('aria-haspopup', 'dialog');
     admin.setAttribute('aria-controls', 'admin-details-dialog');
-    text(admin, 'Thông tin hành chính');
     admin.addEventListener('click', () => void showAdminDetails(job.id, row.id, admin));
     item.cells[3].append(admin);
   }
@@ -1328,12 +1333,9 @@ function drawFileQueue() {
         : entry.phase === 'review' && queue.phase === 'running' ? 'Chờ ghi' : phaseLabels[entry.phase];
       const content = `${entry.name} · ${status}`;
       if (queue.phase === 'review' || (queue.tool === 'lookup' && !active && entry.phase !== 'discarded')) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'btn btn--outline';
+        const button = makeButton('btn btn--outline', 'file-text', entry.id === activeId ? `${content} · Đang xem` : content);
         button.dataset.queueId = entry.id;
         button.setAttribute('aria-pressed', String(entry.id === activeId));
-        text(button, entry.id === activeId ? `${content} · Đang xem` : content);
         item.append(button);
       } else text(item, content);
       return item;
@@ -1597,7 +1599,10 @@ function renderHistoryList() {
     const title = document.createElement('strong');
     text(title, historySource(entry));
     const meta = document.createElement('small');
-    text(meta, [tools[entry.tool].title, historyDate(entry)].filter(Boolean).join(' · '));
+    meta.className = 'history-entry-meta';
+    const metaText = document.createElement('span');
+    text(metaText, [tools[entry.tool].title, historyDate(entry)].filter(Boolean).join(' · '));
+    meta.append(icon(toolIcons[entry.tool], 14), metaText);
     const status = document.createElement('small');
     status.className = 'history-entry-status';
     text(status, `${historyPhase(entry)} · ${number.format(entry.done)}/${number.format(entry.total)} dòng đã xử lý`);
@@ -1933,7 +1938,7 @@ function render() {
     text(dom('login-description'), session?.state === 'expired' ? 'Phiên đã hết hạn. Đăng nhập lại để tiếp tục công việc.' : 'Sử dụng tài khoản Medinet của bạn để tiếp tục.');
     policyAccepted.disabled = rememberLogin.disabled = restoringSession || session?.state === 'signing-in' || busy === 'login';
     signIn.disabled = !session || !policyAccepted.checked || policyAccepted.disabled || Boolean(busy);
-    text(signIn, restoringSession ? 'Đang kiểm tra phiên…' : session?.state === 'signing-in' || busy === 'login' ? 'Đang đăng nhập…' : 'Đăng nhập');
+    setLabel(signIn, restoringSession ? 'Đang kiểm tra phiên…' : session?.state === 'signing-in' || busy === 'login' ? 'Đang đăng nhập…' : 'Đăng nhập');
     return;
   }
   const accountName = dom('account-name');

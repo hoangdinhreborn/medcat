@@ -25,7 +25,8 @@ export const licenseAllowsRemote = () => current?.state === 'active' || current?
 export const isLicenseError = (code: string) => code.startsWith('license-');
 
 function updateText(el: HTMLElement, value: string) {
-  if (el.textContent !== value) el.textContent = value;
+  const target = el.querySelector<HTMLElement>(':scope > .btn-label') ?? el;
+  if (target.textContent !== value) target.textContent = value;
 }
 
 function notifyAllowance() {
