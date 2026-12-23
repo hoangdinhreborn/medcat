@@ -154,7 +154,7 @@ jobs:
           - Bản beta không ký và không bật tự cập nhật. Không cài chồng lên bản chính đang dùng nếu cần giữ nguyên môi trường làm việc.
           - Mở lô, bấm **Kết nối điện thoại**, quét QR để mở trang điều khiển. Việc ghi hồ sơ vẫn phải xác nhận trên Windows.
           - Dùng dịch vụ relay chung, không cần cài VPN hoặc Tunnel ở máy khách. Bản này dành cho nhóm pilot đã được bật; chỉ dùng dữ liệu giả để thử.
-          - [Hướng dẫn MedCat Remote](https://github.com/hoangdinhreborn/medcat/blob/beta/docs/mobile-remote-relay.md)
+          - [Hướng dẫn MedCat Remote](https://github.com/hoangdinhreborn/medcat/blob/main/docs/mobile-remote-relay.md)
           NOTES
           gh release create --verify-tag --prerelease --latest=false \
             --title "MedCat Windows Beta ${RELEASE_TAG#medcat-beta-}" \

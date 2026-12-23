@@ -9,7 +9,7 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
 
-[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.23.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.1.0.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 
@@ -41,7 +41,7 @@ Từ v3.0.17, bấm **Chọn 2–3 tệp** trong một công cụ. Các tệp d�
 
 ### Theo dõi lô từ điện thoại
 
-Trong bản có [MedCat Remote qua trang chung](<docs/mobile-remote-relay.md>), mở lô trên Windows, bấm **Kết nối điện thoại** rồi quét QR. Điện thoại xem được tiến độ, gửi yêu cầu dừng hoặc yêu cầu bắt đầu; thao tác ghi vẫn xác nhận trên Windows. Dịch vụ chung phải được MedCat triển khai trước khi phát hành bản dùng relay. [Hướng dẫn VPN/Tunnel cho beta trước](<docs/mobile-remote.md>).
+Từ v3.1.0, mở lô đang chuẩn bị, xem trước hoặc đang chạy trên Windows rồi bấm **Kết nối điện thoại** và quét mã QR dùng một lần bằng Safari/Chrome. Điện thoại xem được tiến độ tổng hợp, thứ tự tệp và gửi yêu cầu dừng hoặc yêu cầu bắt đầu; mọi thao tác ghi vẫn kiểm tra và xác nhận trên Windows. Không cần VPN hay cài ứng dụng trên điện thoại. Dịch vụ MedCat Remote dùng chung phải được quản trị viên triển khai và bật pilot trước khi dùng với hồ sơ thật — xem [hướng dẫn MedCat Remote](<docs/mobile-remote-relay.md>) và [quy trình pilot](<services/medcat-remote/README.md>).
 
 ### 01 · Tra cứu
 
