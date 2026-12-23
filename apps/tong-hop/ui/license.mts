@@ -17,11 +17,12 @@ let changed: () => void = () => {};
 let closed = false;
 let resync = false;
 let closingRevision = 0;
-let wasAllowed = false;
+let wasSignature = '';
 let startupChecked = false;
 
 // This only guides the UI. The native license guard decides whether work may run.
 export const licenseAllowsRemote = () => current?.state === 'active' || current?.state === 'openPreview';
+export const currentLicense = () => current;
 export const isLicenseError = (code: string) => code.startsWith('license-');
 
 function updateText(el: HTMLElement, value: string) {
@@ -30,8 +31,8 @@ function updateText(el: HTMLElement, value: string) {
 }
 
 function notifyAllowance() {
-  const allowed = licenseAllowsRemote();
-  if (allowed !== wasAllowed) { wasAllowed = allowed; changed(); }
+  const signature = JSON.stringify([licenseAllowsRemote(), current?.state, current?.offlineUntil, current?.remainingDays]);
+  if (signature !== wasSignature) { wasSignature = signature; changed(); }
 }
 
 function draw() {
@@ -63,7 +64,10 @@ function draw() {
   trigger.classList.toggle('btn--risk', state === 'expired' || state === 'revoked');
   const status = pending === 'activate' ? 'Đang kích hoạt thiết bị…' : pending === 'refresh' ? 'Đang kiểm tra lại giấy phép…'
     : state ? `${labels[state][1]}${dayLabel ? ` ${dayLabel}.` : ''}` : 'Đang kiểm tra giấy phép…';
-  updateText(get('license-state'), status);
+  const offline = current?.offlineUntil;
+  const offlineNote = state === 'active' && typeof offline === 'number' && offline > Date.now() && offline <= 8.64e15
+    ? ` Đang ngoại tuyến, ân hạn đến ${deadlineFormat.format(offline)} (giờ Việt Nam).` : '';
+  updateText(get('license-state'), `${status}${offlineNote}`);
 
   const expiry = current?.expiresAt;
   const deadline = (state === 'active' || state === 'expired') && typeof expiry === 'number' && expiry > 0 && expiry <= 8.64e15

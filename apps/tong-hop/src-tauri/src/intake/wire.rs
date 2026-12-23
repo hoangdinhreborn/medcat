@@ -3,6 +3,8 @@
 //! These values have no client, authorization, dispatch, or success-confirmation method.
 //! `SAVE` with Id=0 was observed rejecting invalid input; a true create response and
 //! independent read-back still need verification before any production dispatch.
+//! The single-row trial save (`intake::trial_save`) is the only caller allowed to
+//! dispatch this provisional write, and it confirms the result by reading it back.
 
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -173,26 +175,35 @@ pub struct IntakeFields {
 
 pub struct CreatePlan {
     request: OfflineRequest,
-    verified_citizen_id: NonZeroU64,
+    verified_citizen_id: Option<NonZeroU64>,
 }
 
 impl CreatePlan {
     /// `existing` must be an authoritative and complete lookup for the same verified
     /// citizen, calendar date in Vietnam and exam sample. `None` never means clear.
-    /// Passing this gate is not an atomic server-side uniqueness guarantee.
+    /// `verified_citizen_id` is `None` only when that lookup authoritatively found no
+    /// existing record, in which case the server assigns the citizen id on creation
+    /// and the caller confirms it by read-back. Passing this gate is not an atomic
+    /// server-side uniqueness guarantee.
     pub fn build(
         blank: BlankFormContext,
         fields: IntakeFields,
-        verified_citizen_id: NonZeroU64,
+        verified_citizen_id: Option<NonZeroU64>,
         existing: Option<&[CreationKey]>,
     ) -> Result<Self, WireError> {
         validate_fields(&fields)?;
-        let key = CreationKey::new(verified_citizen_id.get(), fields.exam_at.date(), SAMPLE)
-            .ok_or(WireError::DuplicateLookupUnverified)?;
-        match check_duplicate(&key, existing) {
-            DuplicateCheck::Duplicate => return Err(WireError::Duplicate),
-            DuplicateCheck::Unverified => return Err(WireError::DuplicateLookupUnverified),
-            DuplicateCheck::NoMatchingKey => {}
+        match (verified_citizen_id, existing) {
+            (Some(citizen), Some(keys)) => {
+                let key = CreationKey::new(citizen.get(), fields.exam_at.date(), SAMPLE)
+                    .ok_or(WireError::DuplicateLookupUnverified)?;
+                match check_duplicate(&key, Some(keys)) {
+                    DuplicateCheck::Duplicate => return Err(WireError::Duplicate),
+                    DuplicateCheck::Unverified => return Err(WireError::DuplicateLookupUnverified),
+                    DuplicateCheck::NoMatchingKey => {}
+                }
+            }
+            (None, Some(keys)) if keys.is_empty() => {}
+            _ => return Err(WireError::DuplicateLookupUnverified),
         }
         Ok(Self {
             request: OfflineRequest {
@@ -225,7 +236,9 @@ impl CreatePlan {
         }
         match inspect_response(response, SAMPLE) {
             CreateResponse::Candidate { citizen_id, .. }
-                if citizen_id != self.verified_citizen_id.get() =>
+                if self
+                    .verified_citizen_id
+                    .is_some_and(|expected| citizen_id != expected.get()) =>
             {
                 CreateResponse::Unknown
             }
@@ -423,28 +436,30 @@ impl Catalog {
     }
 }
 
+/// Shared synthetic fixtures so gateway-level tests exercise the exact request
+/// `CreatePlan` produces instead of a hand-copied body.
 #[cfg(test)]
-mod tests {
+pub(crate) mod fixtures {
     use super::*;
 
-    fn guid() -> Uuid {
+    pub(crate) fn guid() -> Uuid {
         Uuid::parse_str("1eb23b23-daff-4a12-9314-93dadef001aa").unwrap()
     }
-    fn site() -> NonZeroU32 {
+    pub(crate) fn site() -> NonZeroU32 {
         NonZeroU32::new(11).unwrap()
     }
-    fn citizen() -> NonZeroU64 {
+    pub(crate) fn citizen() -> NonZeroU64 {
         NonZeroU64::new(202).unwrap()
     }
-    fn blank_response() -> Value {
+    pub(crate) fn blank_response() -> Value {
         json!({"success":true,"unAuthorizedRequest":false,"error":null,
             "result":{"isSucceeded":true,"data":{"id":1000092,"code":"KSKDK_TTHC","datasourceId":97,
                 "storeSetData":"KSKDK_TTHC_Set","formData":[{"Id":null,"DinhDanhCaNhan":null}]}}})
     }
-    fn blank() -> BlankFormContext {
+    pub(crate) fn blank() -> BlankFormContext {
         BlankFormContext::from_response(guid(), site(), &blank_response()).unwrap()
     }
-    fn fields() -> IntakeFields {
+    pub(crate) fn fields() -> IntakeFields {
         let choice = |id, name: &str| Choice {
             id: NonZeroU32::new(id).unwrap(),
             label: name.into(),
@@ -470,6 +485,13 @@ mod tests {
             optional: Default::default(),
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::{blank, blank_response, citizen, fields, guid, site};
+    use super::*;
+
     fn value<'a>(req: &'a OfflineRequest, key: &str) -> Option<&'a Value> {
         req.body
             .as_array()?
@@ -480,7 +502,7 @@ mod tests {
 
     #[test]
     fn descriptor_uses_only_blank_record_metadata_and_observed_types() {
-        let plan = CreatePlan::build(blank(), fields(), citizen(), Some(&[])).unwrap();
+        let plan = CreatePlan::build(blank(), fields(), Some(citizen()), Some(&[])).unwrap();
         let req = plan.request();
         assert_eq!(req.method, "POST");
         assert_eq!(req.path, CREATE_PATH);
@@ -540,17 +562,24 @@ mod tests {
         let existing =
             [CreationKey::new(citizen().get(), fields().exam_at.date(), SAMPLE).unwrap()];
         assert_eq!(
-            CreatePlan::build(blank(), fields(), citizen(), Some(&existing)).err(),
+            CreatePlan::build(blank(), fields(), Some(citizen()), Some(&existing)).err(),
             Some(WireError::Duplicate)
         );
         assert_eq!(
-            CreatePlan::build(blank(), fields(), citizen(), None).err(),
+            CreatePlan::build(blank(), fields(), Some(citizen()), None).err(),
+            Some(WireError::DuplicateLookupUnverified)
+        );
+        // A new citizen with no existing mauphieudk record has no citizen id yet; the
+        // server assigns one and the caller confirms it by read-back.
+        assert!(CreatePlan::build(blank(), fields(), None, Some(&[])).is_ok());
+        assert_eq!(
+            CreatePlan::build(blank(), fields(), None, Some(&existing)).err(),
             Some(WireError::DuplicateLookupUnverified)
         );
         let mut invalid = fields();
         invalid.civil_id = "000 000000001".into();
         assert_eq!(
-            CreatePlan::build(blank(), invalid, citizen(), Some(&[])).err(),
+            CreatePlan::build(blank(), invalid, Some(citizen()), Some(&[])).err(),
             Some(WireError::InvalidField("DinhDanhCaNhan"))
         );
     }
@@ -631,7 +660,7 @@ mod tests {
 
     #[test]
     fn provisional_response_stays_candidate_and_is_bound_to_verified_citizen() {
-        let plan = CreatePlan::build(blank(), fields(), citizen(), Some(&[])).unwrap();
+        let plan = CreatePlan::build(blank(), fields(), Some(citizen()), Some(&[])).unwrap();
         let mut response = json!({"success":true,"error":null,"unAuthorizedRequest":false,"result":{
             "isSucceeded":true,"data":[{"Id":101}],"code":"SUCCESS",
             "value":"/nav_group/kskdk_thongtinkham/app/main/dynamicform/viewer/KSKDK_TTHC/101",

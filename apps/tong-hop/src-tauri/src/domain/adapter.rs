@@ -1,4 +1,8 @@
+#[cfg(any(feature = "desktop", test))]
+use super::create_contract::CreationKey;
 use super::import::{clean, date, identity, lab_wire, norm, patient_age, plain, suggestion_label};
+#[cfg(any(feature = "desktop", test))]
+use super::import::today;
 use super::{
     AdminDetailField, AdminDetailGroup, AdminDetails, AdminEdits, LookupResult, LookupStatus,
     Sample, Target, api_error, auth_failure,
@@ -585,6 +589,66 @@ impl Search<'_> {
             "Không đọc đủ phiếu, hãy thu hẹp khoảng ngày.",
         ))
     }
+}
+
+/// Authoritative lookup for the single-row `mauphieudk` trial save: every exam record
+/// Medinet reports for this CCCD across the two `mauphieudk` reports (M2 and M3 by
+/// age), reduced to the verified citizen ID and the per-day creation keys. `None`
+/// means the citizen has no `mauphieudk` record yet. A lookup that cannot be fully
+/// parsed is an error, never an implicit "no duplicates".
+#[cfg(any(feature = "desktop", test))]
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub(crate) async fn intake_existing(
+    api: &dyn Medinet,
+    cccd: &str,
+) -> ApiResult<Option<(u64, Vec<CreationKey>)>> {
+    let cancelled = || false;
+    let search = Search {
+        api,
+        range: None,
+        workplace: false,
+        cancelled: &cancelled,
+    };
+    let unverified = || {
+        api_error(
+            "read-rejected",
+            "Không xác minh được đầy đủ danh sách phiếu hiện có của người này; chưa gửi.",
+        )
+    };
+    let today = today();
+    let mut citizen: Option<u64> = None;
+    let mut keys: Vec<CreationKey> = Vec::new();
+    let mut seen = 0usize;
+    for sample in [Sample::M2, Sample::M3] {
+        for raw in search.records(sample, Some(cccd), None).await? {
+            seen += 1;
+            let target = target(&raw, sample, today).ok_or_else(unverified)?;
+            let cd = target
+                .cd_id
+                .as_deref()
+                .and_then(|cd| {
+                    cd.parse::<u64>()
+                        .ok()
+                        .filter(|id| *id > 0 && *id <= 9_007_199_254_740_991)
+                })
+                .ok_or_else(unverified)?;
+            if citizen.is_some_and(|known| known != cd) {
+                return Err(unverified());
+            }
+            citizen = Some(cd);
+            let day = NaiveDate::parse_from_str(&target.date, "%d/%m/%Y")
+                .map_err(|_| unverified())?;
+            let key = CreationKey::new(cd, day, target.sample.exam()).ok_or_else(unverified)?;
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    if seen == 0 {
+        return Ok(None);
+    }
+    let citizen = citizen.ok_or_else(unverified)?;
+    Ok(Some((citizen, keys)))
 }
 
 fn form_query(

@@ -10,6 +10,8 @@ default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:qrcode", "dep:subtle", "dep:tower"]
 
 [dependencies]
+aes-gcm = "0.10"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
 axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "json", "tokio"] }
 hyper = { version = "1", optional = true, features = ["http1", "server"] }

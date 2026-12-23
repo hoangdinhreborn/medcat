@@ -25,11 +25,24 @@ export type HistoryInfo = {
   phase: JobView['phase'] | 'discarded'; total: number; done: number; failed: number;
   remaining: number; unknown: number; resumable: boolean;
 };
+export type HistoryQuery = { offset?: number; limit?: number; needle?: string; tool?: Tool | null; phase?: JobView['phase'] | 'discarded' | null };
+export type HistoryPage = { entries: HistoryInfo[]; total: number; offset: number; limit: number };
 export type FileQueue = { tool: Tool; requiresRefusalConfirmation: boolean; phase: 'preparing' | 'review' | 'running' | 'stopped' | 'finished'; entries: {id: string; name: string; phase: JobView['phase'] | 'discarded'}[]; message: string };
-export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[]; fileQueue?: FileQueue; adminExtraCatalogs?: Record<'provinces' | 'subjects' | 'locations', {id: number; name: string}[]> };
+export type Snapshot = { session: SessionView; jobs: Partial<Record<Tool, JobView>>; drafts: Partial<Record<Tool, DraftInfo>>; workplaces: { id: number; name: string }[]; fileQueue?: FileQueue; adminExtraCatalogs?: Record<'provinces' | 'subjects' | 'locations', {id: number; name: string}[]>; intakeCatalogs?: IntakeCatalogs };
 export type AdminExtra = { ward?: { provinceId: number; wardId: number }; examDate?: string; subject?: number; location?: number };
 export type PreviewInput = { adminExtra?: AdminExtra; tool: Tool; from: string; to: string; list?: string; fileId?: string; sample?: string; workplace?: number; examMethod?: number; payment?: number; all?: boolean; refuseBlanks?: boolean };
 export type PickedFile = { id: string; name: string; size: number };
+export type DataStats = {
+  runs: number; rows: number; snapshots: number; sources: number;
+  ownerBytes: number; runBytes: number; sourceBytes: number; snapshotBytes: number;
+  settingsBytes: number; queueBytes: number;
+  databaseBytes: number; diskBytes: number; retentionDays: number;
+  oldestAt?: number | null; newestAt?: number | null;
+};
+export type PurgeResult = { runs: number; snapshots: number; sources: number; queue: boolean; settings: number };
+export type RetentionResult = { runs: number; snapshots: number; sources: number; deletedRuns: string[] };
+export type ExportLog = { id: string; format: string; sourceName: string; exportedAt: number; rowCount: number };
+export type RestoreResult = { runs: number; snapshots: number; sources: number; queue: boolean };
 export type UpdateInfo = { currentVersion: string; installable: boolean; manualOnly?: boolean; update: {version: string; notes: string} | null };
 export type UpdateProgress = { phase: 'downloading' | 'installing'; received?: number; total?: number };
 export type LicenseStatus = {
@@ -38,6 +51,7 @@ export type LicenseStatus = {
   expiresAt?: number;
   validUntil?: number;
   remainingDays?: number;
+  offlineUntil?: number;
 };
 export type IntakePreview = {
   totalRows: number; validRows: number; errorCount: number; truncated: boolean;
@@ -47,6 +61,19 @@ export type IntakePreview = {
 export type MobileRemoteState = {
   enabled: boolean; paired: boolean; startPending: boolean;
   qrSvg?: string | null;
+};
+export type TrialSaveReport = {
+  status: 'created' | 'unknown' | 'duplicate' | 'rejected';
+  line: number;
+  formId: number | null;
+  citizenId: number | null;
+  message: string;
+};
+export type IntakeCatalogs = Record<'genders' | 'subjects' | 'locations' | 'payments' | 'methods' | 'labs' | 'provinces', {id: number; name: string}[]>;
+export type ManualIntakeRow = {
+  cccd: string; fullName: string; birthDate: string; gender: string; phone: string; address: string;
+  province: string; ward: string; examDate: string; subject: string; location: string; payment: string;
+  examMethod: string; labStatus: string;
 };
 export type DesktopApi = {
   mobileState?(): Promise<Result<MobileRemoteState>>;
@@ -58,6 +85,8 @@ export type DesktopApi = {
   adminWards(input: {provinceId: number}): Promise<Result<{id: number; name: string}[]>>;
   intakeAddresses(input: {fileId: string}): Promise<Result<{verifiedRows: number; rejectedRows: number; issues: {line: number; message: string}[]}>>;
   intakeExport(input: {fileId: string; format: 'csv' | 'xlsx'}): Promise<Result<boolean>>;
+  intakeTrialSave(input: {fileId: string; line: number}): Promise<Result<TrialSaveReport>>;
+  intakeTrialSaveManual(input: ManualIntakeRow): Promise<Result<TrialSaveReport>>;
   openAuthor(): Promise<Result<void>>;
   licenseStatus(): Promise<Result<LicenseStatus>>;
   licenseActivate(input: {code: string}): Promise<Result<LicenseStatus>>;
@@ -76,6 +105,7 @@ export type DesktopApi = {
   previewFileQueue(request: {input: PreviewInput; fileIds: string[]}): Promise<Result<void>>;
   selectFileQueue(input: {jobId: string}): Promise<Result<void>>;
   startFileQueue(input: {jobId: string; confirmRefusal: boolean}): Promise<Result<void>>;
+  resumeFileQueue(input: {confirmRefusal: boolean}): Promise<Result<void>>;
   clearFileQueue(): Promise<Result<void>>;
   checkSource(input: PreviewInput): Promise<Result<Preflight>>;
   preview(input: PreviewInput): Promise<Result<void>>;
@@ -91,13 +121,27 @@ export type DesktopApi = {
   exportReport(input: { jobId: string; format: 'csv' | 'xlsx' | 'pdf' }): Promise<Result<boolean>>;
   downloadTemplate(input: { tool: Tool }): Promise<Result<boolean>>;
   history(): Promise<Result<HistoryInfo[]>>;
+  historyPage(input: HistoryQuery): Promise<Result<HistoryPage>>;
   historyDetails(input: { jobId: string }): Promise<Result<JobView>>;
   deleteHistory(input: { jobId: string }): Promise<Result<void>>;
+  deleteHistories(input: { ids: string[] }): Promise<Result<number>>;
   lookupDetails(input: { jobId: string; rowId: string }): Promise<Result<LookupDetails>>;
   adminDetails(input: AdminDetailsInput): Promise<Result<AdminDetails>>;
   listAdminSnapshots(): Promise<Result<AdminSnapshotInfo[]>>;
   getAdminSnapshot(input: {id: string}): Promise<Result<AdminSnapshot>>;
   deleteAdminSnapshot(input: {id: string}): Promise<Result<void>>;
+  telemetrySettings(): Promise<Result<{enabled: boolean}>>;
+  setTelemetryEnabled(input: {enabled: boolean}): Promise<Result<{enabled: boolean}>>;
+  dataPreferences(): Promise<Result<{offlineGraceHours: number; purgeOnLogout: boolean}>>;
+  setOfflineGraceHours(input: {hours: number}): Promise<Result<{offlineGraceHours: number}>>;
+  setPurgeOnLogout(input: {enabled: boolean}): Promise<Result<{purgeOnLogout: boolean}>>;
+  dataStats(): Promise<Result<DataStats>>;
+  setRetentionDays(input: {days: number}): Promise<Result<RetentionResult>>;
+  purgeData(input: {kind: 'history' | 'snapshots' | 'all'}): Promise<Result<PurgeResult>>;
+  backupData(): Promise<Result<boolean>>;
+  restoreData(): Promise<Result<RestoreResult | null>>;
+  acceptDroppedFiles(input: {paths: string[]}): Promise<Result<PickedFile[]>>;
+  listExportLogs(): Promise<Result<ExportLog[]>>;
   onChange(callback: (snapshot: Snapshot) => void): () => void;
 };
 export type Action = Exclude<keyof DesktopApi, 'onChange' | 'onUpdateProgress' | 'onLicenseChange'>;

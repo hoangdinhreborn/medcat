@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fmt, io::Write, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 use super::{ApiError, ApiResult};
@@ -83,6 +83,135 @@ fn subject_body(body: &Value) -> bool {
     })
 }
 
+/// The exact captured `mauphieudk` provisional-create `SAVE` body. Any drift in the
+/// field set, the pinned constants, or the identity shapes is rejected, never guessed.
+fn intake_create_body(body: &Value) -> bool {
+    use std::collections::BTreeSet;
+    const REQUIRED: &[&str] = &[
+        "KSKDK_TTHC_guid",
+        "MauKham",
+        "AttachmentFile",
+        "HinhThucChiTraKhamSK_ChiTiet-Display",
+        "HinhThucChiTraKhamSK_ChiTiet",
+        "HinhThucChiTraKhamSK",
+        "DiaChiHienTai_XaPhuong_Display",
+        "GioiTinh-Display",
+        "Scan2IDDatafield",
+        "DinhDanhCaNhan_2IDData",
+        "DoiTuongKham_Display",
+        "DoiTuongKham",
+        "HinhThucChiTraKhamSK_Display",
+        "TinhTrangThucHienXetNghiem-Display",
+        "DiaChiHienTai_Tinh",
+        "BHYT",
+        "DoiTuong_M13",
+        "CoCCCD",
+        "NgayKham",
+        "IsNguoiNuocNgoai",
+        "__label_action_code",
+        "TinhTrangThucHienXetNghiem",
+        "NguonKhac_GhiRo",
+        "NoiCongTac",
+        "DiaChiHienTai_XaPhuong",
+        "DiaChiHienTai",
+        "SDT",
+        "NgheNghiep",
+        "NgheNghiepId",
+        "NoiCap",
+        "NgayCap",
+        "DinhDanhCaNhan",
+        "GioiTinh",
+        "NgaySinh",
+        "HoTenKhongDau",
+        "HoTen",
+        "Id",
+        "nav_selected_items",
+        "labelactioncode",
+        "formdata_parent",
+    ];
+    const OPTIONAL: &[&str] = &["DiaChiHienTai_Tinh_Display"];
+    let Some(rows) = body.as_array() else {
+        return false;
+    };
+    if rows.len() < REQUIRED.len() || rows.len() > REQUIRED.len() + OPTIONAL.len() {
+        return false;
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for row in rows {
+        let Some(entry) = row.as_object() else {
+            return false;
+        };
+        if entry.len() != 2
+            || !entry.contains_key("Value")
+            || !entry
+                .get("Varible")
+                .and_then(Value::as_str)
+                .is_some_and(|key| REQUIRED.contains(&key) || OPTIONAL.contains(&key))
+            || !seen.insert(entry["Varible"].as_str().unwrap_or_default())
+        {
+            return false;
+        }
+    }
+    if !REQUIRED.iter().all(|key| seen.contains(key)) {
+        return false;
+    }
+    let value =
+        |key: &str| rows.iter().find(|row| row["Varible"] == key).map(|row| &row["Value"]);
+    for (key, expected) in [
+        ("MauKham", json!("mauphieudk")),
+        ("labelactioncode", json!("SAVE")),
+        ("__label_action_code", json!("CREATE_PHIEU,SAVE,BACK")),
+        ("formdata_parent", json!("null")),
+        ("CoCCCD", json!("264")),
+        ("IsNguoiNuocNgoai", json!("0")),
+        ("nav_selected_items", json!("{}")),
+        ("AttachmentFile", json!(r#"{"upload":"","deleted":""}"#)),
+        ("Id", Value::Null),
+    ] {
+        if value(key) != Some(&expected) {
+            return false;
+        }
+    }
+    let digits = |text: &str, len: usize| {
+        text.len() == len && text.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !value("KSKDK_TTHC_guid")
+        .and_then(Value::as_str)
+        .is_some_and(|guid| guid.len() == 36 && uuid::Uuid::parse_str(guid).is_ok())
+    {
+        return false;
+    }
+    let Some(civil_id) = value("DinhDanhCaNhan").and_then(Value::as_str) else {
+        return false;
+    };
+    if !digits(civil_id, 12) || civil_id.bytes().all(|b| b == b'0') {
+        return false;
+    }
+    if !value("SDT")
+        .and_then(Value::as_str)
+        .is_some_and(|phone| digits(phone, 10))
+    {
+        return false;
+    }
+    for key in ["NgayKham", "NgaySinh"] {
+        let Some(date) = value(key).and_then(Value::as_str) else {
+            return false;
+        };
+        let bytes = date.as_bytes();
+        let shape = bytes.len() >= 10
+            && (10..=64).contains(&bytes.len())
+            && bytes.iter().enumerate().all(|(index, byte)| match index {
+                4 | 7 => *byte == b'-',
+                _ if index < 10 => byte.is_ascii_digit(),
+                _ => !byte.is_ascii_control(),
+            });
+        if !shape {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
     use RequestKind::{Read, Write};
     let (kind, keys): (_, &[&str]) = match spec.path.as_str() {
@@ -123,18 +252,28 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
                     return Err(ApiError::new("invalid-input"));
                 }
             }
-            if spec
-                .query
-                .get("StoreName")
-                .is_some_and(|store| store == "KSKDK_TTHC_Set")
-                && !spec
-                    .query
-                    .get("Id")
-                    .and_then(|id| id.parse::<u64>().ok())
-                    .is_some_and(|id| id > 0)
-            {
-                // Existing administrative updates are enabled; provisional creation is not.
-                return Err(ApiError::new("invalid-input"));
+            if spec.query.get("StoreName").is_some_and(|store| store == "KSKDK_TTHC_Set") {
+                if spec.query.get("Id").is_some_and(|id| id == "0") {
+                    // Provisional creation is enabled only for the single-row trial save:
+                    // the exact captured query and body shape, nothing else.
+                    if !spec.query.get("dataSrcId").is_some_and(|v| v == "97")
+                        || !spec.query.get("labelactionId").is_some_and(|v| v == "1001278")
+                        || !intake_create_body(&spec.body)
+                    {
+                        return Err(ApiError::new("invalid-input"));
+                    }
+                } else if !spec.query.get("Id").is_some_and(|id| {
+                    // Existing administrative updates use a real record id; a
+                    // single-digit id is never a valid update target.
+                    !id.starts_with('0')
+                        && id.bytes().all(|b| b.is_ascii_digit())
+                        && id
+                            .parse::<u64>()
+                            .is_ok_and(|n| (2..=9_007_199_254_740_991).contains(&n))
+                }) {
+                    // Existing administrative updates stay enabled; other Ids are not.
+                    return Err(ApiError::new("invalid-input"));
+                }
             }
             (Write, &["Id", "StoreName", "dataSrcId", "labelactionId"])
         }
@@ -171,6 +310,7 @@ pub(super) fn prepare(spec: RequestSpec) -> ApiResult<Prepared> {
 #[cfg(test)]
 mod intake_guard_tests {
     use super::*;
+    use crate::intake::wire;
     use serde_json::json;
 
     #[test]
@@ -194,23 +334,91 @@ mod intake_guard_tests {
         assert!(prepare(invalid).is_err());
     }
 
-    #[test]
-    fn gateway_rejects_live_creation_but_preserves_existing_administrative_save() {
-        let mut spec = RequestSpec {
-            path: "/api/services/app/DRViewerUtility/ActionWithParamIdAndReturnOutput".into(),
-            query: [
-                ("Id".into(), "0".into()),
-                ("StoreName".into(), "KSKDK_TTHC_Set".into()),
-                ("dataSrcId".into(), "97".into()),
-                ("labelactionId".into(), "1001278".into()),
-            ]
-            .into(),
-            body: json!([]),
+    fn trial_spec() -> RequestSpec {
+        let plan = wire::CreatePlan::build(
+            wire::fixtures::blank(),
+            wire::fixtures::fields(),
+            Some(wire::fixtures::citizen()),
+            Some(&[]),
+        )
+        .unwrap();
+        let request = plan.request();
+        RequestSpec {
+            path: request.path.into(),
+            query: request
+                .query
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                .collect(),
+            body: request.body.clone(),
             kind: RequestKind::Write,
-        };
-        assert!(prepare(spec.clone()).is_err());
-        spec.query.insert("Id".into(), "101".into());
-        assert!(prepare(spec).is_ok());
+        }
+    }
+
+    #[test]
+    fn gateway_accepts_only_the_captured_provisional_create_request() {
+        let spec = trial_spec();
+        assert!(prepare(spec.clone()).is_ok(), "exact plan body must pass");
+        let mut invalid = spec.clone();
+        invalid.kind = RequestKind::Read;
+        assert!(prepare(invalid).is_err());
+        for (key, value) in [
+            ("Id", "00".to_owned()),
+            ("Id", "1".to_owned()),
+            ("dataSrcId", "98".to_owned()),
+            ("labelactionId", "1001425".to_owned()),
+        ] {
+            let mut invalid = spec.clone();
+            invalid.query.insert(key.into(), value);
+            assert!(prepare(invalid).is_err(), "query {key}");
+        }
+        for index in 0..spec.body.as_array().map_or(0, Vec::len) {
+            let mut invalid = spec.clone();
+            invalid.body[index]["Varible"] = json!("GiamSat");
+            assert!(prepare(invalid).is_err(), "unknown Varible at {index}");
+        }
+        for (key, replacement) in [
+            ("labelactioncode", json!("UPDATE")),
+            ("MauKham", json!("mauphieunct")),
+            ("CoCCCD", json!("265")),
+            ("DinhDanhCaNhan", json!("0000000001")),
+            ("SDT", json!("01234567890")),
+            ("KSKDK_TTHC_guid", json!("not-a-guid")),
+            ("NgayKham", json!("hanh-tinh")),
+            ("Id", json!(101)),
+        ] {
+            let mut invalid = spec.clone();
+            let position = invalid
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|row| row["Varible"] == key)
+                .unwrap();
+            invalid.body[position]["Value"] = replacement;
+            assert!(prepare(invalid).is_err(), "mutated {key}");
+        }
+        let mut missing = spec.clone();
+        let position = missing
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|row| row["Varible"] == "HoTen")
+            .unwrap();
+        missing.body.as_array_mut().unwrap().remove(position);
+        assert!(prepare(missing).is_err(), "missing required field");
+        let mut duplicate = spec.clone();
+        let clone = duplicate.body.as_array().unwrap()[0].clone();
+        duplicate.body.as_array_mut().unwrap().push(clone);
+        assert!(prepare(duplicate).is_err(), "duplicated field");
+        let mut existing = spec;
+        existing
+            .query
+            .insert("Id".into(), "101".into())
+            .unwrap_or_default();
+        // The pre-existing administrative update path (Id > 0) stays open.
+        assert!(prepare(existing).is_ok());
     }
 }
 

@@ -6,7 +6,7 @@ use crate::{
     medinet::{ApiError, ApiResult},
 };
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use unicode_normalization::UnicodeNormalization;
 
@@ -26,10 +26,10 @@ pub(crate) const HEADERS: [&str; 14] = [
     "Hình thức khám",
     "Tình trạng xét nghiệm",
 ];
-const MAX_ROWS: usize = 5_000;
-const MAX_ISSUES: usize = 200;
+const MAX_ROWS: usize = 20_000;
+const MAX_ISSUES: usize = 500;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct IntakeRow {
     pub(super) line: usize,
@@ -54,6 +54,27 @@ pub(super) struct IntakeRow {
 pub(super) struct IntakeIssue {
     pub(super) line: usize,
     pub(super) message: String,
+}
+
+/// Manually typed input for a single row. Same fields and validation as one
+/// spreadsheet row so the manual form cannot bypass any local rule.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ManualRow {
+    pub(crate) cccd: String,
+    pub(crate) full_name: String,
+    pub(crate) birth_date: String,
+    pub(crate) gender: String,
+    pub(crate) phone: String,
+    pub(crate) address: String,
+    pub(crate) province: String,
+    pub(crate) ward: String,
+    pub(crate) exam_date: String,
+    pub(crate) subject: String,
+    pub(crate) location: String,
+    pub(crate) payment: String,
+    pub(crate) exam_method: String,
+    pub(crate) lab_status: String,
 }
 
 #[derive(Serialize)]
@@ -224,6 +245,39 @@ fn read_row(
     })
 }
 
+/// Validate and normalize a manually typed row using the exact same rules as a
+/// spreadsheet row. Returns all readable messages instead of stopping at the first.
+pub(super) fn manual_row(input: ManualRow) -> Result<IntakeRow, Vec<String>> {
+    let cells = [
+        input.cccd,
+        input.full_name,
+        input.birth_date,
+        input.gender,
+        input.phone,
+        input.address,
+        input.province,
+        input.ward,
+        input.exam_date,
+        input.subject,
+        input.location,
+        input.payment,
+        input.exam_method,
+        input.lab_status,
+    ]
+    .map(|value| value.trim().to_owned());
+    let columns: [usize; HEADERS.len()] = std::array::from_fn(|index| index);
+    let mut report = IntakeImport {
+        rows: Vec::new(),
+        issues: Vec::new(),
+        error_count: 0,
+        total_rows: 1,
+    };
+    match read_row(&cells, &columns, 1, &mut report) {
+        Some(row) if report.error_count == 0 => Ok(row),
+        _ => Err(report.issues.into_iter().map(|issue| issue.message).collect()),
+    }
+}
+
 pub(super) fn inspect(upload: &Upload) -> ApiResult<IntakeImport> {
     let source = intake_rows(upload)?;
     let mut nonempty = source
@@ -247,7 +301,7 @@ pub(super) fn inspect(upload: &Upload) -> ApiResult<IntakeImport> {
         report.total_rows += 1;
         if report.total_rows > MAX_ROWS {
             return Err(input_error(
-                "Tệp tạo phiếu chỉ hỗ trợ tối đa 5.000 dòng dữ liệu.",
+                "Tệp tạo phiếu chỉ hỗ trợ tối đa 20.000 dòng dữ liệu.",
             ));
         }
         let id = cells.get(columns[0]).map_or("", |s| s.trim());
@@ -440,5 +494,62 @@ mod tests {
         assert!(report.rows.is_empty());
         assert_eq!(report.issues[0].line, 2);
         assert!(report.issues[0].message.contains("công thức"));
+    }
+
+    #[test]
+    fn supports_more_than_ten_thousand_rows_and_enforces_twenty_thousand_limit() {
+        let build = |count: usize| {
+            let mut text = format!("{}\n", HEADERS.join(","));
+            for n in 1..=count {
+                text.push_str(&format!(
+                    "{n:012},Hồ Sơ Thử,03/01/1980,Nữ,0000000001,Địa chỉ giả lập,50,9,03/01/2026,1,4052,4041,5133,5350\n"
+                ));
+            }
+            csv(text)
+        };
+        let report = inspect(&build(10_001)).unwrap();
+        assert_eq!(
+            (report.error_count, report.total_rows, report.rows.len()),
+            (0, 10_001, 10_001)
+        );
+        let error = inspect(&build(20_001)).err().unwrap();
+        assert!(error.message.contains("20.000"), "{}", error.message);
+    }
+
+    fn manual() -> ManualRow {
+        ManualRow {
+            cccd: "000000000123".into(),
+            full_name: "Hồ Sơ Thử".into(),
+            birth_date: "03/01/1980".into(),
+            gender: "Nữ".into(),
+            phone: "0000000001".into(),
+            address: "Địa chỉ giả lập".into(),
+            province: "50".into(),
+            ward: "9".into(),
+            exam_date: "03/01/2026".into(),
+            subject: "1".into(),
+            location: "4052".into(),
+            payment: "4041".into(),
+            exam_method: "5133".into(),
+            lab_status: "5350".into(),
+        }
+    }
+
+    #[test]
+    fn manual_row_uses_the_same_validation_and_normalization_as_a_file_row() {
+        let row = manual_row(manual()).unwrap();
+        assert_eq!(row.line, 1);
+        assert_eq!(row.birth_date, "1980-01-03");
+        assert_eq!(row.exam_date, "2026-01-03");
+        assert_eq!(row.cccd, "000000000123");
+        // Missing/blank cells are reported, not silently accepted.
+        let mut blank = manual();
+        blank.phone = " ".into();
+        let errors = manual_row(blank).err().unwrap();
+        assert!(errors.iter().any(|message| message.contains("Số điện thoại")));
+        // The same bad-date rule as a spreadsheet row.
+        let mut bad = manual();
+        bad.exam_date = "31/02/2026".into();
+        assert!(manual_row(bad).err().unwrap().iter().any(|message| message.contains("Ngày khám")));
     }
 }

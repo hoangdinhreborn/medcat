@@ -24,11 +24,11 @@ pub enum TemplateKind {
 
 const ID_HEADERS: &[&str] = &["CCCD"];
 const LOOKUP_NOTES: &[&str] = &[
-    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Không điền họ tên hoặc ngày sinh.",
+    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 20.000 số. Không điền họ tên hoặc ngày sinh.",
     "Chọn tệp trong mục Tra cứu, rồi chọn mẫu phiếu và khoảng ngày nếu cần lọc kết quả.",
 ];
 const WORKPLACE_NOTES: &[&str] = &[
-    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 5.000 số. Tệp chỉ có cột CCCD vẫn được hỗ trợ.",
+    "Nhập một số CCCD/CMND (9–12 chữ số) mỗi dòng, tối đa 20.000 số. Tệp chỉ có cột CCCD vẫn được hỗ trợ.",
     "Hình thức khám và Hình thức chi trả: chọn tên trong danh sách thả xuống. Vẫn nhận mã cũ. Bỏ trống từng ô để giữ nguyên giá trị trên phiếu.",
     "Không dùng giá trị khám/chi trả chung để điền ô trống trong tệp; các lựa chọn chung đó chỉ áp dụng cho danh sách CCCD nhập tay.",
     "Nếu cần đổi Nơi công tác, chọn giá trị chung trong ứng dụng. Lựa chọn này áp dụng cho cả tệp và danh sách nhập tay; không điền nơi công tác vào Excel.",
@@ -454,9 +454,9 @@ mod tests {
             };
             assert_eq!(error.code, "invalid-input");
             let expected = match tool {
-                Tool::Lookup => "Cần 1–5.000 CCCD/CMND",
+                Tool::Lookup => "Cần 1–20.000 CCCD/CMND",
                 Tool::Workplace => "Tệp chưa có dòng định danh",
-                _ => "File phải có từ 1 đến 5.000 dòng",
+                _ => "File phải có từ 1 đến 20.000 dòng",
             };
             assert!(error.message.contains(expected), "{}", error.message);
         }

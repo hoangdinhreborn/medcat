@@ -1,5 +1,7 @@
 #[cfg(feature = "desktop")]
 pub mod desktop;
+#[cfg_attr(not(any(feature = "desktop", test)), allow(dead_code))]
+mod crypto;
 pub mod domain;
 mod duplicates;
 #[cfg(any(feature = "desktop", test))]

@@ -9,3 +9,7 @@
 
 - Dịch vụ MedCat Remote dùng chung phải được quản trị viên triển khai trước tại `remote.maintaindev.id.vn` theo [hướng dẫn MedCat Remote](<../docs/mobile-remote-relay.md>) và [quy trình pilot](<../services/medcat-remote/README.md>). Bản mặc định để `RELAY_ENABLED=off`; chỉ bật pilot sau khi đã giới hạn phạm vi, kiểm thử với dữ liệu giả và được đơn vị chấp thuận.
 - Máy Windows vẫn phải bật, không ngủ và giữ phiên Medinet còn hiệu lực. Điện thoại không ghi dữ liệu trực tiếp; kết quả ghi chỉ do MedCat trên Windows thực hiện sau xác nhận.
+
+### Kế thừa từ MedCat 3.0.24
+
+Bản 3.1.0 bao gồm các thay đổi của 3.0.24: hàng đợi 2–3 tệp bền qua restart/crash, kéo thả tệp, giới hạn 20.000 dòng/lô, Trung tâm dữ liệu (dung lượng, lưu trữ, xóa, sao lưu/khôi phục), tùy chọn tắt telemetry, giới hạn ân hạn giấy phép ngoại tuyến và form **Nhập một phiếu** kèm **Gửi thử** ở tab Tạo phiếu. Xem chi tiết tại [ghi chú phát hành 3.0.24](<medcat-v3.0.24.md>).

@@ -100,6 +100,11 @@ struct Start {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConfirmRefusal {
+    confirm_refusal: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Restore {
     tool: Tool,
     job_id: Option<String>,
@@ -160,7 +165,7 @@ fn read_file(path: &Path) -> ApiResult<Vec<u8>> {
     let fail = || {
         error(
             "file",
-            "Không đọc được file. Kiểm tra quyền truy cập và giới hạn 12 MB.",
+            "Không đọc được file. Kiểm tra quyền truy cập và giới hạn 24 MB.",
         )
     };
     let file = fs::File::open(path).map_err(|_| fail())?;
@@ -211,9 +216,52 @@ struct IntakeExport {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct IntakeTrialSave {
+    file_id: String,
+    line: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileQueueRequest {
     input: PreviewInput,
     file_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TelemetryRequest {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OfflineGraceRequest {
+    hours: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PurgeOnLogoutRequest {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RetentionRequest {
+    days: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PurgeRequest {
+    kind: crate::store::PurgeKind,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DroppedFiles {
+    paths: Vec<String>,
 }
 
 async fn pick_batch_files(window: &WebviewWindow, jobs: &Controller) -> ApiResult<Value> {
@@ -261,6 +309,7 @@ async fn pick_batch_files(window: &WebviewWindow, jobs: &Controller) -> ApiResul
 enum SaveDialog<'a> {
     Export(&'a str, Format),
     Template(&'a str),
+    Backup(&'a str),
 }
 
 async fn choose_path(
@@ -275,6 +324,7 @@ async fn choose_path(
                 (name, "Xuất kết quả", format.filter(), format.extension())
             }
             SaveDialog::Template(name) => (name, "Lưu file mẫu", "Bảng tính Excel", "xlsx"),
+            SaveDialog::Backup(name) => (name, "Sao lưu dữ liệu cục bộ", "Sao lưu MedCat", "medcatbackup"),
         };
         builder
             .set_title(title)
@@ -297,6 +347,23 @@ async fn choose_path(
         .transpose()
 }
 
+async fn choose_backup_file(window: &WebviewWindow) -> ApiResult<Option<PathBuf>> {
+    let (tx, rx) = oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title("Chọn tệp sao lưu MedCat")
+        .add_filter("Sao lưu MedCat", &["medcatbackup", "sqlite3"])
+        .pick_file(move |item| {
+            let _ = tx.send(item);
+        });
+    rx.await
+        .map_err(|_| error("file", "Không mở được hộp thoại file."))?
+        .map(|item| item.into_path().map_err(|_| ApiError::new("invalid-input")))
+        .transpose()
+}
+
 async fn save_intake(
     window: &WebviewWindow,
     jobs: &Controller,
@@ -304,6 +371,7 @@ async fn save_intake(
     name: &str,
     format: Format,
     bytes: Vec<u8>,
+    export_log: Option<(String, usize)>,
 ) -> ApiResult<Value> {
     let Some(path) = choose_path(window, Some(SaveDialog::Export(name, format))).await? else {
         return Ok(json!(false));
@@ -324,6 +392,9 @@ async fn save_intake(
         .await
         .map_err(|_| ApiError::new("invalid-response"))?
         .map_err(|_| error("file", "Không lưu được tệp vào vị trí đã chọn."))?;
+    if let Some((source_name, row_count)) = export_log {
+        let _ = jobs.record_export(format.extension(), &source_name, row_count);
+    }
     Ok(json!(true))
 }
 
@@ -398,6 +469,105 @@ async fn medinet(
             let request: UpdateRequest = decode(payload)?;
             updates.open(&request.version).await?;
         }
+        "telemetrySettings" => {
+            let enabled = jobs.telemetry_enabled()?;
+            license.set_telemetry_enabled(enabled);
+            return value(json!({"enabled":enabled}));
+        }
+        "setTelemetryEnabled" => {
+            let request: TelemetryRequest = decode(payload)?;
+            jobs.set_telemetry_enabled(request.enabled)?;
+            license.set_telemetry_enabled(request.enabled);
+            return value(json!({"enabled":request.enabled}));
+        }
+        "dataPreferences" => {
+            let hours = jobs.offline_grace_hours()?;
+            license.set_offline_grace_hours(hours);
+            let purge_on_logout = jobs.purge_on_logout()?;
+            return value(json!({"offlineGraceHours":hours,"purgeOnLogout":purge_on_logout}));
+        }
+        "setOfflineGraceHours" => {
+            let request: OfflineGraceRequest = decode(payload)?;
+            let hours = jobs.set_offline_grace_hours(request.hours)?;
+            license.set_offline_grace_hours(hours);
+            return value(json!({"offlineGraceHours":hours}));
+        }
+        "setPurgeOnLogout" => {
+            let request: PurgeOnLogoutRequest = decode(payload)?;
+            let enabled = jobs.set_purge_on_logout(request.enabled)?;
+            return value(json!({"purgeOnLogout":enabled}));
+        }
+        "dataStats" => return value(jobs.data_stats()?),
+        "setRetentionDays" => {
+            let request: RetentionRequest = decode(payload)?;
+            if request.days > 3650 {
+                return Err(error("invalid-input", "Số ngày lưu dữ liệu không hợp lệ."));
+            }
+            return value(jobs.set_retention_days(request.days)?);
+        }
+        "purgeData" => {
+            let request: PurgeRequest = decode(payload)?;
+            return value(jobs.purge_data(request.kind)?);
+        }
+        "backupData" => {
+            let owner = jobs.account_key()?;
+            let name = format!("MedCat-{owner}-backup.medcatbackup");
+            let Some(path) = choose_path(&window, Some(SaveDialog::Backup(&name))).await? else {
+                return Ok(json!(false));
+            };
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("medcatbackup"))
+            {
+                return Err(error("file", "Sao lưu phải có phần mở rộng .medcatbackup."));
+            }
+            let worker = jobs.clone();
+            tokio::task::spawn_blocking(move || worker.backup_to(&path, None))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            return Ok(json!(true));
+        }
+        "restoreData" => {
+            let _owner = jobs.account_key()?;
+            let Some(path) = choose_backup_file(&window).await? else {
+                return Ok(Value::Null);
+            };
+            let worker = jobs.clone();
+            let restored = tokio::task::spawn_blocking(move || worker.restore_backup(&path, None))
+                .await
+                .map_err(|_| ApiError::new("invalid-response"))??;
+            return value(restored);
+        }
+        "acceptDroppedFiles" => {
+            let request: DroppedFiles = decode(payload)?;
+            let owner = jobs.account_key()?;
+            if !(2..=3).contains(&request.paths.len()) {
+                return Err(error("invalid-input", "Thả 2–3 tệp cùng lúc."));
+            }
+            let paths = request.paths;
+            let files = tokio::task::spawn_blocking(move || {
+                paths
+                    .into_iter()
+                    .map(|raw| {
+                        let path = PathBuf::from(raw);
+                        let name = path
+                            .file_name()
+                            .ok_or_else(|| ApiError::new("invalid-input"))?
+                            .to_string_lossy()
+                            .into_owned();
+                        Ok((name, read_file(&path)?))
+                    })
+                    .collect::<ApiResult<Vec<_>>>()
+            })
+            .await
+            .map_err(|_| ApiError::new("invalid-response"))??;
+            return value(jobs.accept_batch_files(&owner, files)?);
+        }
+        "historyPage" => {
+            let query: crate::models::HistoryQuery = decode(payload)?;
+            return value(jobs.history_page(query)?);
+        }
+        "listExportLogs" => return value(jobs.list_exports()?),
         "history" => return value(jobs.history()?),
         "lookupDetails" => {
             let x: LookupRow = decode(payload)?;
@@ -454,6 +624,21 @@ async fn medinet(
         "deleteHistory" => {
             let x: JobId = decode(payload)?;
             jobs.delete_history(exact_id(&x.job_id)?)?;
+        }
+        "deleteHistories" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct IdsRequest {
+                ids: Vec<String>,
+            }
+            let x: IdsRequest = decode(payload)?;
+            if x.ids.is_empty() || x.ids.len() > 500 {
+                return Err(error("invalid-input", "Danh sách lô cần xóa không hợp lệ."));
+            }
+            for id in &x.ids {
+                exact_id(id)?;
+            }
+            return value(json!(jobs.delete_histories(x.ids)?));
         }
         "login" => {
             let x = checked_login(payload)?;
@@ -528,6 +713,20 @@ async fn medinet(
             }
             return value(report);
         }
+        "intakeTrialSave" => {
+            let x: IntakeTrialSave = decode(payload)?;
+            let owner = jobs.account_key()?;
+            let report = jobs
+                .intake_trial_save(exact_id(&x.file_id)?, x.line, &owner)
+                .await?;
+            return value(report);
+        }
+        "intakeTrialSaveManual" => {
+            let input: crate::intake::ManualRow = decode(payload)?;
+            let owner = jobs.account_key()?;
+            let report = jobs.intake_trial_save_manual(input, &owner).await?;
+            return value(report);
+        }
         "intakeExport" => {
             let x: IntakeExport = decode(payload)?;
             let owner = jobs.account_key()?;
@@ -537,20 +736,41 @@ async fn medinet(
                 _ => return Err(ApiError::new("invalid-input")),
             };
             let file = jobs.intake_file(exact_id(&x.file_id)?, &owner)?;
-            let bytes = tokio::task::spawn_blocking(move || crate::intake::export(&file, x.format))
-                .await
-                .map_err(|_| ApiError::new("invalid-response"))??;
+            let source_name = file.name.clone();
+            let (bytes, row_count) =
+                tokio::task::spawn_blocking(move || crate::intake::export(&file, x.format))
+                    .await
+                    .map_err(|_| ApiError::new("invalid-response"))??;
             if jobs.account_key()? != owner {
                 return Err(ApiError::new("cancelled"));
             }
-            return save_intake(&window, jobs, &owner, name, x.format, bytes).await;
+            return save_intake(
+                &window,
+                jobs,
+                &owner,
+                name,
+                x.format,
+                bytes,
+                Some((source_name, row_count)),
+            )
+            .await;
         }
         "intakeTemplate" => {
             let owner = jobs.account_key()?;
             let kind = TemplateKind::Create;
+            let source_name = kind.filename().to_owned();
             let bytes = templates::workbook(kind)
                 .map_err(|_| error("file", "Không tạo được bảng tính mẫu."))?;
-            return save_intake(&window, jobs, &owner, kind.filename(), Format::Xlsx, bytes).await;
+            return save_intake(
+                &window,
+                jobs,
+                &owner,
+                &source_name,
+                Format::Xlsx,
+                bytes,
+                Some((source_name.clone(), 0)),
+            )
+            .await;
         }
         "checkSource" => {
             let input: PreviewInput = decode(payload)?;
@@ -579,6 +799,10 @@ async fn medinet(
             let x: Start = decode(payload)?;
             jobs.start_file_queue(exact_id(&x.job_id)?, x.confirm_refusal)?;
         }
+        "resumeFileQueue" => {
+            let x: ConfirmRefusal = decode(payload)?;
+            jobs.resume_file_queue(x.confirm_refusal)?;
+        }
         "clearFileQueue" => jobs.clear_file_queue()?,
         "preview" => jobs.preview(decode::<PreviewInput>(payload)?)?,
         "exportRetry" => {
@@ -588,7 +812,7 @@ async fn medinet(
             let worker = jobs.clone();
             let source_owner = owner.clone();
             let initial_id = id.clone();
-            let original =
+            let (original, _, _) =
                 tokio::task::spawn_blocking(move || worker.retry_csv(&source_owner, &initial_id))
                     .await
                     .map_err(|_| ApiError::new("invalid-response"))??;
@@ -605,8 +829,8 @@ async fn medinet(
                 return Err(error("file", "Hãy lưu tệp dòng lỗi với phần mở rộng .csv."));
             }
             let worker = jobs.clone();
-            tokio::task::spawn_blocking(move || {
-                let current = worker.retry_csv(&owner, &id)?;
+            let (source_name, row_count) = tokio::task::spawn_blocking(move || {
+                let (current, source_name, row_count) = worker.retry_csv(&owner, &id)?;
                 if current != original || worker.account_key()? != owner {
                     return Err(error(
                         "retry-unavailable",
@@ -614,10 +838,12 @@ async fn medinet(
                     ));
                 }
                 fs::write(path, current)
-                    .map_err(|_| error("file", "Không lưu được tệp dòng lỗi vào vị trí đã chọn."))
+                    .map_err(|_| error("file", "Không lưu được tệp dòng lỗi vào vị trí đã chọn."))?;
+                Ok((source_name, row_count))
             })
             .await
             .map_err(|_| ApiError::new("invalid-response"))??;
+            let _ = jobs.record_export("csv", &source_name, row_count);
             return Ok(json!(true));
         }
         "choose" => {
@@ -659,7 +885,9 @@ async fn medinet(
         "downloadTemplate" => {
             let owner = jobs.account_key()?;
             let request = decode::<TemplateRequest>(payload)?;
-            let save = SaveDialog::Template(request.tool.filename());
+            let template_tool = request.tool;
+            let source_name = template_tool.filename();
+            let save = SaveDialog::Template(source_name);
             let Some(path) = choose_path(&window, Some(save)).await? else {
                 return Ok(json!(false));
             };
@@ -673,13 +901,14 @@ async fn medinet(
                 return Err(error("file", "Hãy lưu file mẫu với phần mở rộng .xlsx."));
             }
             tokio::task::spawn_blocking(move || {
-                let bytes = templates::workbook(request.tool)
+                let bytes = templates::workbook(template_tool)
                     .map_err(|_| error("file", "Không tạo được bảng tính mẫu."))?;
                 fs::write(path, bytes)
                     .map_err(|_| error("file", "Không lưu được file mẫu vào vị trí đã chọn."))
             })
             .await
             .map_err(|_| ApiError::new("invalid-response"))??;
+            let _ = jobs.record_export("xlsx", source_name, 0);
             return Ok(json!(true));
         }
         "exportReport" => {
@@ -718,6 +947,8 @@ async fn medinet(
                 ));
             }
             let report_jobs = jobs.clone();
+            let source_name = run.header.source_name.clone();
+            let row_count = run.rows.len();
             tokio::task::spawn_blocking(move || {
                 if report_jobs.account_key()? != owner {
                     return Err(ApiError::new("cancelled"));
@@ -731,6 +962,7 @@ async fn medinet(
             })
             .await
             .map_err(|_| ApiError::new("invalid-response"))??;
+            let _ = jobs.record_export(format.extension(), &source_name, row_count);
             return Ok(json!(true));
         }
         _ => return Err(ApiError::new("permission")),
@@ -810,10 +1042,14 @@ pub fn run() {
                 return Ok(());
             }
             let store = Store::open(&base.join("jobs.sqlite3"))?;
+            let telemetry_enabled = store.telemetry_enabled().unwrap_or(true);
+            let offline_grace_hours = store.offline_grace_hours().unwrap_or(72);
             let device = device_id(&base);
             let license = Arc::new(crate::licensing::License::new(&base, || {
                 license_device_id(&base).unwrap_or_default()
             }));
+            license.set_telemetry_enabled(telemetry_enabled);
+            license.set_offline_grace_hours(offline_grace_hours);
             let gate = license.clone();
             let metric_license = license.clone();
             let vault = crate::remember_vault::RememberVault::open(&base)?;

@@ -4,8 +4,8 @@ use crate::medinet::ApiResult;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-const MAX_ISSUES: usize = 200;
-const MAX_LIST_BYTES: usize = 250_000;
+const MAX_ISSUES: usize = 500;
+const MAX_LIST_BYTES: usize = 1_000_000;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -258,7 +258,7 @@ fn inspect_ids(input: &Input, checked: &mut Preflight) {
             },
             None,
             Severity::Error,
-            "Mỗi lô chỉ được có tối đa 5.000 định danh khác nhau.",
+            "Mỗi lô chỉ được có tối đa 20.000 định danh khác nhau.",
         );
     }
 }
