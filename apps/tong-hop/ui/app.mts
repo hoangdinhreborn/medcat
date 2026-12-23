@@ -3,6 +3,7 @@ import { adminSavedTime, clearAdminFields, initAdminSnapshots, renderAdminFields
 import { icon, installIconSprite, type IconName } from './icons.mjs';
 import { setIntakeAccount, setIntakeLicense } from './intake.mjs';
 import { bootLicense, isLicenseError, licenseAllowsRemote, reportLicenseGuard } from './license.mjs';
+import { initMobileRemote, type ShareCandidate } from './mobile-remote.mjs';
 import type { AdminDetailsInput, DesktopApi, HistoryInfo, JobView, PickedFile, Preflight, PreviewInput, Result, RowView, Snapshot, Tool } from './contracts.mjs';
 
 declare global { interface Window { medinet: DesktopApi } }
@@ -92,6 +93,10 @@ const passwordField = dom<HTMLInputElement>('password');
 const alerts = { login: dom('login-alert'), work: dom('work-alert') };
 const api = window.medinet;
 const syncAdminSnapshots = initAdminSnapshots(api);
+const syncMobile = initMobileRemote(api, action => {
+  ask('Ngắt kết nối điện thoại?', 'Điện thoại sẽ mất quyền xem và gửi yêu cầu. Việc này không dừng lô đang chạy.',
+    'Ngắt kết nối', 'Giữ kết nối', action, true);
+});
 
 const adminFields = {
   province: dom<HTMLSelectElement>('admin-extra-province'),
@@ -823,12 +828,6 @@ const coffeeOpen = dom<HTMLButtonElement>('coffee-open');
 coffeeOpen.addEventListener('click', () => { if (!coffeeDialog.open) coffeeDialog.showModal(); });
 dom('coffee-close').addEventListener('click', () => coffeeDialog.close());
 coffeeDialog.addEventListener('close', () => coffeeOpen.focus());
-
-const mobileComingDialog = dom<HTMLDialogElement>('mobile-coming-dialog');
-const mobileComingOpen = dom<HTMLButtonElement>('mobile-coming-open');
-mobileComingOpen.addEventListener('click', () => { if (!mobileComingDialog.open) mobileComingDialog.showModal(); });
-dom('mobile-coming-close').addEventListener('click', () => mobileComingDialog.close());
-mobileComingDialog.addEventListener('close', () => mobileComingOpen.focus());
 
 const policyDialog = dom<HTMLDialogElement>('policy-dialog');
 const policyOpen = dom<HTMLButtonElement>('policy-open');
@@ -1899,12 +1898,28 @@ function renderSessionClock() {
 const sessionTimer = window.setInterval(renderSessionClock, 1000);
 window.addEventListener('pagehide', () => window.clearInterval(sessionTimer), { once: true });
 
+function shareCandidate(): ShareCandidate | undefined {
+  if (intakeOpen || historyOpen || busy === 'logout') return undefined;
+  const queue = snapshot?.fileQueue?.tool === tool ? snapshot.fileQueue : undefined;
+  if (queue) {
+    const id = queue.entries[0]?.id;
+    if (id && ['preparing', 'review', 'running'].includes(queue.phase))
+      return { id, label: `Lô chia sẻ: ${tools[tool].title} · Hàng đợi ${queue.entries.length} tệp.` };
+    return undefined;
+  }
+  const job = snapshot?.jobs[tool];
+  if (job && ['preparing', 'review', 'running'].includes(job.phase))
+    return { id: job.id, label: `Lô chia sẻ: ${tools[tool].title} · Một lô.` };
+  return undefined;
+}
+
 function render() {
   syncAdminDetails();
   renderSessionClock();
   const session = snapshot?.session;
   const showWork = session?.state === 'active' || session?.state === 'refreshing';
   const nextView = showWork ? 'work' : 'login';
+  syncMobile(showWork && busy !== 'logout', shareCandidate());
   setIntakeAccount(showWork ? session.account : undefined);
   if (!showWork && historyOpen) clearHistory();
   if (!showWork && lookupDialog.open) closeLookupDetails(false);

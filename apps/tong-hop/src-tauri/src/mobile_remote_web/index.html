@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>MedCat · Theo dõi từ xa</title>
+  <script src="/app.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="shell" id="shell" data-loading>
+    <header class="page-header">
+      <p class="eyebrow">MedCat</p>
+      <h1>Theo dõi từ xa</h1>
+      <p class="lead">Theo dõi tiến độ xử lý trên máy Windows.</p>
+    </header>
+    <noscript>Trang theo dõi MedCat cần JavaScript để kết nối với máy Windows.</noscript>
+    <p id="loading-announcement" class="sr-only" role="status">Đang kiểm tra kết nối với MedCat.</p>
+    <main class="workspace">
+      <section class="panel panel--outline connection" aria-labelledby="connection-title" aria-busy="true" id="connection">
+        <h2 id="connection-title">Kết nối Windows</h2>
+        <div class="connection-info">
+          <div class="mirror" aria-hidden="true"><span class="bone bone--status"></span><span class="bone bone--line"></span><span class="bone bone--short"></span></div>
+          <div class="hydrate">
+            <p class="connection-status" id="connection-state" role="status"><span class="status-mark" aria-hidden="true" id="connection-icon"></span><span id="connection-label"></span></p>
+            <p class="detail" id="connection-detail"></p>
+            <p id="pair-comparison" class="pair-comparison" hidden>Mã đối chiếu <strong id="pair-check"></strong></p>
+          </div>
+        </div>
+        <div>
+          <p id="pair-feedback" class="detail pair-feedback" role="status"></p>
+          <div class="connection-buttons">
+            <button type="button" class="btn btn--outline" id="refresh" disabled>Kiểm tra kết nối</button>
+            <button type="button" class="btn btn--outline" id="access-login" hidden>Đăng nhập lại</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel panel--filled progress-panel" aria-labelledby="progress-title" aria-busy="true" id="progress-panel">
+        <h2 id="progress-title">Tiến độ xử lý</h2>
+        <div class="phase-slot">
+          <div class="mirror" aria-hidden="true"><span class="bone bone--phase"></span><span class="bone bone--line"></span></div>
+          <div class="hydrate">
+            <p id="phase" class="phase" role="status"></p>
+            <p id="phase-detail" class="detail"></p>
+          </div>
+        </div>
+        <div class="meter-slot">
+          <div class="mirror" aria-hidden="true"><span class="bone bone--meter"></span></div>
+          <progress id="meter" class="meter hydrate" aria-label="Số mục đã xử lý" max="1" value="0" hidden></progress>
+          <div class="meter-placeholder hydrate" aria-hidden="true" id="meter-placeholder"></div>
+        </div>
+        <dl class="metrics">
+          <div class="metric">
+            <dt>Đã xử lý</dt>
+            <dd><span class="mirror" aria-hidden="true"><span class="bone bone--metric"></span></span><span class="hydrate" id="processed">—</span></dd>
+          </div>
+          <div class="metric">
+            <dt>Có lỗi</dt>
+            <dd><span class="mirror" aria-hidden="true"><span class="bone bone--metric"></span></span><span class="hydrate" id="failed">—</span></dd>
+          </div>
+          <div class="metric">
+            <dt>Tệp hiện tại</dt>
+            <dd><span class="mirror" aria-hidden="true"><span class="bone bone--metric"></span></span><span class="hydrate" id="file-position">—</span></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="panel panel--outline actions" aria-labelledby="actions-title" aria-busy="true" id="actions">
+        <h2 id="actions-title">Điều khiển</h2>
+        <p class="detail">Yêu cầu bắt đầu không tự chạy tác vụ. Việc xác nhận ghi chỉ thực hiện trên máy Windows.</p>
+        <div class="action-buttons">
+          <button type="button" class="btn btn--filled" id="request-start" disabled>Yêu cầu bắt đầu</button>
+          <button type="button" class="btn btn--danger" id="request-stop" disabled>Yêu cầu dừng</button>
+        </div>
+        <div class="outcome-slot">
+          <div class="mirror" aria-hidden="true"><span class="bone bone--line"></span><span class="bone bone--short"></span></div>
+          <p id="outcome" class="detail hydrate" role="status"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="stop-dialog" aria-labelledby="stop-title" aria-describedby="stop-description">
+    <h2 id="stop-title">Yêu cầu dừng phiên này?</h2>
+    <p id="stop-description">MedCat sẽ dừng tại điểm an toàn. Các thay đổi đã ghi không được hoàn tác.</p>
+    <div class="modal-footer--safety">
+      <button type="button" class="btn btn--ghost-danger" id="confirm-stop">Gửi yêu cầu dừng</button>
+      <button type="button" class="btn btn--filled" id="cancel-stop" autofocus>Tiếp tục xử lý</button>
+    </div>
+  </dialog>
+</body>
+</html>

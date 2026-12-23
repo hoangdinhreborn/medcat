@@ -7,10 +7,14 @@ license = "Apache-2.0"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:qrcode", "dep:subtle", "dep:tower"]
 
 [dependencies]
 async-trait = "0.1"
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "json", "tokio"] }
+hyper = { version = "1", optional = true, features = ["http1", "server"] }
+hyper-util = { version = "0.1", optional = true, features = ["tokio"] }
+qrcode = { version = "0.14", optional = true, default-features = false, features = ["svg"] }
 base64 = "0.22"
 calamine = { version = "0.35", features = ["dates"] }
 chrono = { version = "0.4", features = ["serde", "clock"] }
@@ -22,11 +26,13 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+subtle = { version = "2", optional = true }
 tauri = { version = "2", optional = true, features = [] }
 tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tauri-plugin-updater = { version = "2", optional = true, default-features = false, features = ["rustls-tls", "zip"] }
-tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros"] }
+tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "time", "macros", "net"] }
+tower = { version = "0.5", optional = true, features = ["util"] }
 ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
 url = "2"
@@ -41,8 +47,14 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 tauri-build = { version = "2", features = [], optional = true }
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 pdf-writer = "0.15"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+subtle = "2"
 tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 [[bin]]

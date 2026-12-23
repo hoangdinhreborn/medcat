@@ -1,0 +1,5 @@
+/.assets/
+/.wrangler/
+/.dry-run/
+/.dev.vars*
+/.env*

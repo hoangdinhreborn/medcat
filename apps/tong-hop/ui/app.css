@@ -126,6 +126,8 @@ input[type='date'] { padding-inline: var(--x12); font-variant-numeric: tabular-n
 select.input { padding-inline-end: 34px; }
 .panel { background: var(--paper); border: 1px solid var(--soft-border); border-radius: var(--radius-2xl, 18px); padding: var(--x24); min-width: 0; box-shadow: var(--soft-shadow); }
 .stack { display: grid; min-width: 0; gap: var(--x16); }
+.mobile-pairing { display: grid; gap: var(--x8); }
+.mobile-pairing .mobile-qr-placeholder.skeleton { width: min(272px, 100%); height: auto; aspect-ratio: 1; border-radius: var(--radius-md); }
 .login-policy { padding: var(--x12); border: 1px solid var(--quiet); background: var(--canvas); border-radius: 14px; display: grid; gap: var(--x8); }
 .login-policy .policy-link { justify-self: start; text-align: start; color: var(--primary-dark); padding-inline: 0; }
 .login-policy .policy-link:hover { background: var(--primary-mist); }

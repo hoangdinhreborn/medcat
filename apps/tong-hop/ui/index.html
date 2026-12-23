@@ -21,10 +21,10 @@
       <div class="header-actions">
         <button type="button" class="btn btn--ghost btn--compact" id="license-open" aria-haspopup="dialog" aria-controls="license-dialog" hidden><svg class="icon" aria-hidden="true"><use href="#icon-key-round"/></svg><span class="btn-label">Giấy phép</span></button>
         <button type="button" class="btn btn--ghost btn--compact update-trigger" id="update-open" aria-haspopup="dialog" aria-controls="update-dialog" title="Kiểm tra cập nhật" aria-label="Kiểm tra cập nhật"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="update-badge" id="update-badge" hidden>Mới</span></button>
-        <button type="button" class="btn btn--ghost btn--compact coming-trigger" id="mobile-coming-open" aria-haspopup="dialog" aria-controls="mobile-coming-dialog" title="Kết nối điện thoại · Sắp ra mắt" aria-label="Kết nối điện thoại · Sắp ra mắt"><svg class="icon" aria-hidden="true"><use href="#icon-smartphone"/></svg><span class="coming-badge">Sắp có</span></button>
         <button type="button" class="btn btn--ghost btn--icon" id="coffee-open" aria-haspopup="dialog" aria-controls="coffee-dialog" title="Mời tác giả cà phê" aria-label="Mời tác giả cà phê"><svg class="icon" aria-hidden="true"><use href="#icon-coffee"/></svg></button>
         <div class="account" id="account" hidden>
           <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
+          <button type="button" class="btn btn--ghost btn--compact" id="mobile-open" aria-haspopup="dialog" aria-controls="mobile-dialog" title="Kết nối điện thoại" aria-label="Kết nối điện thoại" hidden><svg class="icon" aria-hidden="true"><use href="#icon-smartphone"/></svg><span id="mobile-open-label">Kết nối điện thoại</span></button>
           <button type="button" class="btn btn--ghost btn--icon" id="history-toggle" aria-controls="history-view" aria-expanded="false" title="Lịch sử chạy" aria-label="Lịch sử chạy"><svg class="icon" aria-hidden="true"><use href="#icon-history"/></svg></button>
           <button type="button" class="btn btn--ghost btn--icon" id="signout" title="Đăng xuất" aria-label="Đăng xuất"><svg class="icon" aria-hidden="true"><use href="#icon-log-out"/></svg></button>
         </div>
@@ -386,13 +386,28 @@
     </div>
     <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="policy-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
-  <dialog id="mobile-coming-dialog" class="modal-panel" aria-labelledby="mobile-coming-title">
-    <h2 id="mobile-coming-title">Kết nối điện thoại · Sắp ra mắt</h2>
+  <dialog id="mobile-dialog" class="modal-panel" aria-labelledby="mobile-title">
+    <h2 id="mobile-title">Điều khiển bằng điện thoại</h2>
     <div class="modal-panel__body stack">
-      <p>Tính năng theo dõi tiến độ lô từ điện thoại đang được hoàn thiện và sẽ ra mắt ở bản cập nhật sắp tới.</p>
-      <p class="muted">Hiện tại mọi thao tác đối chiếu, xác nhận ghi và theo dõi tiến độ đều thực hiện trực tiếp trên máy Windows.</p>
+      <p class="muted" id="mobile-scope"></p>
+      <section class="mobile-pairing" id="mobile-pairing" hidden>
+        <h3>Quét QR để mở trang điều khiển</h3>
+        <p class="muted">Dùng camera trên điện thoại để quét. Mã dùng một lần, hết hạn sau 5 phút. Chỉ quét bằng điện thoại bạn muốn cấp quyền; không gửi ảnh mã cho người khác.</p>
+        <span id="mobile-qr-placeholder" class="skeleton mobile-qr-placeholder" aria-hidden="true" hidden></span>
+        <img id="mobile-qr" class="coffee-qr" width="240" height="240" alt="Mã QR mở trang điều khiển MedCat" hidden>
+      </section>
+      <div class="actions" id="mobile-retry-area" hidden><button class="btn btn--outline" type="button" id="mobile-retry">Tạo QR mới</button></div>
+      <div class="stack" id="mobile-request" hidden>
+        <p>Điện thoại yêu cầu chạy lô. Hãy xem lại lô và dùng nút ghi trên Windows nếu đồng ý.</p>
+        <div class="actions"><button class="btn btn--ghost" type="button" id="mobile-dismiss">Bỏ yêu cầu</button></div>
+      </div>
+      <p class="muted" id="mobile-status" role="status"></p>
+      <p class="notice" id="mobile-error" role="alert" hidden></p>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="mobile-coming-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
+    <div class="modal-footer--safety">
+      <button type="button" class="btn btn--ghost btn--risk" id="mobile-disable" hidden>Ngắt kết nối</button>
+      <button type="button" class="btn btn--filled" id="mobile-close" autofocus>Đóng</button>
+    </div>
   </dialog>
   <dialog id="safety-dialog" class="modal-panel" aria-labelledby="safety-title" aria-describedby="safety-text">
     <h2 id="safety-title"></h2>

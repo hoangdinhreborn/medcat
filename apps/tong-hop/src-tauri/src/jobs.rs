@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 mod file_queue;
 use file_queue::Queue;
+#[cfg(any(feature = "desktop", test))]
+mod mobile_remote;
 
 pub const MAX_FILE: usize = 12 * 1024 * 1024;
 fn err(code: &'static str, message: &str) -> ApiError {
@@ -124,6 +126,33 @@ struct Source {
 struct Active {
     id: String,
     cancel: Arc<AtomicBool>,
+    #[cfg(any(feature = "desktop", test))]
+    execution: Uuid,
+}
+impl State {
+    fn set_active(&mut self, id: String, cancel: &Arc<AtomicBool>) {
+        self.active = Some(Active {
+            id,
+            cancel: cancel.clone(),
+            // A queue passes the same flag between files; preview, start and resume
+            // each create a new flag and must not accept a previous attempt's stop.
+            #[cfg(any(feature = "desktop", test))]
+            execution: self
+                .active
+                .as_ref()
+                .filter(|active| Arc::ptr_eq(&active.cancel, cancel))
+                .map_or_else(Uuid::new_v4, |active| active.execution),
+        });
+    }
+
+    // Existing Review scopes have frozen inputs; only local selections and first
+    // visits to queued files can change their readiness/fingerprint in place.
+    fn note_review_change(&mut self) {
+        #[cfg(any(feature = "desktop", test))]
+        {
+            self.review_generation = self.review_generation.wrapping_add(1);
+        }
+    }
 }
 #[derive(Default)]
 struct State {
@@ -134,6 +163,10 @@ struct State {
     files: Vec<Source>,
     file_queue: Option<Queue>,
     active: Option<Active>,
+    #[cfg(any(feature = "desktop", test))]
+    stopped_single: BTreeMap<Tool, String>,
+    #[cfg(any(feature = "desktop", test))]
+    review_generation: u64,
     switching: bool,
     closing: bool,
     updating: bool,
@@ -493,6 +526,8 @@ impl Controller {
         let mut s = self.state();
         if s.owner.as_deref() != Some(&owner) {
             s.live.clear();
+            #[cfg(any(feature = "desktop", test))]
+            s.stopped_single.clear();
             s.files.clear();
             s.file_queue = None;
             s.missing_sources.clear();
@@ -509,6 +544,8 @@ impl Controller {
             s.switching = true;
             s.owner = None;
             s.live.clear();
+            #[cfg(any(feature = "desktop", test))]
+            s.stopped_single.clear();
             s.drafts.clear();
             s.files.clear();
             s.file_queue = None;
@@ -669,13 +706,22 @@ impl Controller {
     fn set_live(&self, run: &StoredRun) {
         self.state().live.insert(run.header.tool, run.clone());
     }
-    fn finish(&self, mut run: StoredRun) {
+    fn finish(&self, mut run: StoredRun, stopped: bool) {
         run.update_counts();
         let mut s = self.state();
         if s.active.as_ref().is_some_and(|a| a.id == run.header.id) {
             s.active = None;
         }
         if s.owner.as_deref() == Some(&run.header.owner) {
+            #[cfg(any(feature = "desktop", test))]
+            if stopped {
+                s.stopped_single
+                    .insert(run.header.tool, run.header.id.clone());
+            } else {
+                s.stopped_single.remove(&run.header.tool);
+            }
+            #[cfg(not(any(feature = "desktop", test)))]
+            let _ = stopped;
             s.live.insert(run.header.tool, run);
         }
         drop(s);
@@ -763,10 +809,7 @@ impl Controller {
                 rows: Vec::new(),
             };
             let cancel = Arc::new(AtomicBool::new(false));
-            s.active = Some(Active {
-                id,
-                cancel: cancel.clone(),
-            });
+            s.set_active(id, &cancel);
             s.live.insert(input.tool, run.clone());
             (file, run, cancel)
         };
@@ -787,7 +830,7 @@ impl Controller {
                 Err(error) => {
                     run.header.phase = Phase::Failed;
                     run.header.message = text_error(&error);
-                    me.finish(run);
+                    me.finish(run, false);
                     return;
                 }
             };
@@ -797,7 +840,7 @@ impl Controller {
             {
                 run.header.phase = Phase::Failed;
                 run.header.message = text_error(&e);
-                me.finish(run);
+                me.finish(run, false);
                 return;
             }
             let mut last = std::time::Instant::now();
@@ -815,6 +858,7 @@ impl Controller {
                 allowed: me.license_allowed.as_ref(),
                 reads: true,
             };
+            let mut stopped = false;
             match domain::prepare_with(
                 &api,
                 query,
@@ -838,6 +882,7 @@ impl Controller {
                     .into();
                 }
                 Err(e) => {
+                    stopped = e.code == "cancelled" && cancel.load(Ordering::Acquire);
                     run.header.phase = Phase::Failed;
                     run.header.message = text_error(&e);
                 }
@@ -851,7 +896,7 @@ impl Controller {
             if tool == Tool::Lookup {
                 me.emit_run_metric(&run, cancel.load(Ordering::Acquire));
             }
-            me.finish(run);
+            me.finish(run, stopped);
         });
         Ok(())
     }
@@ -859,25 +904,30 @@ impl Controller {
         {
             let mut s = self.state();
             self.owner(&s)?;
-            let a = s
-                .active
-                .as_ref()
-                .filter(|a| {
-                    a.id == id
-                        || s.file_queue
-                            .as_ref()
-                            .is_some_and(|q| q.shares_active(id, &a.id))
-                })
-                .ok_or_else(|| bad("Lô này không chạy."))?;
-            a.cancel.store(true, Ordering::Release);
-            let active_id = a.id.clone();
-            if let Some(run) = s.live.values_mut().find(|r| r.header.id == active_id) {
-                run.header.message = "Đang dừng sau dòng hiện tại…".into();
+            let matches = s.active.as_ref().is_some_and(|active| {
+                active.id == id
+                    || s.file_queue
+                        .as_ref()
+                        .is_some_and(|queue| queue.shares_active(id, &active.id))
+            });
+            if !matches {
+                return Err(bad("Lô này không chạy."));
             }
+            Self::cancel_active(&mut s);
         }
         self.publish();
         Ok(())
     }
+
+    fn cancel_active(state: &mut State) {
+        if let Some(active) = &state.active {
+            active.cancel.store(true, Ordering::Release);
+            if let Some(run) = state.live.values_mut().find(|r| r.header.id == active.id) {
+                run.header.message = "Đang dừng sau dòng hiện tại…".into();
+            }
+        }
+    }
+
     pub fn choose(&self, id: &str, row_id: &str, choice: &str) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
@@ -906,6 +956,7 @@ impl Controller {
             queue.save_selection(run.clone());
         }
         s.live.insert(tool, run);
+        s.note_review_change();
         drop(s);
         self.publish();
         Ok(())
@@ -1027,6 +1078,42 @@ impl Controller {
     pub fn restore_row(&self, id: &str, row_id: &str) -> ApiResult<()> {
         self.set_row_skipped(id, row_id, false)
     }
+    fn verify_single_start(run: &StoredRun, confirm_refusal: bool) -> ApiResult<()> {
+        if run
+            .rows
+            .iter()
+            .any(|r| matches!(r.state, Mark::Unknown | Mark::Working))
+        {
+            return Err(err(
+                "checkpoint",
+                "Đối chiếu các dòng chưa xác minh trước khi ghi tiếp.",
+            ));
+        }
+        if run.rows.iter().any(|r| r.state == Mark::Choose) {
+            return Err(bad("Cần chọn đúng hồ sơ ở các dòng còn mơ hồ."));
+        }
+        let mut ids = BTreeSet::new();
+        for row in run.rows.iter().filter(|r| r.state == Mark::Ready) {
+            if row.record.requires_refusal_confirmation && !confirm_refusal {
+                return Err(bad("Cần xác nhận riêng các dòng Từ chối xét nghiệm."));
+            }
+            let selected = row
+                .choice
+                .as_deref()
+                .or_else(|| row.record.candidates.first().map(|c| c.id.as_str()))
+                .ok_or_else(|| bad("Thiếu thông tin phiếu."))?;
+            if !ids.insert(selected) {
+                return Err(bad(
+                    "Một phiếu xuất hiện nhiều lần. Hãy kiểm tra danh sách.",
+                ));
+            }
+        }
+        if ids.is_empty() {
+            return Err(bad("Không có dòng sẵn sàng để ghi."));
+        }
+        Ok(())
+    }
+
     pub fn start(self: &Arc<Self>, id: &str, confirm_refusal: bool) -> ApiResult<()> {
         if !(self.license_allowed)() {
             return Err(license_required());
@@ -1094,6 +1181,7 @@ impl Controller {
                     &contexts, &groups, false,
                 )));
             }
+            Self::verify_single_start(&run, confirm_refusal)?;
             run.header.phase = Phase::Running;
             run.header.message = "Đang ghi các dòng đã xác nhận…".into();
             run.update_counts();
@@ -1108,10 +1196,7 @@ impl Controller {
             s.drafts.insert(tool, run.header.clone());
             s.live.insert(tool, run.clone());
             let cancel = Arc::new(AtomicBool::new(false));
-            s.active = Some(Active {
-                id: id.into(),
-                cancel: cancel.clone(),
-            });
+            s.set_active(id.into(), &cancel);
             (run, cancel)
         };
         self.publish();
@@ -1120,9 +1205,9 @@ impl Controller {
         Ok(())
     }
     async fn execute(self: Arc<Self>, run: StoredRun, cancel: Arc<AtomicBool>) {
-        let (run, _) = self.execute_one(run, &cancel, false).await;
+        let (run, _, stopped) = self.execute_one(run, &cancel, false).await;
         self.emit_run_metric(&run, cancel.load(Ordering::Acquire));
-        self.finish(run);
+        self.finish(run, stopped);
     }
 
     async fn execute_one(
@@ -1130,7 +1215,7 @@ impl Controller {
         mut run: StoredRun,
         cancel: &AtomicBool,
         stop_on_failure: bool,
-    ) -> (StoredRun, bool) {
+    ) -> (StoredRun, bool, bool) {
         let mut last = std::time::Instant::now();
         let mut persist_problem = false;
         for i in 0..run.rows.len() {
@@ -1214,8 +1299,9 @@ impl Controller {
         } else {
             Phase::Paused
         };
+        let cancelled = cancel.load(Ordering::Acquire);
         if !persist_problem {
-            if cancel.load(Ordering::Acquire) {
+            if cancelled {
                 run.header.message = "Đã lưu tiến độ và dừng sau dòng hiện tại.".into();
             } else if run.header.phase == Phase::Finished {
                 run.header.message = "Đã xử lý xong lô. Kiểm tra các dòng cần lưu ý.".into();
@@ -1241,7 +1327,8 @@ impl Controller {
                 s.drafts.remove(&saved.tool);
             }
         }
-        (run, !persist_problem)
+        let stopped = !persist_problem && cancelled && run.header.phase == Phase::Paused;
+        (run, !persist_problem, stopped)
     }
 
     pub fn restore(&self, tool: Tool, id: Option<&str>, file: Option<&str>) -> ApiResult<()> {
@@ -1891,10 +1978,8 @@ mod installer_tests {
         let store = Store::open(&base.path().join("jobs.sqlite3")).unwrap();
         let session = Session::new(Uuid::new_v4().to_string()).unwrap();
         let jobs = Arc::new(Controller::new(Arc::new(session), store, || {}));
-        jobs.state().active = Some(Active {
-            id: "test-job".into(),
-            cancel: Arc::new(AtomicBool::new(false)),
-        });
+        jobs.state()
+            .set_active("test-job".into(), &Arc::new(AtomicBool::new(false)));
         assert!(jobs.require_update_idle().is_err());
         assert!(jobs.reserve_install().is_err());
         jobs.state().active = None;

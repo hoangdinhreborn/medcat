@@ -2,8 +2,8 @@ name: Windows x64
 
 on:
   push:
-    branches: [main]
-    tags: ['medcat-v*', 'dien-nhanh-v*']
+    branches: [main, beta]
+    tags: ['medcat-v*', 'medcat-beta-v*', 'dien-nhanh-v*']
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
         app: ${{ fromJSON(needs.select.outputs.apps) }}
     concurrency:
       group: windows-${{ github.ref }}-${{ matrix.app }}
-      cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -80,6 +80,12 @@ jobs:
           MEDINET_PUBLISH_UPDATER: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && '1' || '0' }}
           TAURI_UPDATER_PUBLIC_KEY: ${{ github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-v') && vars.TAURI_UPDATER_PUBLIC_KEY || '' }}
         run: npm run package:windows
+      - name: Kiểm thử giao diện ghép cặp Windows và điện thoại
+        if: matrix.app == 'tong-hop'
+        run: |
+          node scripts/test-mobile-remote-ui.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test apps/tong-hop/src-tauri/src/mobile_remote_web/pairing.test.cjs
       - name: Kiểm thử Điền nhanh
         if: matrix.app == 'dien-nhanh'
         run: node scripts/run-electron.cjs desktop/fill/smoke.cjs
@@ -101,6 +107,58 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  release_medcat_beta:
+    name: Phát hành MedCat Windows beta
+    if: github.event_name == 'push' && github.repository == 'hoangdinhreborn/medcat' && startsWith(github.ref, 'refs/tags/medcat-beta-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Xác minh pilot MedCat Remote trước khi phát hành
+        shell: bash
+        env:
+          PILOT_VERIFIED: ${{ vars.MEDCAT_REMOTE_PILOT_VERIFIED }}
+        run: |
+          set -euo pipefail
+          if [[ "$PILOT_VERIFIED" != 'true' ]]; then
+            echo '::error::Chỉ phát hành sau khi đã kiểm tra pilot MedCat Remote và đặt MEDCAT_REMOTE_PILOT_VERIFIED=true.'
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 10 \
+            'https://remote.maintaindev.id.vn/s/00000000000000000000000000000000/' \
+            --output "$RUNNER_TEMP/medcat-remote.html"
+          grep -Fq 'id="connection-title"' "$RUNNER_TEMP/medcat-remote.html"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medcat-windows-x64
+          path: out
+      - name: Đăng bộ cài lên GitHub Prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^medcat-beta-v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+([.-][a-z0-9]+)*)?$ ]]
+          exe=out/MedCat-Beta-Windows-x64.exe
+          mv out/MedCat-Windows-x64.exe "$exe"
+          test -s "$exe"
+          cat > "$RUNNER_TEMP/medcat-beta-notes.md" <<'NOTES'
+          Bản thử nghiệm Windows x64. Tải **MedCat-Beta-Windows-x64.exe** trong Assets.
+
+          - Bản beta không ký và không bật tự cập nhật. Không cài chồng lên bản chính đang dùng nếu cần giữ nguyên môi trường làm việc.
+          - Mở lô, bấm **Kết nối điện thoại**, quét QR để mở trang điều khiển. Việc ghi hồ sơ vẫn phải xác nhận trên Windows.
+          - Dùng dịch vụ relay chung, không cần cài VPN hoặc Tunnel ở máy khách. Bản này dành cho nhóm pilot đã được bật; chỉ dùng dữ liệu giả để thử.
+          - [Hướng dẫn MedCat Remote](https://github.com/hoangdinhreborn/medcat/blob/beta/docs/mobile-remote-relay.md)
+          NOTES
+          gh release create --verify-tag --prerelease --latest=false \
+            --title "MedCat Windows Beta ${RELEASE_TAG#medcat-beta-}" \
+            --notes-file "$RUNNER_TEMP/medcat-beta-notes.md" -- "$RELEASE_TAG" "$exe"
 
   release_fill:
     name: Phát hành EXE Điền nhanh

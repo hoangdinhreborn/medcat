@@ -6,7 +6,7 @@ mod tests;
 const LIMIT: usize = 3;
 
 #[derive(PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     Preparing,
     Review,
     Running,
@@ -144,9 +144,41 @@ impl Queue {
         }
     }
 
+    #[cfg(any(feature = "desktop", test))]
+    pub(super) fn mobile_mode(&self) -> &Mode {
+        &self.mode
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub(super) fn mobile_runs<'a>(
+        &'a self,
+        live: Option<&'a StoredRun>,
+    ) -> impl Iterator<Item = &'a StoredRun> {
+        self.runs.iter().map(move |run| {
+            live.filter(|live| self.mode != Mode::Preparing && live.header.id == run.header.id)
+                .unwrap_or(run)
+        })
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub(super) fn mobile_review_valid(&self, live: Option<&StoredRun>) -> bool {
+        // Refusal still requires the normal local confirmation. This only checks
+        // eligibility to notify the desktop, with its latest unsaved selections.
+        self.mode == Mode::Review && self.verify_runs(self.mobile_runs(live), true).is_ok()
+    }
+
     fn verify(&self, confirm_refusal: bool) -> ApiResult<()> {
+        self.verify_runs(self.runs.iter(), confirm_refusal)
+    }
+
+    fn verify_runs<'a>(
+        &self,
+        runs: impl Iterator<Item = &'a StoredRun>,
+        confirm_refusal: bool,
+    ) -> ApiResult<()> {
+        let runs: Vec<&StoredRun> = runs.collect();
         let mut ready_anywhere = false;
-        for (file, run) in self.runs.iter().enumerate() {
+        for (file, run) in runs.iter().enumerate() {
             if !self.seen.contains(&run.header.id) {
                 return Err(bad("Hãy mở xem trước từng tệp rồi mới xác nhận hàng đợi."));
             }
@@ -192,8 +224,7 @@ impl Queue {
         if !ready_anywhere {
             return Err(bad("Không có dòng sẵn sàng để ghi. Không ghi hàng đợi."));
         }
-        let contexts: Vec<_> = self
-            .runs
+        let contexts: Vec<_> = runs
             .iter()
             .enumerate()
             .flat_map(|(file, run)| {
@@ -271,10 +302,7 @@ impl Controller {
                 })
                 .collect();
             let cancel = Arc::new(AtomicBool::new(false));
-            s.active = Some(Active {
-                id: runs[0].header.id.clone(),
-                cancel: cancel.clone(),
-            });
+            s.set_active(runs[0].header.id.clone(), &cancel);
             s.live.insert(tool, runs[0].clone());
             s.file_queue = Some(Queue {
                 mode: Mode::Preparing,
@@ -308,10 +336,7 @@ impl Controller {
             let mut run = {
                 let mut s = self.state();
                 let run = s.file_queue.as_ref().expect("active queue").runs[index].clone();
-                s.active = Some(Active {
-                    id: run.header.id.clone(),
-                    cancel: cancel.clone(),
-                });
+                s.set_active(run.header.id.clone(), &cancel);
                 s.live.insert(tool, run.clone());
                 run
             };
@@ -483,8 +508,11 @@ impl Controller {
             .find(|r| r.header.id == id && r.header.phase != Phase::Discarded)
             .cloned()
             .ok_or_else(|| bad("Không tìm thấy tệp trong hàng đợi."))?;
-        q.seen.insert(id.into());
+        let first_visit = q.seen.insert(id.into());
         s.live.insert(tool, run);
+        if first_visit {
+            s.note_review_change();
+        }
         drop(s);
         self.publish();
         Ok(())
@@ -532,10 +560,7 @@ impl Controller {
         self.store.create_run(&run.header, &run.rows)?;
         s.drafts.insert(tool, run.header.clone());
         s.live.insert(tool, run.clone());
-        s.active = Some(Active {
-            id: run.header.id.clone(),
-            cancel: cancel.clone(),
-        });
+        s.set_active(run.header.id.clone(), cancel);
         Ok(run)
     }
 
@@ -591,7 +616,7 @@ impl Controller {
 
     async fn execute_file_queue(&self, mut run: StoredRun, cancel: Arc<AtomicBool>) {
         for index in 0..LIMIT {
-            let (finished, stored) = self.execute_one(run, &cancel, true).await;
+            let (finished, stored, _) = self.execute_one(run, &cancel, true).await;
             self.emit_run_metric(&finished, cancel.load(Ordering::Acquire));
             let mut s = self.state();
             s.live.insert(finished.header.tool, finished.clone());

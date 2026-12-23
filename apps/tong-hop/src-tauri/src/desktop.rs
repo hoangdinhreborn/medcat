@@ -334,6 +334,7 @@ async fn medinet(
     updates: tauri::State<'_, Updates>,
     installer: tauri::State<'_, Installer>,
     license: tauri::State<'_, Arc<crate::licensing::License>>,
+    mobile: tauri::State<'_, crate::mobile_relay::MobileRelay>,
     action: String,
     payload: Value,
 ) -> ApiResult<Value> {
@@ -343,6 +344,24 @@ async fn medinet(
     let jobs = state.inner();
     match action.as_str() {
         "state" => return value(jobs.snapshot()),
+        "mobileState" => return value(mobile.state()),
+        "mobileEnable" => {
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct MobileEnable {
+                job_id: String,
+            }
+            let request: MobileEnable = decode(payload)?;
+            let source = jobs.mobile_share(exact_id(&request.job_id)?)?;
+            return value(
+                mobile
+                    .enable(source)
+                    .await
+                    .map_err(|message| error("mobile-remote", message))?,
+            );
+        }
+        "mobileDisable" => return value(mobile.disable()),
+        "mobileDismissStart" => return value(mobile.dismiss_start()),
         "licenseStatus" => return value(license.status()),
         "licenseRefresh" => {
             let status = license.refresh().await;
@@ -366,6 +385,7 @@ async fn medinet(
         }
         "installUpdate" => {
             let request: UpdateRequest = decode(payload)?;
+            mobile.disable();
             let result = installer
                 .install(&window, jobs, &updates, &request.version)
                 .await;
@@ -442,7 +462,10 @@ async fn medinet(
                 .await?;
         }
         "restoreSession" => jobs.restore_session().await?,
-        "logout" => jobs.logout().await?,
+        "logout" => {
+            mobile.disable();
+            jobs.logout().await?;
+        }
         "pickFile" => {
             let owner = jobs.account_key()?;
             let Some(path) = choose_path(&window, None).await? else {
@@ -837,6 +860,7 @@ pub fn run() {
                 });
             }
             app.manage(jobs.clone());
+            app.manage(crate::mobile_relay::MobileRelay::default());
             app.manage(Updates::new(update_enabled));
             app.manage(Installer::default());
             let weak = Arc::downgrade(&jobs);
@@ -865,18 +889,23 @@ pub fn run() {
                         controller.focus().await;
                     });
                 }
-                WindowEvent::CloseRequested { api, .. } => match controller.request_window_close() {
-                    CloseDisposition::Allow => {}
-                    CloseDisposition::InstallerOwnsShutdown => api.prevent_close(),
-                    CloseDisposition::WaitForCheckpoint => {
-                        api.prevent_close();
-                        let window = win.clone();
-                        tauri::async_runtime::spawn(async move {
-                            while controller.is_busy() {
-                                tokio::time::sleep(Duration::from_millis(120)).await;
-                            }
-                            let _ = window.close();
-                        });
+                WindowEvent::CloseRequested { api, .. } => {
+                    if let Some(mobile) = win.try_state::<crate::mobile_relay::MobileRelay>() {
+                        mobile.disable();
+                    }
+                    match controller.request_window_close() {
+                        CloseDisposition::Allow => {}
+                        CloseDisposition::InstallerOwnsShutdown => api.prevent_close(),
+                        CloseDisposition::WaitForCheckpoint => {
+                            api.prevent_close();
+                            let window = win.clone();
+                            tauri::async_runtime::spawn(async move {
+                                while controller.is_busy() {
+                                    tokio::time::sleep(Duration::from_millis(120)).await;
+                                }
+                                let _ = window.close();
+                            });
+                        }
                     }
                 },
                 _ => {}
