@@ -39,7 +39,12 @@ fn mixed() -> ApiError {
 
 /// Only the protected source copy referenced by this authenticated run may be read.
 /// Lookup is the sole exception: a list entered by hand has no file or clinical values.
+#[cfg(test)]
 pub(crate) fn encode(run: &StoredRun, store: &Store) -> ApiResult<Vec<u8>> {
+    encode_with_count(run, store).map(|(bytes, _)| bytes)
+}
+
+pub(crate) fn encode_with_count(run: &StoredRun, store: &Store) -> ApiResult<(Vec<u8>, usize)> {
     if matches!(run.header.phase, Phase::Preparing | Phase::Running) {
         return Err(unavailable(
             "Hãy đợi lô dừng hoặc hoàn tất trước khi xuất dòng lỗi.",
@@ -56,8 +61,10 @@ pub(crate) fn encode(run: &StoredRun, store: &Store) -> ApiResult<Vec<u8>> {
             ));
         }
         let ids = failed_identity_groups(tool, &run.rows)?;
+        let count = ids.len();
         let headers = ["CCCD".to_owned()];
-        return write_csv(&headers, ids.into_iter().map(|id| vec![id]));
+        return write_csv(&headers, ids.into_iter().map(|id| vec![id]))
+            .map(|bytes| (bytes, count));
     };
     let bytes = store.load_source(&run.header.owner, hash)?.ok_or_else(|| {
         unavailable(
@@ -74,14 +81,20 @@ pub(crate) fn encode(run: &StoredRun, store: &Store) -> ApiResult<Vec<u8>> {
     .map_err(|_| {
         unavailable("Không thể đọc lại cấu trúc tệp nguồn gốc để xuất dòng lỗi an toàn.")
     })?;
-    from_table(tool, &run.rows, table)
+    from_table_count(tool, &run.rows, table)
 }
 
+#[cfg(test)]
 fn from_table(tool: Tool, rows: &[RunRow], table: RetryTable) -> ApiResult<Vec<u8>> {
+    from_table_count(tool, rows, table).map(|(bytes, _)| bytes)
+}
+
+fn from_table_count(tool: Tool, rows: &[RunRow], table: RetryTable) -> ApiResult<(Vec<u8>, usize)> {
     let selected = match tool {
         Tool::Lookup | Tool::Workplace => identity_lines(tool, rows, &table)?,
         Tool::Conclusion | Tool::Cls => exam_lines(tool, rows, &table)?,
     };
+    let count = selected.len();
     let headers = table.rows.get(table.header_index).ok_or_else(unmapped)?;
     if headers.is_empty() || selected.is_empty() {
         return Err(unmapped());
@@ -104,7 +117,7 @@ fn from_table(tool: Tool, rows: &[RunRow], table: RetryTable) -> ApiResult<Vec<u
     {
         return Err(unmapped());
     }
-    Ok(probe.bytes)
+    Ok((probe.bytes, count))
 }
 
 fn exact_record_identity(value: &str) -> ApiResult<String> {
@@ -657,5 +670,13 @@ mod tests {
         assert_eq!(csv(&bytes), [vec!["CCCD"], vec![AAA]]);
         run.header.tool = Tool::Workplace;
         assert!(encode(&run, &store).is_err());
+    }
+
+    #[test]
+    fn refuses_retry_csv_over_twelve_megabytes() {
+        let headers = ["CCCD".to_owned()];
+        let cell = "x".repeat(2 * 1024 * 1024);
+        let error = write_csv(&headers, (0..7).map(|_| vec![cell.clone()])).unwrap_err();
+        assert!(error.message.contains("12 MB"), "{}", error.message);
     }
 }

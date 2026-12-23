@@ -1,11 +1,13 @@
 use super::*;
+use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod tests;
 
 const LIMIT: usize = 3;
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum Mode {
     Preparing,
     Review,
@@ -14,6 +16,7 @@ enum Mode {
     Finished,
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct Queue {
     mode: Mode,
     runs: Vec<StoredRun>,
@@ -63,6 +66,26 @@ impl Queue {
             .iter()
             .find(|run| run.header.phase != Phase::Discarded)
             .cloned()
+    }
+
+    /// Pick the run the user should see after restoring a persisted queue. A
+    /// stopped queue resumes at the first run that still has work, so finished
+    /// files never hide a paused or unreviewed file that still needs attention.
+    pub(super) fn recovered_run(&self) -> Option<StoredRun> {
+        if self.mode == Mode::Stopped {
+            self.next_pending(0)
+                .or_else(|| self.runs.iter().find(|run| run.header.phase != Phase::Discarded))
+                .cloned()
+        } else {
+            self.selected_run()
+        }
+    }
+
+    fn next_pending(&self, start: usize) -> Option<&StoredRun> {
+        self.runs
+            .iter()
+            .skip(start)
+            .find(|run| !matches!(run.header.phase, Phase::Finished | Phase::Discarded))
     }
 
     pub(super) fn view(&self, live: Option<&StoredRun>) -> FileQueueView {
@@ -144,6 +167,45 @@ impl Queue {
         }
     }
 
+    /// Rebuild a queue persisted before a restart or account switch. Runs whose
+    /// preview never finished are discarded; the durable store copy of a run wins
+    /// over the queue snapshot because it holds the newest row states; rows
+    /// interrupted mid-write become "needs reconciliation" and done rows are
+    /// never sent again.
+    pub(super) fn recover(mut self, store: &Store, owner: &str) -> Option<Self> {
+        for run in &mut self.runs {
+            if run.header.phase == Phase::Preparing {
+                run.header.phase = Phase::Discarded;
+            }
+        }
+        if matches!(self.mode, Mode::Preparing | Mode::Running) {
+            self.mode = Mode::Stopped;
+        }
+        for run in &mut self.runs {
+            if run.header.phase == Phase::Discarded {
+                continue;
+            }
+            if let Ok(Some(mut stored)) = store.load_run(owner, &run.header.id) {
+                if stored.header.tool == run.header.tool
+                    && stored.header.owner == owner
+                    && stored.header.source_hash == run.header.source_hash
+                {
+                    stored.recover();
+                    *run = stored;
+                    continue;
+                }
+            }
+            run.recover();
+            if run.header.count.remaining == 0 && run.header.phase == Phase::Paused {
+                run.header.phase = Phase::Finished;
+            }
+        }
+        if self.is_empty() || self.runs.iter().all(|run| run.header.phase == Phase::Discarded) {
+            return None;
+        }
+        Some(self)
+    }
+
     fn verify(&self, confirm_refusal: bool) -> ApiResult<()> {
         let mut ready_anywhere = false;
         for (file, run) in self.runs.iter().enumerate() {
@@ -196,6 +258,112 @@ impl Queue {
             .runs
             .iter()
             .enumerate()
+            .flat_map(|(file, run)| {
+                run.rows.iter().enumerate().map(move |(index, row)| {
+                    crate::duplicates::RowContext {
+                        file: Some((file, run.header.source_name.as_str())),
+                        index,
+                        row,
+                    }
+                })
+            })
+            .collect();
+        let groups = crate::duplicates::find_duplicates(self.tool(), &contexts, false, false);
+        if !groups.is_empty() {
+            return Err(bad(&crate::duplicates::duplicate_message(
+                &contexts, &groups, true,
+            )));
+        }
+        Ok(())
+    }
+
+    /// Validate a stopped queue before resuming it. Already finished files are
+    /// never sent again; the interrupted file may only resume when it has no
+    /// ambiguous rows, valid target selections and explicit refusal confirmation.
+    fn verify_resume(&self, start: usize, confirm_refusal: bool) -> ApiResult<()> {
+        let mut ready_anywhere = false;
+        for (file, run) in self.runs.iter().enumerate().skip(start) {
+            if matches!(run.header.phase, Phase::Discarded | Phase::Finished) {
+                continue;
+            }
+            if !self.seen.contains(&run.header.id) {
+                return Err(bad("Hãy mở xem trước từng tệp rồi mới xác nhận hàng đợi."));
+            }
+            if run.header.phase == Phase::Paused {
+                if run
+                    .rows
+                    .iter()
+                    .any(|r| matches!(r.state, Mark::Unknown | Mark::Working))
+                {
+                    return Err(err(
+                        "checkpoint",
+                        "Đối chiếu các dòng chưa xác minh trước khi ghi tiếp.",
+                    ));
+                }
+                if run.rows.iter().any(|r| r.state == Mark::Choose) {
+                    return Err(bad("Cần chọn đúng hồ sơ ở các dòng còn mơ hồ."));
+                }
+            } else if run.header.phase != Phase::Review {
+                return Err(bad(&format!(
+                    "Tệp {} chưa sẵn sàng để tiếp tục.",
+                    file + 1
+                )));
+            }
+            let mut any_ready = false;
+            let mut all_skipped = !run.rows.is_empty();
+            for row in &run.rows {
+                match row.state {
+                    Mark::Ready => {
+                        any_ready = true;
+                        ready_anywhere = true;
+                        all_skipped = false;
+                        if row.record.requires_refusal_confirmation && !confirm_refusal {
+                            return Err(bad("Cần xác nhận riêng các dòng Từ chối xét nghiệm."));
+                        }
+                        let id = row.choice.as_deref().or_else(|| {
+                            match row.record.candidates.as_slice() {
+                                [only] => Some(only.id.as_str()),
+                                _ => None,
+                            }
+                        });
+                        id.and_then(|id| {
+                            domain::queue_write_keys(run.header.tool, &row.record, id)
+                        })
+                        .ok_or_else(|| {
+                            bad("Chưa xác minh được phiếu đã chọn. Không ghi hàng đợi.")
+                        })?;
+                    }
+                    Mark::Skipped => (),
+                    Mark::Choose | Mark::Unknown | Mark::Working => {
+                        return Err(bad(&format!(
+                            "Tệp {} còn dòng cần đối chiếu. Không ghi hàng đợi.",
+                            file + 1
+                        )));
+                    }
+                    Mark::Done | Mark::Failed => (),
+                }
+            }
+            if run.header.phase == Phase::Review && !any_ready && !all_skipped {
+                return Err(bad(&format!(
+                    "Tệp {} chưa có dòng sẵn sàng. Hãy kiểm tra lại hàng đợi.",
+                    file + 1
+                )));
+            }
+            if run.header.phase == Phase::Paused && !any_ready {
+                return Err(bad(&format!(
+                    "Tệp {} không còn dòng sẵn sàng để ghi tiếp.",
+                    file + 1
+                )));
+            }
+        }
+        if !ready_anywhere {
+            return Err(bad("Không có dòng sẵn sàng để ghi. Không ghi hàng đợi."));
+        }
+        let contexts: Vec<_> = self
+            .runs
+            .iter()
+            .enumerate()
+            .skip(start)
             .flat_map(|(file, run)| {
                 run.rows.iter().enumerate().map(move |(index, row)| {
                     crate::duplicates::RowContext {
@@ -282,6 +450,7 @@ impl Controller {
                 seen: BTreeSet::new(),
                 message: "Đang đối chiếu từng tệp. Chưa ghi lên Medinet.".into(),
             });
+            self.persist_file_queue(&s, &owner);
             (files, cancel)
         };
         self.publish();
@@ -394,7 +563,12 @@ impl Controller {
                 self.emit_run_metric(&run, cancel.load(Ordering::Acquire));
                 lookup_failed = run.header.phase == Phase::Failed || run.header.count.failed > 0;
             }
-            self.state().file_queue.as_mut().expect("active queue").runs[index] = run;
+            let owner = run.header.owner.clone();
+            {
+                let mut s = self.state();
+                s.file_queue.as_mut().expect("active queue").runs[index] = run;
+                self.persist_file_queue(&s, &owner);
+            }
             self.publish();
             if lookup_failed {
                 break;
@@ -427,6 +601,7 @@ impl Controller {
                 run.header.phase = Phase::Discarded;
             }
         }
+        let queue_owner = queue.runs[0].header.owner.clone();
         let selected = if tool == Tool::Lookup {
             queue
                 .runs
@@ -440,7 +615,9 @@ impl Controller {
                 })
         } else {
             let first = &queue.runs[0];
-            if !stopped {
+            // The first prepared preview is the one shown after stopping too;
+            // recording it as seen lets a stopped preview keep the reviewed file.
+            if !stopped || first.header.phase == Phase::Review {
                 queue.seen.insert(first.header.id.clone());
             }
             Some(first).filter(|run| run.header.phase != Phase::Discarded)
@@ -452,6 +629,7 @@ impl Controller {
             s.live.remove(&tool);
         }
         s.active = None;
+        self.persist_file_queue(&s, &queue_owner);
         drop(s);
         self.publish();
     }
@@ -459,7 +637,7 @@ impl Controller {
     pub fn select_file_queue(&self, id: &str) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
-        self.owner(&s)?;
+        let owner = self.owner(&s)?;
         let tool = s
             .file_queue
             .as_ref()
@@ -470,8 +648,8 @@ impl Controller {
             .file_queue
             .as_mut()
             .filter(|q| {
-                q.mode == Mode::Review
-                    || (tool == Tool::Lookup && matches!(q.mode, Mode::Finished | Mode::Stopped))
+                matches!(q.mode, Mode::Review | Mode::Stopped)
+                    || (tool == Tool::Lookup && q.mode == Mode::Finished)
             })
             .ok_or_else(|| bad("Hàng đợi chưa có kết quả để xem."))?;
         if let Some(previous) = previous {
@@ -485,6 +663,7 @@ impl Controller {
             .ok_or_else(|| bad("Không tìm thấy tệp trong hàng đợi."))?;
         q.seen.insert(id.into());
         s.live.insert(tool, run);
+        self.persist_file_queue(&s, &owner);
         drop(s);
         self.publish();
         Ok(())
@@ -493,7 +672,7 @@ impl Controller {
     pub fn clear_file_queue(&self) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
-        self.owner(&s)?;
+        let owner = self.owner(&s)?;
         let queue = s
             .file_queue
             .take()
@@ -505,6 +684,7 @@ impl Controller {
         }) {
             s.live.remove(&tool);
         }
+        self.store.clear_file_queue(&owner)?;
         drop(s);
         self.publish();
         Ok(())
@@ -523,13 +703,22 @@ impl Controller {
             return Err(license_required());
         }
         let tool = run.header.tool;
-        if tool == Tool::Lookup || s.drafts.contains_key(&tool) {
+        if tool == Tool::Lookup {
             return Err(bad("Không thể bắt đầu ghi lô này."));
+        }
+        if let Some(existing) = s.drafts.get(&tool)
+            && existing.id != run.header.id
+        {
+            return Err(err("checkpoint", "Đang có lô khác chưa hoàn tất."));
         }
         run.header.phase = Phase::Running;
         run.header.message = "Đang ghi các dòng đã xác nhận…".into();
         run.update_counts();
-        self.store.create_run(&run.header, &run.rows)?;
+        if self.store.has_run(&run.header.owner, &run.header.id)? {
+            self.store.update_run(&run.header)?;
+        } else {
+            self.store.create_run(&run.header, &run.rows)?;
+        }
         s.drafts.insert(tool, run.header.clone());
         s.live.insert(tool, run.clone());
         s.active = Some(Active {
@@ -579,46 +768,132 @@ impl Controller {
             let queue = s.file_queue.as_mut().expect("active queue");
             queue.mode = Mode::Running;
             queue.message = "Đang chạy lần lượt. Chỉ một tệp được ghi tại một thời điểm.".into();
+            let owner = first.header.owner.clone();
+            self.persist_file_queue(&s, &owner);
             first
         };
         self.publish();
         let me = self.clone();
         tokio::spawn(async move {
-            me.execute_file_queue(first, cancel).await;
+            me.execute_file_queue(0, first, cancel).await;
         });
         Ok(())
     }
 
-    async fn execute_file_queue(&self, mut run: StoredRun, cancel: Arc<AtomicBool>) {
-        for index in 0..LIMIT {
+    /// Resume a stopped queue after a cancellation, crash, or handled file error.
+    /// Files already marked finished are skipped so their rows are never sent
+    /// again; ambiguous rows block resumption until reconciled.
+    pub fn resume_file_queue(
+        self: &Arc<Self>,
+        confirm_refusal: bool,
+    ) -> ApiResult<()> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (start, first) = {
+            let mut s = self.state();
+            Self::idle(&s)?;
+            let owner = self.owner(&s)?;
+            let tool = s
+                .file_queue
+                .as_ref()
+                .map(Queue::tool)
+                .ok_or_else(|| bad("Không có hàng đợi."))?;
+            if tool == Tool::Lookup {
+                return Err(bad("Hàng đợi tra cứu không có gì để ghi tiếp."));
+            }
+            let previous = s.live.get(&tool).cloned();
+            let queue = s
+                .file_queue
+                .as_mut()
+                .filter(|q| q.mode == Mode::Stopped)
+                .ok_or_else(|| bad("Hàng đợi không ở trạng thái tạm dừng."))?;
+            if let Some(previous) = previous {
+                queue.save_selection(previous);
+            }
+            let start = queue
+                .runs
+                .iter()
+                .position(|run| {
+                    !matches!(run.header.phase, Phase::Finished | Phase::Discarded)
+                })
+                .ok_or_else(|| bad("Không còn tệp nào để tiếp tục."))?;
+            queue.verify_resume(start, confirm_refusal)?;
+            if queue.runs.iter().any(|run| run.header.owner != owner) {
+                return Err(signed_out());
+            }
+            let first = queue.runs[start].clone();
+            let first = self.reserve_queued_run(&mut s, first, &cancel)?;
+            let queue = s.file_queue.as_mut().expect("active queue");
+            queue.mode = Mode::Running;
+            queue.message = "Đang tiếp tục hàng đợi. Tệp đã xong không được ghi lại.".into();
+            let owner = first.header.owner.clone();
+            self.persist_file_queue(&s, &owner);
+            (start, first)
+        };
+        self.publish();
+        let me = self.clone();
+        tokio::spawn(async move {
+            me.execute_file_queue(start, first, cancel).await;
+        });
+        Ok(())
+    }
+
+    async fn execute_file_queue(
+        &self,
+        start: usize,
+        mut run: StoredRun,
+        cancel: Arc<AtomicBool>,
+    ) {
+        let mut index = start;
+        while index < LIMIT {
             let (finished, stored) = self.execute_one(run, &cancel, true).await;
             self.emit_run_metric(&finished, cancel.load(Ordering::Acquire));
             let mut s = self.state();
             s.live.insert(finished.header.tool, finished.clone());
             let queue = s.file_queue.as_mut().expect("active queue");
+            queue.runs[index] = finished.clone();
             let ok = stored
                 && !cancel.load(Ordering::Acquire)
                 && finished.header.phase == Phase::Finished
                 && finished.header.count.failed == 0;
-            queue.runs[index] = finished;
-            let next = queue.runs.get(index + 1).cloned();
-            let advance = if ok {
-                next.map(|next| self.reserve_queued_run(&mut s, next, &cancel))
-                    .transpose()
+            let next = queue
+                .runs
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find(|(_, r)| !matches!(r.header.phase, Phase::Finished | Phase::Discarded))
+                .map(|(i, r)| (i, r.clone()));
+            let has_next = next.is_some();
+            let advance: ApiResult<Option<(usize, StoredRun)>> = if ok {
+                next.map(|(next_index, next)| {
+                    self.reserve_queued_run(&mut s, next, &cancel)
+                        .map(|reserved| (next_index, reserved))
+                })
+                .transpose()
             } else {
                 Err(bad(
                     "Đã dừng hàng đợi. Kiểm tra kết quả tệp hiện tại trước khi tiếp tục.",
                 ))
             };
             match advance {
-                Ok(Some(next)) => {
+                Ok(Some((next_index, next))) => {
                     run = next;
+                    index = next_index;
+                    if let Some(owner) = s.owner.clone() {
+                        self.persist_file_queue(&s, &owner);
+                    }
                     drop(s);
                     self.publish();
                 }
                 result => {
                     let queue = s.file_queue.as_mut().expect("active queue");
-                    queue.mode = if result.is_ok() {
+                    // When the last file has no rows left to run (even if it
+                    // has failed rows or was cancelled after its final write)
+                    // the queue is done; there is nothing to resume.
+                    let done = stored && finished.header.phase == Phase::Finished && !has_next;
+                    queue.mode = if result.is_ok() || done {
                         Mode::Finished
                     } else {
                         Mode::Stopped
@@ -627,10 +902,19 @@ impl Controller {
                         Ok(None) => {
                             "Đã xử lý hết hàng đợi. Xem kết quả từng tệp trong Lịch sử chạy.".into()
                         }
-                        Err(e) => text_error(&e),
                         Ok(Some(_)) => unreachable!(),
+                        Err(_) if done => finished.header.message.clone(),
+                        Err(e) => text_error(&e),
                     };
+                    if queue.mode == Mode::Stopped
+                        && let Some(pending) = queue.recovered_run()
+                    {
+                        s.live.insert(finished.header.tool, pending);
+                    }
                     s.active = None;
+                    if let Some(owner) = s.owner.clone() {
+                        self.persist_file_queue(&s, &owner);
+                    }
                     drop(s);
                     self.publish();
                     return;

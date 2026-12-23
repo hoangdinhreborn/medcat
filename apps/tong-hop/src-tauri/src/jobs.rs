@@ -3,10 +3,13 @@ use crate::medinet::{
     ApiError, ApiResult, Medinet, RequestKind, RequestSpec, Session, SessionStatus,
 };
 use crate::models::*;
-use crate::store::Store;
+use crate::store::{
+    DataStats, PurgeKind, PurgeResult, RestoreResult, RetentionResult, Store,
+};
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{
     Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -16,7 +19,7 @@ use uuid::Uuid;
 mod file_queue;
 use file_queue::Queue;
 
-pub const MAX_FILE: usize = 12 * 1024 * 1024;
+pub const MAX_FILE: usize = 24 * 1024 * 1024;
 fn err(code: &'static str, message: &str) -> ApiError {
     ApiError {
         code,
@@ -39,6 +42,22 @@ fn is_draft(h: &RunHeader) -> bool {
     h.tool != Tool::Lookup
         && h.count.remaining > 0
         && matches!(h.phase, Phase::Running | Phase::Paused)
+}
+fn history_info(header: RunHeader, active: bool) -> HistoryInfo {
+    let resumable = !active && is_draft(&header);
+    HistoryInfo {
+        id: header.id,
+        tool: header.tool,
+        source_name: header.source_name,
+        updated_at: header.updated_at,
+        phase: if resumable && header.phase == Phase::Running {
+            Phase::Paused
+        } else {
+            header.phase
+        },
+        count: header.count,
+        resumable,
+    }
 }
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -300,6 +319,13 @@ impl Controller {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("job state mutex poisoned")
     }
+    /// Best-effort durable copy of the open file queue. Losing it must never
+    /// block the action that changed the queue; it only costs durability.
+    fn persist_file_queue(&self, s: &State, owner: &str) {
+        if let Some(queue) = &s.file_queue {
+            let _ = self.store.save_file_queue(owner, queue);
+        }
+    }
     fn owner(&self, state: &State) -> ApiResult<String> {
         let session = self.session.status();
         if state.switching || state.updating {
@@ -444,6 +470,7 @@ impl Controller {
             drafts,
             workplaces: domain::workplaces(),
             admin_extra_catalogs: domain::admin_extra_catalogs(),
+            intake_catalogs: crate::intake::ui_catalogs(),
             file_queue: if same {
                 s.file_queue
                     .as_ref()
@@ -479,6 +506,13 @@ impl Controller {
         let Some(owner) = auth.key.filter(|_| auth.state == "active") else {
             return Ok(());
         };
+        // Retention is enforced before listing so resumed work reflects the
+        // kept window. Queue runs survive here: they are current work.
+        if let Ok(days) = self.store.retention_days(&owner)
+            && days > 0
+        {
+            let _ = self.store.prune_retention(&owner, days);
+        }
         let drafts = match self.store.list_runs(&owner) {
             Ok(list) => list
                 .into_iter()
@@ -491,20 +525,51 @@ impl Controller {
             }
         };
         let mut s = self.state();
-        if s.owner.as_deref() != Some(&owner) {
+        let changed_owner = s.owner.as_deref() != Some(&owner);
+        if changed_owner {
             s.live.clear();
             s.files.clear();
             s.file_queue = None;
             s.missing_sources.clear();
         }
-        s.owner = Some(owner);
+        s.owner = Some(owner.clone());
         s.drafts = drafts;
+        // A persisted queue resumes across restarts and account switches. Corrupt
+        // or absent copies simply start without a queue.
+        if s.file_queue.is_none()
+            && let Some(queue) = self
+                .store
+                .load_file_queue::<Queue>(&owner)
+                .ok()
+                .flatten()
+                .and_then(|queue| queue.recover(&self.store, &owner))
+        {
+            let tool = queue.tool();
+            if let Some(run) = queue.recovered_run() {
+                s.live.insert(tool, run);
+            }
+            s.file_queue = Some(queue);
+        }
         Ok(())
     }
     pub async fn logout(&self) -> ApiResult<()> {
         {
             let mut s = self.state();
             Self::idle(&s)?;
+            let purge = match self.owner(&s) {
+                Ok(owner) => self
+                    .store
+                    .purge_on_logout(&owner)
+                    .unwrap_or(false)
+                    .then_some(owner),
+                Err(_) => None,
+            };
+            if let Some(owner) = purge {
+                self.store.purge(&owner, PurgeKind::All)?;
+                // Keep the opt-in preference so the next sign-in on this account
+                // does not silently forget the user's privacy choice.
+                let _ = self.store.set_purge_on_logout(&owner, true);
+            }
             self.account_epoch.fetch_add(1, Ordering::AcqRel);
             s.switching = true;
             s.owner = None;
@@ -530,7 +595,7 @@ impl Controller {
     }
     fn validate_file(name: &str, bytes: &[u8]) -> ApiResult<()> {
         if bytes.is_empty() || bytes.len() > MAX_FILE {
-            return Err(bad("File phải khác rỗng và tối đa 12 MB."));
+            return Err(bad("File phải khác rỗng và tối đa 24 MB."));
         }
         if !["csv", "xlsx", "xlsm", "xls"].contains(
             &name
@@ -630,6 +695,56 @@ impl Controller {
         outcome
     }
 
+    /// Single-row trial save: re-reads the stored file, resolves catalogs and the
+    /// citizen on Medinet, dispatches exactly one `SAVE`, then verifies by read-back.
+    /// The license gate applies to every read and to the write itself.
+    #[cfg(feature = "desktop")]
+    pub(crate) async fn intake_trial_save(
+        &self,
+        id: &str,
+        line: usize,
+        owner: &str,
+    ) -> ApiResult<crate::intake::TrialSaveReport> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
+        let file = self.intake_file(id, owner)?;
+        let api = LicensedRequest {
+            transport: self.session.as_ref(),
+            allowed: self.license_allowed.as_ref(),
+            reads: true,
+        };
+        let outcome = crate::intake::trial_save(&api, file, line).await;
+        if self.account_key()? != owner {
+            return Err(ApiError::new("cancelled"));
+        }
+        outcome
+    }
+
+    /// Single-row trial save from a manually typed form: same validation, catalog
+    /// resolution, confirmed `SAVE`, and read-back as a spreadsheet row.
+    #[cfg(feature = "desktop")]
+    pub(crate) async fn intake_trial_save_manual(
+        &self,
+        input: crate::intake::ManualRow,
+        owner: &str,
+    ) -> ApiResult<crate::intake::TrialSaveReport> {
+        if !(self.license_allowed)() {
+            return Err(license_required());
+        }
+        self.owner(&self.state())?;
+        let api = LicensedRequest {
+            transport: self.session.as_ref(),
+            allowed: self.license_allowed.as_ref(),
+            reads: true,
+        };
+        let outcome = crate::intake::trial_save_manual(&api, input).await;
+        if self.account_key()? != owner {
+            return Err(ApiError::new("cancelled"));
+        }
+        outcome
+    }
+
     #[cfg(feature = "desktop")]
     pub(crate) async fn admin_wards(&self, province: u32) -> ApiResult<Vec<domain::Workplace>> {
         let epoch = self.account_epoch.load(Ordering::Acquire);
@@ -721,7 +836,7 @@ impl Controller {
         }
         if input.from.len() > 20
             || input.to.len() > 20
-            || input.list.as_ref().is_some_and(|list| list.len() > 250000)
+            || input.list.as_ref().is_some_and(|list| list.len() > 1_000_000)
         {
             return Err(bad("Thông tin yêu cầu quá dài."));
         }
@@ -881,7 +996,7 @@ impl Controller {
     pub fn choose(&self, id: &str, row_id: &str, choice: &str) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
-        self.owner(&s)?;
+        let owner = self.owner(&s)?;
         let mut run = Self::live_by_id(&s, id)?;
         let idx = run
             .rows
@@ -905,6 +1020,9 @@ impl Controller {
         if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
             queue.save_selection(run.clone());
         }
+        if s.file_queue.is_some() {
+            self.persist_file_queue(&s, &owner);
+        }
         s.live.insert(tool, run);
         drop(s);
         self.publish();
@@ -913,7 +1031,7 @@ impl Controller {
     fn set_row_skipped(&self, id: &str, row_id: &str, skip: bool) -> ApiResult<()> {
         let mut s = self.state();
         Self::idle(&s)?;
-        self.owner(&s)?;
+        let owner = self.owner(&s)?;
         let mut run = Self::live_by_id(&s, id)?;
         let tool = run.header.tool;
         if tool == Tool::Lookup
@@ -1015,6 +1133,9 @@ impl Controller {
         }
         if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
             queue.save_selection(run.clone());
+        }
+        if s.file_queue.is_some() {
+            self.persist_file_queue(&s, &owner);
         }
         s.live.insert(tool, run);
         drop(s);
@@ -1336,7 +1457,7 @@ impl Controller {
         }
         let mut s = self.state();
         Self::idle(&s)?;
-        self.owner(&s)?;
+        let owner = self.owner(&s)?;
         let mut run = Self::live_by_id(&s, id)?;
         let idx = run
             .rows
@@ -1363,6 +1484,9 @@ impl Controller {
         }
         if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
             queue.save_selection(run.clone());
+        }
+        if s.file_queue.is_some() {
+            self.persist_file_queue(&s, &owner);
         }
         s.live.insert(tool, run);
         drop(s);
@@ -1411,7 +1535,7 @@ impl Controller {
                 if queue.is_empty() {
                     close_queue = true;
                 } else {
-                    next_live = queue.selected_run().map(|run| (tool, run));
+                    next_live = queue.recovered_run().map(|run| (tool, run));
                 }
             }
         } else if let Some(queue) = s.file_queue.as_mut() {
@@ -1421,6 +1545,9 @@ impl Controller {
         }
         if close_queue {
             s.file_queue = None;
+            self.store.clear_file_queue(&owner)?;
+        } else if s.file_queue.is_some() {
+            self.persist_file_queue(&s, &owner);
         }
         if let Some((tool, run)) = next_live {
             s.live.insert(tool, run);
@@ -1431,46 +1558,168 @@ impl Controller {
         self.publish();
         Ok(())
     }
-    pub fn history(&self) -> ApiResult<Vec<HistoryInfo>> {
-        let s = self.state();
+    /// Delete several local history runs. Active/running runs are refused before
+    /// anything is removed so the operation is all-or-nothing for busy entries.
+    pub fn delete_histories(&self, ids: Vec<String>) -> ApiResult<u64> {
+        if ids.is_empty() || ids.len() > 500 {
+            return Err(bad("Danh sách lô cần xóa không hợp lệ."));
+        }
+        let mut s = self.state();
+        Self::idle(&s)?;
         let owner = self.owner(&s)?;
-        let mut entries = self
+        let unique: Vec<String> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+        let mut targets = 0u64;
+        for id in &unique {
+            if id.len() != 36 || Uuid::parse_str(id).is_err() {
+                return Err(bad("Mã lô không hợp lệ."));
+            }
+            if s.active.as_ref().is_some_and(|active| active.id == *id) {
+                return Err(busy());
+            }
+            let queue_busy = s.file_queue.as_ref().is_some_and(|queue| {
+                queue.runs().any(|run| {
+                    run.header.id == *id
+                        && matches!(run.header.phase, Phase::Preparing | Phase::Running)
+                })
+            });
+            if queue_busy {
+                return Err(bad("Không thể xóa lô đang chạy. Hãy dừng lô trước."));
+            }
+            if let Some(live) = s.live.values().find(|run| run.header.id == *id) {
+                if matches!(live.header.phase, Phase::Preparing | Phase::Running) {
+                    return Err(bad("Không thể xóa lô đang chạy. Hãy dừng lô trước."));
+                }
+                if live.header.owner != owner {
+                    return Err(signed_out());
+                }
+            }
+            if self.store.has_run(&owner, id)?
+                || s.live.values().any(|run| run.header.id == *id)
+            {
+                targets += 1;
+            }
+        }
+        if targets as usize != unique.len() {
+            return Err(bad("Không tìm thấy lô của tài khoản này."));
+        }
+        self.store.delete_runs(&owner, &unique)?;
+        let mut affected_tools = BTreeSet::new();
+        let mut close_queue = false;
+        for id in &unique {
+            let live_tool = s
+                .live
+                .values()
+                .find(|run| run.header.id == *id)
+                .map(|run| run.header.tool);
+            if let Some(tool) = live_tool {
+                affected_tools.insert(tool);
+                s.live.remove(&tool);
+                if let Some(queue) = s.file_queue.as_mut().filter(|queue| queue.tool() == tool) {
+                    queue.remove_run(id);
+                    if queue.is_empty() {
+                        close_queue = true;
+                    }
+                }
+            } else if let Some(queue) = s.file_queue.as_mut() {
+                if queue.remove_run(id) {
+                    affected_tools.insert(queue.tool());
+                    if queue.is_empty() {
+                        close_queue = true;
+                    }
+                }
+            }
+            s.drafts.retain(|_, header| header.id != *id);
+            s.missing_sources.remove(id);
+        }
+        if close_queue {
+            s.file_queue = None;
+            self.store.clear_file_queue(&owner)?;
+        } else {
+            if s.file_queue.is_some() {
+                self.persist_file_queue(&s, &owner);
+            }
+            for tool in affected_tools {
+                if !s.live.contains_key(&tool)
+                    && let Some(run) = s
+                        .file_queue
+                        .as_ref()
+                        .filter(|queue| queue.tool() == tool)
+                        .and_then(Queue::recovered_run)
+                {
+                    s.live.insert(tool, run);
+                }
+            }
+        }
+        drop(s);
+        self.publish();
+        Ok(targets)
+    }
+    /// Combined store + live history entries, filtered and ordered exactly like
+    /// the paged view so offset/total never disagree with the rendered order.
+    fn history_entries(&self, s: &State, owner: &str) -> ApiResult<Vec<HistoryInfo>> {
+        let mut headers = self
             .store
-            .list_runs(&owner)?
+            .list_runs(owner)?
             .into_iter()
-            .map(|h| (h.id.clone(), h))
+            .map(|header| (header.id.clone(), header))
             .collect::<BTreeMap<_, _>>();
         for run in s.live.values() {
             if run.header.phase != Phase::Review {
-                entries.insert(run.header.id.clone(), run.header.clone());
+                headers.insert(run.header.id.clone(), run.header.clone());
             }
         }
-        let mut result = entries
+        let active_id = s.active.as_ref().map(|active| active.id.as_str());
+        let mut entries = headers
             .into_values()
-            .map(|h| {
-                let active = s.active.as_ref().is_some_and(|a| a.id == h.id);
-                let resumable = !active && is_draft(&h);
-                HistoryInfo {
-                    id: h.id,
-                    tool: h.tool,
-                    source_name: h.source_name,
-                    updated_at: h.updated_at,
-                    phase: if resumable && h.phase == Phase::Running {
-                        Phase::Paused
-                    } else {
-                        h.phase
-                    },
-                    count: h.count,
-                    resumable,
-                }
+            .map(|header| {
+                let active = active_id == Some(header.id.as_str());
+                history_info(header, active)
             })
             .collect::<Vec<_>>();
-        result.sort_by(|a, b| {
+        entries.sort_by(|a, b| {
             b.updated_at
                 .cmp(&a.updated_at)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        Ok(result)
+        Ok(entries)
+    }
+    pub fn history_page(&self, query: HistoryQuery) -> ApiResult<HistoryPage> {
+        let s = self.state();
+        let owner = self.owner(&s)?;
+        if query.limit == 0 || query.limit > 200 || query.offset > 1_000_000 || query.needle.len() > 256 {
+            return Err(bad("Thông số lịch sử không hợp lệ."));
+        }
+        let needle = query.needle.trim().to_lowercase();
+        let entries = self.history_entries(&s, &owner)?;
+        let filtered = entries
+            .into_iter()
+            .filter(|entry| {
+                query.tool.is_none_or(|tool| entry.tool == tool)
+                    && query.phase.is_none_or(|phase| entry.phase == phase)
+                    && (needle.is_empty()
+                        || entry.source_name.to_lowercase().contains(&needle)
+                        || entry.id.to_lowercase().contains(&needle))
+            })
+            .collect::<Vec<_>>();
+        let total = filtered.len() as u64;
+        let offset = query.offset as usize;
+        let page = filtered
+            .into_iter()
+            .skip(offset)
+            .take(query.limit as usize)
+            .collect();
+        Ok(HistoryPage {
+            entries: page,
+            total,
+            offset: query.offset,
+            limit: query.limit,
+        })
+    }
+
+    pub fn history(&self) -> ApiResult<Vec<HistoryInfo>> {
+        let s = self.state();
+        let owner = self.owner(&s)?;
+        self.history_entries(&s, &owner)
     }
     pub(crate) fn report(&self, id: &str) -> ApiResult<StoredRun> {
         let s = self.state();
@@ -1485,13 +1734,179 @@ impl Controller {
         run.recover();
         Ok(run)
     }
+
+    /// Local usage statistics for the signed-in account's data center view.
+    pub fn data_stats(&self) -> ApiResult<DataStats> {
+        let owner = self.account_key()?;
+        self.store.stats(&owner)
+    }
+
+    /// Anonymous telemetry preference. Opt-in by default; the send paths in
+    /// licensing check it before any request leaves the machine.
+    pub fn record_export(&self, format: &str, source_name: &str, row_count: usize) -> ApiResult<()> {
+        let owner = self.account_key()?;
+        self.store.record_export(&owner, format, source_name, row_count)
+    }
+
+    pub fn list_exports(&self) -> ApiResult<Vec<crate::models::ExportLog>> {
+        let owner = self.account_key()?;
+        self.store.list_exports(&owner)
+    }
+
+    pub fn telemetry_enabled(&self) -> ApiResult<bool> {
+        self.store.telemetry_enabled()
+    }
+
+    pub fn set_telemetry_enabled(&self, enabled: bool) -> ApiResult<()> {
+        self.store.set_telemetry_enabled(enabled)
+    }
+
+    /// Device-scoped offline license grace, bounded to 0 (disabled) or 24–72 hours.
+    pub fn offline_grace_hours(&self) -> ApiResult<u64> {
+        self.store.offline_grace_hours()
+    }
+
+    pub fn set_offline_grace_hours(&self, hours: u64) -> ApiResult<u64> {
+        self.store.set_offline_grace_hours(hours)?;
+        Ok(hours)
+    }
+
+    /// Whether signing out should remove this account's local history and snapshots.
+    pub fn purge_on_logout(&self) -> ApiResult<bool> {
+        let owner = self.account_key()?;
+        self.store.purge_on_logout(&owner)
+    }
+
+    pub fn set_purge_on_logout(&self, enabled: bool) -> ApiResult<bool> {
+        let s = self.state();
+        Self::idle(&s)?;
+        let owner = self.owner(&s)?;
+        self.store.set_purge_on_logout(&owner, enabled)?;
+        Ok(enabled)
+    }
+
+    /// Bulk local deletion. History also clears the in-memory queue, drafts and
+    /// live views; All additionally removes this account's stored settings.
+    pub fn purge_data(&self, kind: PurgeKind) -> ApiResult<PurgeResult> {
+        let mut s = self.state();
+        Self::idle(&s)?;
+        let owner = self.owner(&s)?;
+        let result = self.store.purge(&owner, kind)?;
+        if matches!(kind, PurgeKind::History | PurgeKind::All) {
+            s.live.clear();
+            s.drafts.clear();
+            s.files.clear();
+            s.missing_sources.clear();
+            s.file_queue = None;
+        }
+        drop(s);
+        self.publish();
+        Ok(result)
+    }
+
+    /// Per-account retention window in days; zero disables pruning. Applies
+    /// immediately, then again at every sign-in.
+    pub fn set_retention_days(&self, days: u64) -> ApiResult<RetentionResult> {
+        let mut s = self.state();
+        Self::idle(&s)?;
+        let owner = self.owner(&s)?;
+        self.store.set_retention_days(&owner, days)?;
+        let result = if days == 0 {
+            RetentionResult::default()
+        } else {
+            self.store.prune_retention(&owner, days)?
+        };
+        if !result.deleted_runs.is_empty() {
+            let deleted: BTreeSet<&str> = result.deleted_runs.iter().map(String::as_str).collect();
+            s.drafts.retain(|_, header| !deleted.contains(header.id.as_str()));
+            s.live.retain(|_, run| !deleted.contains(run.header.id.as_str()));
+            s.missing_sources.retain(|id| !deleted.contains(id.as_str()));
+            if s.file_queue.is_some() {
+                let mut emptied = false;
+                if let Some(queue) = s.file_queue.as_mut() {
+                    for id in &result.deleted_runs {
+                        queue.remove_run(id);
+                    }
+                    emptied = queue.is_empty();
+                }
+                if emptied {
+                    s.file_queue = None;
+                    self.store.clear_file_queue(&owner)?;
+                } else {
+                    self.persist_file_queue(&s, &owner);
+                }
+            }
+        }
+        drop(s);
+        self.publish();
+        Ok(result)
+    }
+
+    /// Whole-file backup of the owner-bound encrypted records, sealed with the user's
+    /// password. The destination is chosen in a native save dialog; a validated temp
+    /// copy is encrypted and renamed into place only on success.
+    pub fn backup_to(&self, destination: &Path, password: Option<&str>) -> ApiResult<()> {
+        let s = self.state();
+        self.owner(&s)?;
+        self.store.backup(destination, password)
+    }
+
+    /// Replace only the signed-in account's records from a validated backup. The
+    /// password is required for password-sealed backups and ignored for legacy
+    /// plaintext ones. Device settings and other accounts are never touched; in-memory
+    /// views are rebuilt from the restored data.
+    pub fn restore_backup(&self, source: &Path, password: Option<&str>) -> ApiResult<RestoreResult> {
+        let mut s = self.state();
+        Self::idle(&s)?;
+        let owner = self.owner(&s)?;
+        let result = self.store.restore(source, &owner, password)?;
+        self.reload_owner_records(&mut s, &owner)?;
+        drop(s);
+        self.publish();
+        Ok(result)
+    }
+
+    /// Rebuild in-memory owner records (drafts, live run, queue) from the store.
+    fn reload_owner_records(&self, s: &mut State, owner: &str) -> ApiResult<()> {
+        let drafts: BTreeMap<Tool, RunHeader> = self
+            .store
+            .list_runs(owner)?
+            .into_iter()
+            .filter(is_draft)
+            .map(|h| (h.tool, h))
+            .collect();
+        s.drafts = drafts;
+        s.live.clear();
+        s.files.clear();
+        s.missing_sources.clear();
+        s.file_queue = None;
+        if let Some(queue) = self
+            .store
+            .load_file_queue::<Queue>(owner)
+            .ok()
+            .flatten()
+            .and_then(|queue| queue.recover(&self.store, owner))
+        {
+            let tool = queue.tool();
+            if let Some(run) = queue.recovered_run() {
+                s.live.insert(tool, run);
+            }
+            s.file_queue = Some(queue);
+        }
+        Ok(())
+    }
     #[cfg(feature = "desktop")]
-    pub(crate) fn retry_csv(&self, owner: &str, id: &str) -> ApiResult<Vec<u8>> {
+    pub(crate) fn retry_csv(
+        &self,
+        owner: &str,
+        id: &str,
+    ) -> ApiResult<(Vec<u8>, String, usize)> {
         let run = self.report(id)?;
         if run.header.owner != owner || self.account_key()? != owner {
             return Err(ApiError::new("cancelled"));
         }
-        crate::retry_export::encode(&run, &self.store)
+        let (bytes, row_count) = crate::retry_export::encode_with_count(&run, &self.store)?;
+        Ok((bytes, run.header.source_name, row_count))
     }
 
     fn admin_detail_row<'a>(

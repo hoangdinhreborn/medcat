@@ -11,6 +11,7 @@ struct Fake {
     entered: tokio::sync::Notify,
     released: tokio::sync::Notify,
     unknown: AtomicBool,
+    rejected: AtomicBool,
     extra_readback_mismatch: AtomicBool,
 }
 
@@ -25,6 +26,9 @@ impl Medinet for Fake {
             }
             if self.unknown.load(Ordering::Acquire) {
                 return Err(ApiError::new("write-unknown"));
+            }
+            if self.rejected.load(Ordering::Acquire) {
+                return Err(ApiError::new("write-rejected"));
             }
             if self.extra_readback_mismatch.load(Ordering::Acquire) {
                 return Ok(
@@ -905,4 +909,404 @@ async fn stop_and_ambiguous_write_never_start_the_next_file() {
             assert!(jobs.start(&ids[0], false).is_err());
         }
     }
+}
+
+#[tokio::test]
+async fn resume_queue_continues_after_stop_without_rewriting_finished_file() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    jobs.select_file_queue(&ids[1]).unwrap();
+    fake.hold.store(true, Ordering::Release);
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), fake.entered.notified())
+        .await
+        .unwrap();
+    jobs.stop(&ids[0]).unwrap();
+    fake.released.notify_one();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "stopped");
+    assert_eq!(view.entries[0].phase, Phase::Finished);
+    assert_eq!(view.entries[1].phase, Phase::Review);
+    let shown = &jobs.snapshot().jobs[&Tool::Workplace];
+    assert_eq!(shown.id, ids[1]);
+    assert_eq!(shown.phase, Phase::Review);
+
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81", "82"]);
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "finished");
+    assert!(view.entries.iter().all(|entry| entry.phase == Phase::Finished));
+    let first = jobs.store.load_run(OWNER, &ids[0]).unwrap().unwrap();
+    assert_eq!(first.rows[0].state, Mark::Done);
+    let second = jobs.store.load_run(OWNER, &ids[1]).unwrap().unwrap();
+    assert_eq!(second.rows[0].state, Mark::Done);
+    assert!(jobs.resume_file_queue(false).is_err());
+}
+
+#[tokio::test]
+async fn resume_mid_file_writes_only_pending_rows_once() {
+    let mut first = run(1, 81, "m3");
+    let second_row = run(2, 82, "m3");
+    first.rows.extend(second_row.rows);
+    first.update_counts();
+    let first_id = first.header.id.clone();
+    let (_root, fake, jobs, _) = fixture(vec![first]);
+    fake.hold.store(true, Ordering::Release);
+    jobs.start_file_queue(&first_id, false).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), fake.entered.notified())
+        .await
+        .unwrap();
+    jobs.stop(&first_id).unwrap();
+    fake.released.notify_one();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    let saved = jobs.store.load_run(OWNER, &first_id).unwrap().unwrap();
+    assert_eq!(saved.rows[0].state, Mark::Done);
+    assert_eq!(saved.rows[1].state, Mark::Ready);
+    assert_eq!(saved.header.phase, Phase::Paused);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "stopped");
+
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81", "82"]);
+    let saved = jobs.store.load_run(OWNER, &first_id).unwrap().unwrap();
+    assert!(saved.rows.iter().all(|row| row.state == Mark::Done));
+    assert_eq!(saved.header.phase, Phase::Finished);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "finished");
+}
+
+#[tokio::test]
+async fn resume_refuses_ambiguous_rows_until_reconciled() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    jobs.select_file_queue(&ids[1]).unwrap();
+    fake.unknown.store(true, Ordering::Release);
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "stopped");
+    let err = jobs.resume_file_queue(false).unwrap_err();
+    assert_eq!(err.code, "checkpoint");
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+
+    let row_id = jobs.store.load_run(OWNER, &ids[0]).unwrap().unwrap().rows[0]
+        .record
+        .id
+        .clone();
+    fake.unknown.store(false, Ordering::Release);
+    jobs.reconcile(&ids[0], &row_id, Mark::Skipped).unwrap();
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81", "82"]);
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "finished");
+    assert!(view.entries.iter().all(|entry| entry.phase == Phase::Finished));
+}
+
+#[tokio::test]
+async fn recovered_interrupted_queue_requires_reconciliation_before_resuming() {
+    let mut job = run(1, 81, "m3");
+    let pending = run(2, 82, "m3");
+    job.rows.extend(pending.rows);
+    job.update_counts();
+    job.rows[0].state = Mark::Working;
+    job.header.phase = Phase::Running;
+    job.update_counts();
+    let run_id = job.header.id.clone();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(&root.path().join("jobs.sqlite3")).unwrap();
+    let queue = Queue {
+        mode: Mode::Running,
+        runs: vec![job],
+        seen: BTreeSet::from([run_id.clone()]),
+        message: String::new(),
+    }
+    .recover(&store, OWNER)
+    .unwrap();
+    assert_eq!(queue.mode, Mode::Stopped);
+    assert_eq!(queue.runs[0].header.phase, Phase::Paused);
+    assert_eq!(queue.runs[0].rows[0].state, Mark::Unknown);
+    assert_eq!(queue.runs[0].rows[1].state, Mark::Ready);
+    store
+        .create_run(&queue.runs[0].header, &queue.runs[0].rows)
+        .unwrap();
+
+    let fake = Arc::new(Fake::default());
+    let jobs = Arc::new(Controller::new(fake.clone(), store, || {}));
+    {
+        let mut state = jobs.state();
+        state.owner = Some(OWNER.into());
+        state.live.insert(Tool::Workplace, queue.runs[0].clone());
+        state.file_queue = Some(queue);
+    }
+    let err = jobs.resume_file_queue(false).unwrap_err();
+    assert_eq!(err.code, "checkpoint");
+    assert!(fake.writes.lock().unwrap().is_empty());
+
+    let row_id = jobs.snapshot().jobs[&Tool::Workplace].rows[0].id.clone();
+    jobs.reconcile(&run_id, &row_id, Mark::Skipped).unwrap();
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["82"]);
+    let saved = jobs.store.load_run(OWNER, &run_id).unwrap().unwrap();
+    assert_eq!(saved.rows[0].state, Mark::Skipped);
+    assert_eq!(saved.rows[1].state, Mark::Done);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "finished");
+}
+
+#[test]
+fn file_queue_accepts_only_two_or_three_distinct_files() {
+    let (_root, _fake, jobs, _) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    jobs.clear_file_queue().unwrap();
+    let make = |n: u64| (format!("fixture-{n}.csv"), format!("CCCD\n00120101234{n}\n").into_bytes());
+    assert!(jobs.accept_batch_files(OWNER, vec![make(1)]).is_err());
+    assert!(jobs.accept_batch_files(OWNER, (1..=4).map(make).collect()).is_err());
+    let files = jobs
+        .accept_batch_files(OWNER, (1..=3).map(make).collect())
+        .unwrap();
+    assert_eq!(files.len(), 3);
+
+    let input = PreviewInput {
+        tool: Tool::Lookup,
+        from: "2025-06-01".into(),
+        to: "2025-06-30".into(),
+        list: None,
+        file_id: None,
+        sample: Some("m3".into()),
+        workplace: None,
+        exam_method: None,
+        payment: None,
+        admin_extra: None,
+        all: false,
+        refuse_blanks: false,
+    };
+    let ids: Vec<_> = files.iter().map(|file| file.id.clone()).collect();
+    let error = jobs
+        .preview_file_queue(input, vec![ids[0].clone()])
+        .unwrap_err();
+    assert!(error.message.contains("2–3 tệp"), "{}", error.message);
+    assert!(jobs.snapshot().file_queue.is_none());
+    assert!(jobs.store.list_runs(OWNER).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn failed_queued_file_stops_and_resume_continues_next_file() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    jobs.select_file_queue(&ids[1]).unwrap();
+    fake.rejected.store(true, Ordering::Release);
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "stopped");
+    assert_eq!(view.entries[0].phase, Phase::Finished);
+    assert_eq!(view.entries[1].phase, Phase::Review);
+    let first = jobs.store.load_run(OWNER, &ids[0]).unwrap().unwrap();
+    assert_eq!(first.rows[0].state, Mark::Failed);
+
+    fake.rejected.store(false, Ordering::Release);
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81", "82"]);
+    let first = jobs.store.load_run(OWNER, &ids[0]).unwrap().unwrap();
+    assert_eq!(first.rows[0].state, Mark::Failed);
+    let second = jobs.store.load_run(OWNER, &ids[1]).unwrap().unwrap();
+    assert_eq!(second.rows[0].state, Mark::Done);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "finished");
+}
+
+#[tokio::test]
+async fn failed_last_file_finishes_queue_without_a_dead_end() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3")]);
+    fake.rejected.store(true, Ordering::Release);
+    jobs.start_file_queue(&ids[0], false).unwrap();
+    completed(&jobs).await;
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "finished");
+    assert_eq!(view.entries[0].phase, Phase::Finished);
+    let saved = jobs.store.load_run(OWNER, &ids[0]).unwrap().unwrap();
+    assert_eq!(saved.rows[0].state, Mark::Failed);
+    assert!(jobs.resume_file_queue(false).is_err());
+}
+
+#[tokio::test]
+async fn resume_queue_skips_discarded_preview_run_without_creating_empty_run() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    {
+        let mut state = jobs.state();
+        let queue = state.file_queue.as_mut().unwrap();
+        queue.mode = Mode::Stopped;
+        queue.runs[1].header.phase = Phase::Discarded;
+        queue.seen = BTreeSet::from([ids[0].clone()]);
+    }
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "stopped");
+    assert_eq!(view.entries[1].phase, Phase::Discarded);
+    // Discarded preview files stay hidden from selection after resuming.
+    assert!(jobs.select_file_queue(&ids[1]).is_err());
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81"]);
+    let view = jobs.snapshot().file_queue.unwrap();
+    assert_eq!(view.phase, "finished");
+    assert_eq!(view.entries[0].phase, Phase::Finished);
+    assert_eq!(view.entries[1].phase, Phase::Discarded);
+    assert!(jobs.store.load_run(OWNER, &ids[1]).unwrap().is_none());
+    assert!(jobs.resume_file_queue(false).is_err());
+}
+
+#[tokio::test]
+async fn stopped_queue_selects_other_pending_files_but_resumes_from_first_pending() {
+    let (_root, fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    {
+        let mut state = jobs.state();
+        let queue = state.file_queue.as_mut().unwrap();
+        queue.mode = Mode::Stopped;
+        queue.seen = BTreeSet::from([ids[0].clone()]);
+    }
+    jobs.snapshot();
+    jobs.select_file_queue(&ids[1]).unwrap();
+    {
+        let state = jobs.state();
+        let queue = state.file_queue.as_ref().unwrap();
+        assert!(queue.seen.contains(&ids[1]));
+        assert_eq!(state.live[&Tool::Workplace].header.id, ids[1]);
+    }
+    // Selecting the second file saves the queue selections; resuming still
+    // starts at the first pending file and only rewrites what is unfinished.
+    jobs.select_file_queue(&ids[0]).unwrap();
+    jobs.resume_file_queue(false).unwrap();
+    completed(&jobs).await;
+    assert_eq!(*fake.writes.lock().unwrap(), ["81", "82"]);
+    assert_eq!(jobs.snapshot().file_queue.unwrap().phase, "finished");
+}
+
+#[test]
+fn recovered_stopped_queue_exposes_first_pending_run() {
+    let mut first = run(1, 81, "m3");
+    first.header.phase = Phase::Finished;
+    first.rows[0].state = Mark::Done;
+    first.update_counts();
+    let second = run(2, 82, "m3");
+    let first_id = first.header.id.clone();
+    let second_id = second.header.id.clone();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(&root.path().join("jobs.sqlite3")).unwrap();
+    store.create_run(&first.header, &first.rows).unwrap();
+    let queue = Queue {
+        mode: Mode::Running,
+        runs: vec![first, second],
+        seen: BTreeSet::from([first_id]),
+        message: String::new(),
+    }
+    .recover(&store, OWNER)
+    .unwrap();
+    assert_eq!(queue.mode, Mode::Stopped);
+    assert_eq!(queue.recovered_run().unwrap().header.id, second_id);
+}
+
+#[test]
+fn history_page_maps_inactive_draft_running_to_paused_before_filtering() {
+    let (_root, _fake, jobs, ids) = fixture(vec![run(1, 81, "m3"), run(2, 82, "m3")]);
+    {
+        let mut s = jobs.state();
+        let mut live = s.live.get(&Tool::Workplace).unwrap().clone();
+        live.header.phase = Phase::Running;
+        live.update_counts();
+        s.live.insert(Tool::Workplace, live);
+    }
+    let mut stored = jobs
+        .state()
+        .file_queue
+        .as_ref()
+        .unwrap()
+        .runs[1]
+        .clone();
+    stored.header.phase = Phase::Running;
+    stored.update_counts();
+    jobs.store
+        .create_run(&stored.header, &stored.rows)
+        .unwrap();
+
+    let query = |offset, phase| HistoryQuery {
+        offset,
+        limit: 1,
+        needle: String::new(),
+        tool: Some(Tool::Workplace),
+        phase: Some(phase),
+    };
+    let first = jobs.history_page(query(0, Phase::Paused)).unwrap();
+    assert_eq!(first.total, 2);
+    assert_eq!(first.entries.len(), 1);
+    assert_eq!(first.entries[0].phase, Phase::Paused);
+    assert!(first.entries[0].resumable);
+    let second = jobs.history_page(query(1, Phase::Paused)).unwrap();
+    assert_eq!(second.total, 2);
+    assert_eq!(second.entries.len(), 1);
+    assert_ne!(first.entries[0].id, second.entries[0].id);
+    assert_eq!(
+        jobs.history_page(query(0, Phase::Running)).unwrap().total,
+        0
+    );
+    let by_id = jobs.history_page(HistoryQuery {
+        offset: 0,
+        limit: 10,
+        needle: ids[0][..8].to_owned(),
+        tool: None,
+        phase: None,
+    });
+    assert_eq!(by_id.unwrap().total, 1);
+}
+
+#[test]
+fn delete_histories_is_all_or_nothing_for_busy_entries_and_owner_scoped() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(&root.path().join("jobs.sqlite3")).unwrap();
+    const FOREIGN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let first = run(1, 81, "m3");
+    let second = run(2, 82, "m3");
+    let running = run(3, 83, "m3");
+    let mut foreign = run(4, 84, "m3");
+    foreign.header.owner = FOREIGN.into();
+    let first_id = first.header.id.clone();
+    let second_id = second.header.id.clone();
+    let running_id = running.header.id.clone();
+    let foreign_id = foreign.header.id.clone();
+    store.create_run(&first.header, &first.rows).unwrap();
+    store.create_run(&second.header, &second.rows).unwrap();
+    store.create_run(&foreign.header, &foreign.rows).unwrap();
+    let jobs = Arc::new(Controller::new(Arc::new(Fake::default()), store, || {}));
+    {
+        let mut state = jobs.state();
+        state.owner = Some(OWNER.into());
+        state.live.insert(Tool::Workplace, first.clone());
+        state.drafts.insert(Tool::Workplace, first.header.clone());
+    }
+    assert_eq!(
+        jobs.delete_histories(vec![first_id.clone(), second_id.clone(), first_id.clone()])
+            .unwrap(),
+        2
+    );
+    assert!(jobs.store.load_run(OWNER, &first_id).unwrap().is_none());
+    assert!(jobs.store.load_run(OWNER, &second_id).unwrap().is_none());
+    assert!(jobs.store.load_run(FOREIGN, &foreign_id).unwrap().is_some());
+    assert!(!jobs.state().live.contains_key(&Tool::Workplace));
+    assert!(!jobs.state().drafts.contains_key(&Tool::Workplace));
+
+    let mut live_running = running.clone();
+    live_running.header.phase = Phase::Running;
+    live_running.update_counts();
+    jobs.state().live.insert(Tool::Workplace, live_running);
+    let other = run(5, 85, "m3");
+    let other_id = other.header.id.clone();
+    jobs.store.create_run(&other.header, &other.rows).unwrap();
+    let error = jobs
+        .delete_histories(vec![running_id.clone(), other_id.clone()])
+        .unwrap_err();
+    assert!(error.message.contains("Không thể xóa lô đang chạy"));
+    assert!(jobs.store.has_run(OWNER, &other_id).unwrap());
+    assert!(jobs.delete_histories(vec![foreign_id.clone()]).is_err());
+    assert!(jobs.store.has_run(FOREIGN, &foreign_id).unwrap());
+    assert!(jobs.delete_histories(vec![]).is_err());
 }

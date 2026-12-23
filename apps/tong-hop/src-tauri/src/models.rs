@@ -97,7 +97,7 @@ impl From<PreparedRow> for RunRow {
         }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredRun {
     pub header: RunHeader,
     pub rows: Vec<RunRow>,
@@ -223,7 +223,7 @@ pub struct DraftInfo {
     pub total: usize,
     pub remaining: usize,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryInfo {
     pub id: String,
@@ -234,6 +234,38 @@ pub struct HistoryInfo {
     #[serde(flatten)]
     pub count: Counts,
     pub resumable: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage {
+    pub entries: Vec<HistoryInfo>,
+    pub total: u64,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportLog {
+    pub id: String,
+    pub format: String,
+    pub source_name: String,
+    pub exported_at: i64,
+    pub row_count: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryQuery {
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub limit: u64,
+    #[serde(default)]
+    pub needle: String,
+    pub tool: Option<Tool>,
+    pub phase: Option<Phase>,
 }
 /// Compact history entry. Supplemental form fields are not loaded with this list.
 #[derive(Debug, Serialize, Deserialize)]
@@ -264,6 +296,19 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_queue: Option<FileQueueView>,
     pub admin_extra_catalogs: AdminExtraCatalogs,
+    pub intake_catalogs: IntakeCatalogs,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeCatalogs {
+    pub genders: Vec<crate::domain::Workplace>,
+    pub subjects: Vec<crate::domain::Workplace>,
+    pub locations: Vec<crate::domain::Workplace>,
+    pub payments: Vec<crate::domain::Workplace>,
+    pub methods: Vec<crate::domain::Workplace>,
+    pub labs: Vec<crate::domain::Workplace>,
+    pub provinces: Vec<crate::domain::Workplace>,
 }
 
 #[derive(Serialize)]
@@ -292,7 +337,7 @@ pub struct FileQueueEntry {
     pub phase: Phase,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewInput {
     pub tool: Tool,
@@ -315,4 +360,38 @@ pub struct PickedFile {
     pub id: String,
     pub name: String,
     pub size: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{PreparedRow, Tool};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    fn row(state: Mark) -> RunRow {
+        let record: PreparedRow = serde_json::from_value(json!({
+            "id": Uuid::new_v4().to_string(), "label": "fixture", "detail": "fixture",
+            "candidates": [], "state": "ready", "message": "fixture"
+        })).unwrap();
+        RunRow { state, message: "fixture".into(), record, choice: None }
+    }
+
+    #[test]
+    fn recover_preserves_done_and_moves_interrupted_rows_to_unknown() {
+        let mut run = StoredRun {
+            header: RunHeader {
+                id: Uuid::new_v4().to_string(), owner: "owner".into(), tool: Tool::Conclusion,
+                source_name: "fixture.xlsx".into(), source_hash: None, phase: Phase::Running,
+                updated_at: 0, message: "fixture".into(), count: Counts::default(),
+            },
+            rows: vec![row(Mark::Done), row(Mark::Working), row(Mark::Ready)],
+        };
+        run.recover();
+        assert_eq!(run.rows[0].state, Mark::Done);
+        assert_eq!(run.rows[1].state, Mark::Unknown);
+        assert_eq!(run.rows[2].state, Mark::Ready);
+        assert_eq!(run.header.phase, Phase::Paused);
+        assert_eq!(run.rows.iter().filter(|r| r.state == Mark::Done).count(), 1);
+    }
 }

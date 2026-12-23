@@ -9,7 +9,7 @@ Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe tr
 [![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
 [![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
 
-[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.23.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.0.24.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 
@@ -33,7 +33,9 @@ Sau khi thêm secret, vào **Actions → Publish Medinet userscript to Gist → 
 
 ### Hàng đợi 2–3 tệp · Công cụ 01–04
 
-Từ v3.0.17, bấm **Chọn 2–3 tệp** trong một công cụ. Các tệp dùng chung tùy chọn của công cụ; không nhập kèm danh sách dán. MedCat xử lý từng tệp theo thứ tự hiển thị, mỗi lần chỉ chạy một hàng đợi.
+Từ v3.0.17, bấm **Chọn 2–3 tệp** trong một công cụ.
+
+Bản 3.0.24 bổ sung: kéo thả 2–3 tệp Excel/CSV, lưu và khôi phục hàng đợi sau restart/crash, nút **Tiếp tục hàng đợi** để không ghi lại dòng/tệp đã xong, giới hạn 20.000 dòng/lô, trung tâm dữ liệu/dung lượng/retention/xóa hàng loạt/sao lưu-khôi phục, quyền opt-out telemetry trong UI và nút **Gửi thử** tạo phiếu từng dòng ở tab **Tạo phiếu**. Các tệp dùng chung tùy chọn của công cụ; không nhập kèm danh sách dán. MedCat xử lý từng tệp theo thứ tự hiển thị, mỗi lần chỉ chạy một hàng đợi.
 
 - **01 · Tra cứu:** bấm **Tra cứu cả hàng đợi**. Chọn từng tệp đã hoàn tất để xem hoặc xuất kết quả; mỗi tệp có mục riêng trong **Lịch sử chạy**.
 - **02–04:** mở **Xem trước** của từng tệp rồi bấm **Ghi cả hàng đợi**. App chặn nếu trùng phiếu giữa các tệp hoặc còn dòng lỗi/chưa chọn đúng phiếu. Với CLS, dòng từ chối xét nghiệm vẫn cần xác nhận rõ vì có thể xóa kết quả cũ.
@@ -55,11 +57,11 @@ Các lựa chọn mới và **Nơi công tác** dùng chung cho hàng đợi; h�
 
 Trong lô **Xem trước**, chọn đúng phiếu rồi bấm **Thông tin hành chính** để đối chiếu. Khi đọc và xác minh thành công, MedCat lưu bản đối chiếu cùng thời điểm xem, kể cả khi chưa chạy lô. Vào **Lịch sử chạy → Đối chiếu hành chính** để tìm theo tên phiếu hoặc nguồn, xem thời điểm lưu và xóa từng bản. Đây là dữ liệu tại thời điểm đọc, không phải kết quả ghi hay dữ liệu hiện tại trên Medinet. **Chưa có dữ liệu** nghĩa là phiếu không trả giá trị có thể hiển thị cho mục đó. Bản lưu được mã hóa trên máy, tách theo tài khoản Medinet, không xuất kèm báo cáo. Tối đa 5.000 bản lưu mỗi tài khoản; đọc lại cùng phiếu trong cùng dòng/lô cập nhật bản lưu hiện có.
 
-### Tạo phiếu khám · Bản nháp
+### Tạo phiếu khám · Kiểm tra và gửi thử
 
-Chọn tab **Tạo phiếu**, cạnh **Nơi công tác**. Tải mẫu `.xlsx` có hướng dẫn, rồi nhập Excel hoặc CSV cho mẫu `mauphieudk`. App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Ở cột **Xã/Phường**, nhập tên đầy đủ hoặc ID Medinet nếu đã biết. Ví dụ: **Tỉnh Tuyên Quang** (`5`) và **Xã Yên Cường** (`351`). Bấm **Đối chiếu Xã/Phường** để kiểm tra theo tỉnh; app không gửi thông tin người khám và không tự sửa tệp Excel. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.
+Chọn tab **Tạo phiếu**, cạnh **Nơi công tác**. Có hai cách nhập cho mẫu `mauphieudk`: tải mẫu `.xlsx` có hướng dẫn rồi nhập Excel/CSV, hoặc điền trực tiếp form **Nhập một phiếu** (không cần tệp). App kiểm tra trường bắt buộc, danh mục đã biết và trùng CCCD + ngày trong tệp. Ở cột **Xã/Phường**, nhập tên đầy đủ hoặc ID Medinet nếu đã biết. Ví dụ: **Tỉnh Tuyên Quang** (`5`) và **Xã Yên Cường** (`351`). Bấm **Đối chiếu Xã/Phường** để kiểm tra theo tỉnh; app không gửi thông tin người khám và không tự sửa tệp Excel. Xuất kết quả kiểm tra cục bộ dưới dạng Excel hoặc CSV; tệp xuất không được mã hóa.
 
-Không có nút ghi phiếu thật. Hợp đồng `SAVE` với `Id=0` mới được kiểm thử giả lập; chưa xác minh từ phản hồi tạo thành công và chưa có bằng chứng kiểm tra trùng đầy đủ trên Medinet.
+Mỗi dòng hợp lệ có nút **Gửi thử**; form nhập tay có nút **Gửi tạo phiếu**. Sau khi xác nhận, app kiểm tra lại danh mục, đối chiếu phiếu trùng trên Medinet, rồi chỉ gửi đúng một `SAVE` tạo phiếu. Nếu Medinet chưa có phiếu `mauphieudk` nào cho CCCD này, app vẫn gửi tạo mới (server tự cấp mã công dân) và đọc lại phiếu vừa tạo để xác nhận đúng CCCD trước khi báo đã tạo; phản hồi không rõ ràng được báo là chưa xác định và không tự gửi lại. Mỗi dòng chỉ gửi thử một lần trong phiên làm việc.
 
 ### Kiểm tra dữ liệu, so sánh và xử lý dòng lỗi
 

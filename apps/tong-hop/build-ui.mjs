@@ -8,6 +8,13 @@ const here = name => fileURLToPath(new URL(name, import.meta.url));
 const output = name => here(`./ui-build/${name}`);
 mkdirSync(output(''), { recursive: true });
 execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', here('./ui/tsconfig.json')], { stdio: 'inherit' });
+// The WebView has no module resolver, so bundle zod's bare import into one browser ESM file.
+const { buildSync } = require('esbuild');
+const bundled = buildSync({
+  entryPoints: [here('./ui/zod.mts')], bundle: true, format: 'esm', platform: 'browser',
+  target: 'es2023', minify: true, write: false,
+});
+writeFileSync(output('zod.mjs'), bundled.outputFiles[0].text);
 for (const asset of ['index.html', 'app.css', 'vietqr-mbbank.svg']) copyFileSync(here(`./ui/${asset}`), output(asset));
 copyFileSync(here('./src-tauri/icons/icon.png'), output('app-icon.png'));
 

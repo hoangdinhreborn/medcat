@@ -5,8 +5,11 @@ use reqwest::{Client, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     path::Path,
-    sync::Mutex,
-    time::{Duration, Instant},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
@@ -14,6 +17,14 @@ const MAX_RESPONSE: usize = 4096;
 const MAX_LEASE_MS: u64 = 5 * 60 * 1000;
 const MILLIS_PER_DAY: u64 = 24 * 60 * 60 * 1000;
 const MAX_TIMESTAMP: u64 = 253_402_300_799_999;
+// A previously server-confirmed paid license keeps working without connectivity
+// for at most this long, and never beyond its own expiry. The free admin-toggle
+// lease earns no grace: preview mode stays fail-closed offline.
+const MAX_OFFLINE_GRACE_MS: u64 = 72 * MILLIS_PER_HOUR;
+const MILLIS_PER_HOUR: u64 = 60 * 60 * 1000;
+// Persist the anti-rollback anchor at most hourly; a stale anchor only shortens
+// the remaining grace window by that interval, never lengthens it.
+const ANCHOR_PERSIST_INTERVAL_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +50,10 @@ pub struct LicenseStatus {
     pub valid_until: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_days: Option<u64>,
+    /// Wall-clock deadline of the offline grace window; present only while the
+    /// license is being used on grace without a current server lease.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offline_until: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -124,10 +139,17 @@ struct Activation {
     valid_until: u64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredGrant {
     version: u8,
+    /// Wall-clock server time of the last confirmed Active grant; zero on
+    /// legacy v1 records and after confirmed revocation — never earns grace.
+    #[serde(default)]
+    last_seen: u64,
+    /// License expiry bound recorded together with the anchor.
+    #[serde(default)]
+    expires_at: u64,
     origin: String,
     device_id: String,
     license_id: String,
@@ -199,22 +221,80 @@ impl Lease {
     }
 }
 
+/// Offline grace anchored to the last server-confirmed moment of an Active grant.
+/// The anchor is persisted under DPAPI so a restart cannot mint a fresh window.
+#[derive(Clone, Copy)]
+struct Grace {
+    anchor_ms: u64,
+    expires_at: u64,
+    limit_ms: u64,
+}
+
+impl Grace {
+    fn new(anchor_ms: u64, expires_at: u64) -> Option<Self> {
+        Self::new_with_limit(anchor_ms, expires_at, MAX_OFFLINE_GRACE_MS)
+    }
+
+    fn new_with_limit(anchor_ms: u64, expires_at: u64, limit_ms: u64) -> Option<Self> {
+        (anchor_ms > 0
+            && anchor_ms <= MAX_TIMESTAMP
+            && expires_at > anchor_ms
+            && expires_at <= MAX_TIMESTAMP)
+            .then_some(Self {
+                anchor_ms,
+                expires_at,
+                limit_ms: limit_ms.min(MAX_OFFLINE_GRACE_MS),
+            })
+    }
+
+    fn with_limit(mut self, limit_ms: u64) -> Self {
+        self.limit_ms = limit_ms.min(MAX_OFFLINE_GRACE_MS);
+        self
+    }
+
+    fn deadline_ms(&self) -> u64 {
+        self.anchor_ms
+            .saturating_add(self.limit_ms)
+            .min(self.expires_at)
+    }
+
+    /// Anti-rollback: a wall clock set earlier than the last confirmed server
+    /// moment is pinned to the anchor, so winding the clock back never extends
+    /// the window. Winding it forward runs into the expiry bound.
+    fn covers(&self, wall_ms: u64) -> bool {
+        wall_ms.max(self.anchor_ms) < self.deadline_ms()
+    }
+}
+
 struct State {
     static_free: bool,
     last: LicenseState,
     stored: Option<StoredGrant>,
     lease: Option<Lease>,
+    grace: Option<Grace>,
 }
 
 impl State {
-    fn allowed(&self, now: Instant) -> bool {
-        self.static_free
-            || ((self.last == LicenseState::OpenPreview || self.last == LicenseState::Active)
-                && self.lease.is_some_and(|lease| lease.permits(now)))
+    fn lease_window(&self, now: Instant) -> bool {
+        matches!(self.last, LicenseState::OpenPreview | LicenseState::Active)
+            && self.lease.is_some_and(|lease| lease.permits(now))
     }
 
-    fn view(&self, now: Instant) -> LicenseStatus {
-        let active = self.allowed(now);
+    /// Only a server-confirmed paid license earns offline grace. Revoked, expired
+    /// and activation-required states fail closed; the free toggle earns nothing.
+    fn grace_window(&self, wall_ms: u64) -> bool {
+        matches!(self.last, LicenseState::Active | LicenseState::Unavailable)
+            && self.grace.is_some_and(|grace| grace.covers(wall_ms))
+    }
+
+    fn allowed(&self, now: Instant, wall_ms: u64) -> bool {
+        self.static_free || self.lease_window(now) || self.grace_window(wall_ms)
+    }
+
+    fn view(&self, now: Instant, wall_ms: u64) -> LicenseStatus {
+        let leased = self.lease_window(now);
+        let graced = self.grace_window(wall_ms);
+        let active = self.static_free || leased || graced;
         let expired = !self.static_free
             && self.last != LicenseState::OpenPreview
             && self.lease.is_some_and(|lease| now >= lease.expires);
@@ -230,6 +310,26 @@ impl State {
             self.last
         };
         let show_grant = state != LicenseState::OpenPreview;
+        let effective_wall = match self.grace {
+            Some(grace) => wall_ms.max(grace.anchor_ms),
+            None => wall_ms,
+        };
+        let remaining_ms = if leased {
+            self.lease
+                .map(|lease| lease.expires.saturating_duration_since(now).as_millis())
+                .unwrap_or(0)
+        } else if graced {
+            u128::from(
+                self.grace
+                    .map(|grace| grace.deadline_ms())
+                    .unwrap_or(0)
+                    .saturating_sub(effective_wall),
+            )
+        } else {
+            self.lease
+                .map(|lease| lease.expires.saturating_duration_since(now).as_millis())
+                .unwrap_or(0)
+        };
         LicenseStatus {
             state,
             license_id: show_grant
@@ -240,17 +340,19 @@ impl State {
                 .flatten(),
             valid_until: self
                 .lease
-                .filter(|lease| active && lease.permits(now))
+                .filter(|_| leased)
                 .map(|lease| lease.valid_until),
             remaining_days: show_grant
                 .then(|| {
-                    self.lease.map(|lease| {
-                        u64::try_from(lease.expires.saturating_duration_since(now).as_millis())
-                            .unwrap_or(0)
-                            .div_ceil(MILLIS_PER_DAY)
-                    })
-                })
-                .flatten(),
+                    u64::try_from(remaining_ms)
+                        .unwrap_or(0)
+                        .div_ceil(MILLIS_PER_DAY)
+                }),
+            offline_until: if graced && !leased {
+                self.grace.map(|grace| grace.deadline_ms())
+            } else {
+                None
+            },
         }
     }
 
@@ -259,6 +361,7 @@ impl State {
         mode: Result<ModeResponse, RemoteFailure>,
         started: Instant,
         now: Instant,
+        wall_ms: u64,
     ) -> Option<(String, String)> {
         match mode {
             Ok(mode) if !mode.activation_required => {
@@ -267,7 +370,7 @@ impl State {
                         self.lease = Some(lease);
                         self.last = LicenseState::OpenPreview;
                     }
-                    None => self.unavailable(now),
+                    None => self.unavailable(now, wall_ms),
                 }
                 None
             }
@@ -288,7 +391,7 @@ impl State {
                     .map(|stored| (stored.license_id.clone(), stored.license_token.clone()))
             }
             Err(_) => {
-                self.unavailable(now);
+                self.unavailable(now, wall_ms);
                 None
             }
         }
@@ -298,10 +401,11 @@ impl State {
         // Retain the server time observation for display and the token for manual extension;
         // the active permission is immediately invalidated by the state transition.
         self.last = LicenseState::Revoked;
+        self.grace = None;
     }
 
-    fn unavailable(&mut self, now: Instant) {
-        if !self.allowed(now) && self.last != LicenseState::Revoked {
+    fn unavailable(&mut self, now: Instant, wall_ms: u64) {
+        if !self.allowed(now, wall_ms) && self.last != LicenseState::Revoked {
             self.last = LicenseState::Unavailable;
         }
     }
@@ -524,6 +628,14 @@ impl Vault {
     }
 }
 
+fn wall_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 fn unavailable() -> ApiError {
     ApiError {
         code: "license-unavailable",
@@ -546,6 +658,9 @@ pub struct License {
     endpoint: Option<Endpoint>,
     device_id: String,
     vault: Option<Vault>,
+    telemetry: AtomicBool,
+    grace_hours: AtomicU64,
+    persisted_anchor: AtomicU64,
     state: Mutex<State>,
     serial: tokio::sync::Mutex<()>,
 }
@@ -571,11 +686,15 @@ impl License {
                 endpoint: None,
                 device_id: String::new(),
                 vault: None,
+                telemetry: AtomicBool::new(true),
+                grace_hours: AtomicU64::new(72),
+                persisted_anchor: AtomicU64::new(0),
                 state: Mutex::new(State {
                     static_free: true,
                     last: LicenseState::OpenPreview,
                     stored: None,
                     lease: None,
+                    grace: None,
                 }),
                 serial: tokio::sync::Mutex::new(()),
             };
@@ -593,41 +712,131 @@ impl License {
             .as_ref()
             .filter(|_| device(&device_id))
             .and_then(|_| Vault::open(base));
-        let (last, stored) = match (&endpoint, &vault) {
+        let (last, stored, grace) = match (&endpoint, &vault) {
             (Some(endpoint), Some(vault)) => match vault.load() {
                 Ok(Some(stored))
-                    if stored.version == 1
+                    if (1..=2).contains(&stored.version)
                         && stored.device_id == device_id
                         && same_license_service(&stored.origin, endpoint.origin.as_str())
                         && license_id(&stored.license_id)
                         && token(&stored.license_token) =>
                 {
-                    (LicenseState::Unavailable, Some(stored))
+                    (
+                        LicenseState::Unavailable,
+                        Some(stored.clone()),
+                        Grace::new(stored.last_seen, stored.expires_at),
+                    )
                 }
-                Ok(_) => (LicenseState::Unavailable, None),
-                Err(_) => (LicenseState::Unavailable, None),
+                Ok(_) => (LicenseState::Unavailable, None, None),
+                Err(_) => (LicenseState::Unavailable, None, None),
             },
-            (Some(_), None) => (LicenseState::Unavailable, None),
-            (None, _) => (LicenseState::Unconfigured, None),
+            (Some(_), None) => (LicenseState::Unavailable, None, None),
+            (None, _) => (LicenseState::Unconfigured, None, None),
         };
+        let persisted_anchor = stored
+            .as_ref()
+            .map(|stored| stored.last_seen)
+            .unwrap_or(0);
         Self {
             endpoint,
             device_id,
             vault,
+            telemetry: AtomicBool::new(true),
+            grace_hours: AtomicU64::new(72),
+            persisted_anchor: AtomicU64::new(persisted_anchor),
             state: Mutex::new(State {
                 static_free: false,
                 last,
                 stored,
                 lease: None,
+                grace,
             }),
             serial: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// Durable opt-out for anonymous telemetry. Loaded from the encrypted local
+    /// store at startup and written through the same store when the user changes
+    /// it; both send paths check it first so nothing is sent while opted out.
+    pub fn telemetry_enabled(&self) -> bool {
+        self.telemetry.load(Ordering::Acquire)
+    }
+
+    pub fn set_telemetry_enabled(&self, enabled: bool) {
+        self.telemetry.store(enabled, Ordering::Release);
+    }
+
+    fn grace_limit_ms(&self) -> u64 {
+        self.grace_hours
+            .load(Ordering::Acquire)
+            .min(72)
+            .saturating_mul(MILLIS_PER_HOUR)
+    }
+
+    /// Update the bounded offline grace window (0 disables, otherwise 24–72h).
+    /// Existing stored anchors keep their timestamp; only the cap changes.
+    pub fn set_offline_grace_hours(&self, hours: u64) {
+        let hours = hours.min(72);
+        self.grace_hours.store(hours, Ordering::Release);
+        if let Ok(mut state) = self.state.lock()
+            && let Some(grace) = state.grace
+        {
+            state.grace = Some(grace.with_limit(hours.saturating_mul(MILLIS_PER_HOUR)));
+        }
+    }
+
+    /// Refresh the DPAPI-persisted anti-rollback anchor after a confirmed Active
+    /// grant. Throttled: an hourly anchor only shortens grace by an hour.
+    fn persist_anchor(&self, stored: &StoredGrant, server_time: u64, expires_at: u64) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        let previous = self.persisted_anchor.load(Ordering::Acquire);
+        if server_time < previous.saturating_add(ANCHOR_PERSIST_INTERVAL_MS) {
+            return;
+        }
+        let mut record = stored.clone();
+        record.version = 2;
+        record.last_seen = server_time;
+        record.expires_at = expires_at;
+        if vault.save(&record).is_ok()
+            && let Ok(mut state) = self.state.lock()
+        {
+            state.stored = Some(record);
+            self.persisted_anchor.store(server_time, Ordering::Release);
+        }
+    }
+
+    /// A valid typed denial clears the persisted anchor so a later offline start
+    /// cannot resurrect grace for a revoked license.
+    fn clear_anchor(&self) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        let Some(mut record) = (match self.state.lock() {
+            Ok(state) => state.stored.clone(),
+            Err(_) => None,
+        }) else {
+            return;
+        };
+        if record.last_seen == 0 && record.expires_at == 0 {
+            return;
+        }
+        record.version = 2;
+        record.last_seen = 0;
+        record.expires_at = 0;
+        if vault.save(&record).is_ok() {
+            self.persisted_anchor.store(0, Ordering::Release);
+            if let Ok(mut state) = self.state.lock() {
+                state.stored = Some(record);
+            }
         }
     }
 
     pub fn allowed(&self) -> bool {
         self.state
             .lock()
-            .is_ok_and(|state| state.allowed(Instant::now()))
+            .is_ok_and(|state| state.allowed(Instant::now(), wall_now_ms()))
     }
 
     pub fn status(&self) -> LicenseStatus {
@@ -638,10 +847,11 @@ impl License {
                     last: LicenseState::Unavailable,
                     stored: None,
                     lease: None,
+                    grace: None,
                 }
-                .view(Instant::now())
+                .view(Instant::now(), wall_now_ms())
             },
-            |state| state.view(Instant::now()),
+            |state| state.view(Instant::now(), wall_now_ms()),
         )
     }
 
@@ -682,7 +892,9 @@ impl License {
         let lease = Lease::new(&grant, &grant.license_id, started, Instant::now())
             .ok_or_else(unavailable)?;
         let stored = StoredGrant {
-            version: 1,
+            version: 2,
+            last_seen: grant.server_time,
+            expires_at: grant.expires_at,
             origin: endpoint.origin.as_str().into(),
             device_id: self.device_id.clone(),
             license_id: grant.license_id,
@@ -690,14 +902,21 @@ impl License {
         };
         vault.save(&stored).map_err(|()| unavailable())?;
         let mut state = self.state.lock().map_err(|_| unavailable())?;
-        state.stored = Some(stored);
+        state.stored = Some(stored.clone());
         state.lease = Some(lease);
         state.last = LicenseState::Active;
-        Ok(state.view(Instant::now()))
+        state.grace = Grace::new_with_limit(
+            grant.server_time,
+            grant.expires_at,
+            self.grace_limit_ms(),
+        );
+        self.persisted_anchor.store(grant.server_time, Ordering::Release);
+        Ok(state.view(Instant::now(), wall_now_ms()))
     }
 
     /// Valid typed denial revokes a lease immediately. Connectivity and protocol errors
-    /// do not mint, renew or revoke a still-current lease. Restart always needs a check.
+    /// do not mint, renew or revoke a still-current lease. Restart always needs a check,
+    /// except for the bounded offline grace anchored to the last confirmed grant.
     pub async fn refresh(&self) -> LicenseStatus {
         let Some(endpoint) = &self.endpoint else {
             return self.status();
@@ -709,9 +928,9 @@ impl License {
         let stored = match self.state.lock() {
             Ok(mut state) => {
                 let now = Instant::now();
-                let next = state.apply_mode(mode, started, now);
+                let next = state.apply_mode(mode, started, now, wall_now_ms());
                 let Some(pair) = next else {
-                    return state.view(now);
+                    return state.view(now, wall_now_ms());
                 };
                 pair
             }
@@ -728,26 +947,51 @@ impl License {
                 },
             )
             .await;
-        if let Ok(mut state) = self.state.lock() {
+        let mut anchor = None;
+        let mut revoke = false;
+        let view = if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
             match response {
                 Ok(grant) => match Lease::new(&grant, &id, started, now) {
                     Some(lease) => {
                         state.lease = Some(lease);
                         state.last = LicenseState::Active;
+                        state.grace = Grace::new_with_limit(
+                            grant.server_time,
+                            grant.expires_at,
+                            self.grace_limit_ms(),
+                        );
+                        if let Some(record) = state.stored.clone() {
+                            anchor = Some((record, grant.server_time, grant.expires_at));
+                        }
                     }
-                    None => state.unavailable(now),
+                    None => state.unavailable(now, wall_now_ms()),
                 },
-                Err(RemoteFailure::Denied) => state.denied(),
-                Err(_) => state.unavailable(now),
+                Err(RemoteFailure::Denied) => {
+                    state.denied();
+                    revoke = true;
+                }
+                Err(_) => state.unavailable(now, wall_now_ms()),
             }
-            return state.view(now);
+            state.view(now, wall_now_ms())
+        } else {
+            return self.status();
+        };
+        // Vault writes happen outside the state lock: DPAPI + SQLite are blocking.
+        if let Some((record, server_time, expires_at)) = anchor {
+            self.persist_anchor(&record, server_time, expires_at);
+        } else if revoke {
+            self.clear_anchor();
         }
-        self.status()
+        view
     }
 
     fn telemetry_license_mode(&self) -> &'static str {
-        match self.state.lock().map(|state| state.view(Instant::now()).state) {
+        match self
+            .state
+            .lock()
+            .map(|state| state.view(Instant::now(), wall_now_ms()).state)
+        {
             Ok(LicenseState::OpenPreview) => "free",
             Ok(LicenseState::Active) => "active",
             _ => "other",
@@ -756,6 +1000,9 @@ impl License {
 
     /// Best-effort anonymous heartbeat. Never blocks Medinet work or sends PHI.
     pub async fn send_heartbeat(&self) {
+        if !self.telemetry_enabled() {
+            return;
+        }
         let Some(endpoint) = &self.endpoint else {
             return;
         };
@@ -775,6 +1022,9 @@ impl License {
 
     /// Best-effort anonymous tool run summary. Contains only enum labels and counts.
     pub async fn send_run_metric(&self, metric: RunMetric) {
+        if !self.telemetry_enabled() {
+            return;
+        }
         let Some(endpoint) = &self.endpoint else {
             return;
         };
@@ -871,18 +1121,21 @@ mod tests {
             last: LicenseState::Active,
             stored: None,
             lease: Some(lease),
+            grace: None,
         };
-        state.unavailable(started + Duration::from_secs(20));
-        assert!(state.allowed(started + Duration::from_secs(30)));
-        assert!(!state.allowed(started + Duration::from_secs(300)));
+        state.unavailable(started + Duration::from_secs(20), SERVER);
+        assert!(state.allowed(started + Duration::from_secs(30), SERVER));
+        assert!(!state.allowed(started + Duration::from_secs(300), SERVER));
         assert_eq!(
-            state.view(started + Duration::from_secs(300)).state,
+            state
+                .view(started + Duration::from_secs(300), SERVER)
+                .state,
             LicenseState::Unavailable
         );
         state.denied();
-        assert!(!state.allowed(started + Duration::from_secs(30)));
-        assert_eq!(state.view(started).state, LicenseState::Revoked);
-        assert_eq!(state.view(lease.expires).state, LicenseState::Expired);
+        assert!(!state.allowed(started + Duration::from_secs(30), SERVER));
+        assert_eq!(state.view(started, SERVER).state, LicenseState::Revoked);
+        assert_eq!(state.view(lease.expires, SERVER).state, LicenseState::Expired);
     }
 
     #[test]
@@ -975,6 +1228,8 @@ mod tests {
             .unwrap()
             .save(&StoredGrant {
                 version: 1,
+                last_seen: 0,
+                expires_at: 0,
                 origin: endpoint.into(),
                 device_id: device.into(),
                 license_id: ID.into(),
@@ -1022,15 +1277,16 @@ mod tests {
             last: LicenseState::Unavailable,
             stored: None,
             lease: None,
+            grace: None,
         };
         // Option (1): offline at startup stays Unavailable and blocked.
         assert!(
             state
-                .apply_mode(Err(RemoteFailure::Unavailable), started, started)
+                .apply_mode(Err(RemoteFailure::Unavailable), started, started, SERVER)
                 .is_none()
         );
-        assert!(!state.allowed(started));
-        assert_eq!(state.view(started).state, LicenseState::Unavailable);
+        assert!(!state.allowed(started, SERVER));
+        assert_eq!(state.view(started, SERVER).state, LicenseState::Unavailable);
 
         // Admin turns activation OFF -> short 5-minute free lease.
         assert!(
@@ -1043,19 +1299,21 @@ mod tests {
                     }),
                     started,
                     started,
+                    SERVER,
                 )
                 .is_none()
         );
-        assert!(state.allowed(started));
-        let free_view = state.view(started);
+        assert!(state.allowed(started, SERVER));
+        let free_view = state.view(started, SERVER);
         assert_eq!(free_view.state, LicenseState::OpenPreview);
         assert!(free_view.license_id.is_none());
         assert!(free_view.expires_at.is_none());
+        assert!(free_view.offline_until.is_none());
 
         // Offline beyond 5 minutes expires the free lease fail-closed.
         let expired = started + Duration::from_millis(MAX_LEASE_MS);
-        assert!(!state.allowed(expired));
-        assert_eq!(state.view(expired).state, LicenseState::Unavailable);
+        assert!(!state.allowed(expired, SERVER));
+        assert_eq!(state.view(expired, SERVER).state, LicenseState::Unavailable);
 
         // Renew free mode, then Admin turns activation ON -> drops free lease immediately.
         assert!(
@@ -1068,10 +1326,11 @@ mod tests {
                     }),
                     expired,
                     expired,
+                    SERVER,
                 )
                 .is_none()
         );
-        assert!(state.allowed(expired));
+        assert!(state.allowed(expired, SERVER));
         assert!(
             state
                 .apply_mode(
@@ -1082,15 +1341,18 @@ mod tests {
                     }),
                     expired,
                     expired,
+                    SERVER,
                 )
                 .is_none()
         );
-        assert!(!state.allowed(expired));
-        assert_eq!(state.view(expired).state, LicenseState::NeedsActivation);
+        assert!(!state.allowed(expired, SERVER));
+        assert_eq!(state.view(expired, SERVER).state, LicenseState::NeedsActivation);
 
         // If a stored grant exists, turning activation ON requests /v1/check without keeping free lease.
         state.stored = Some(StoredGrant {
-            version: 1,
+            version: 2,
+            last_seen: 0,
+            expires_at: 0,
             origin: "https://medcat.maintaindev.id.vn/".into(),
             device_id: "A1234567890_fake_id".into(),
             license_id: ID.into(),
@@ -1106,6 +1368,7 @@ mod tests {
                     }),
                     expired,
                     expired,
+                    SERVER,
                 )
                 .is_none()
         );
@@ -1117,10 +1380,160 @@ mod tests {
             }),
             expired,
             expired,
+            SERVER,
         );
         assert!(check_pair.is_some());
-        assert!(!state.allowed(expired));
-        assert_eq!(state.view(expired).state, LicenseState::Unavailable);
+        assert!(!state.allowed(expired, SERVER));
+        assert_eq!(state.view(expired, SERVER).state, LicenseState::Unavailable);
+    }
+
+    #[test]
+    fn offline_grace_is_bounded_anti_rollback_and_never_outlives_expiry() {
+        let started = Instant::now();
+        let anchor = SERVER;
+        let expiry = SERVER + 30 * MILLIS_PER_DAY;
+        let grace = Grace::new(anchor, expiry).unwrap();
+        let state = State {
+            static_free: false,
+            last: LicenseState::Active,
+            stored: None,
+            lease: Some(Lease::new(&grant(), ID, started, started).unwrap()),
+            grace: Some(grace),
+        };
+        // The 5-minute lease expires; grace keeps the license working offline.
+        let after_lease = started + Duration::from_millis(MAX_LEASE_MS);
+        assert!(!state.lease_window(after_lease));
+        assert!(state.allowed(after_lease, anchor + 10_000));
+        let view = state.view(after_lease, anchor + 10_000);
+        assert_eq!(view.state, LicenseState::Active);
+        assert_eq!(view.offline_until, Some(anchor + MAX_OFFLINE_GRACE_MS));
+
+        // Clock rolled back below the anchor: pinned, no window extension.
+        assert!(state.allowed(after_lease, anchor - 10_000_000));
+        assert!(state.allowed(after_lease, 0));
+
+        // Beyond the grace window fail-closed, still before licence expiry.
+        let late = anchor + MAX_OFFLINE_GRACE_MS;
+        assert!(!state.allowed(after_lease, late));
+        assert_eq!(state.view(after_lease, late).state, LicenseState::Unavailable);
+        assert_eq!(state.view(after_lease, late).offline_until, None);
+
+        // A short licence expiry caps the window below the general limit.
+        let short = Grace::new(anchor, anchor + MILLIS_PER_DAY).unwrap();
+        assert_eq!(short.deadline_ms(), anchor + MILLIS_PER_DAY);
+        assert!(!short.covers(anchor + MILLIS_PER_DAY));
+        assert!(short.covers(anchor + MILLIS_PER_DAY - 1));
+
+        // Invalid anchors never earn grace.
+        assert!(Grace::new(0, expiry).is_none());
+        assert!(Grace::new(anchor, MAX_TIMESTAMP + 1).is_none());
+        assert!(Grace::new(anchor, anchor).is_none());
+    }
+
+    #[test]
+    fn configured_offline_grace_hours_cap_the_window() {
+        let anchor = SERVER;
+        let expiry = SERVER + 30 * MILLIS_PER_DAY;
+        let grace24 = Grace::new_with_limit(anchor, expiry, 24 * MILLIS_PER_HOUR).unwrap();
+        assert_eq!(grace24.deadline_ms(), anchor + 24 * MILLIS_PER_HOUR);
+        assert!(grace24.covers(anchor + 24 * MILLIS_PER_HOUR - 1));
+        assert!(!grace24.covers(anchor + 24 * MILLIS_PER_HOUR));
+        let disabled = Grace::new_with_limit(anchor, expiry, 0).unwrap();
+        assert!(!disabled.covers(anchor));
+        assert!(!disabled.covers(anchor + 1));
+        let capped = Grace::new_with_limit(anchor, expiry, 500 * MILLIS_PER_HOUR).unwrap();
+        assert_eq!(capped.deadline_ms(), anchor + MAX_OFFLINE_GRACE_MS);
+
+        let service = License {
+            endpoint: None,
+            device_id: String::new(),
+            vault: None,
+            telemetry: AtomicBool::new(true),
+            grace_hours: AtomicU64::new(72),
+            persisted_anchor: AtomicU64::new(0),
+            state: Mutex::new(State {
+                static_free: false,
+                last: LicenseState::Active,
+                stored: None,
+                lease: None,
+                grace: Grace::new(anchor, expiry),
+            }),
+            serial: tokio::sync::Mutex::new(()),
+        };
+        service.set_offline_grace_hours(24);
+        let view = service.status();
+        assert_eq!(view.state, LicenseState::Active);
+        assert_eq!(view.offline_until, Some(anchor + 24 * MILLIS_PER_HOUR));
+        service.set_offline_grace_hours(0);
+        let view = service.status();
+        assert_eq!(view.state, LicenseState::Unavailable);
+        assert_eq!(view.offline_until, None);
+    }
+
+    #[test]
+    fn restart_and_revocation_lose_grace_but_a_fresh_check_restores_it() {
+        let started = Instant::now();
+        let anchor = SERVER;
+        let expiry = SERVER + 30 * MILLIS_PER_DAY;
+        // v1 records without an anchor stay blocked across a restart.
+        let legacy = State {
+            static_free: false,
+            last: LicenseState::Unavailable,
+            stored: None,
+            lease: None,
+            grace: None,
+        };
+        assert!(!legacy.allowed(started, anchor + 1_000));
+        // A persisted anchor survives the restart while offline…
+        let resumed = State {
+            static_free: false,
+            last: LicenseState::Unavailable,
+            stored: None,
+            lease: None,
+            grace: Grace::new(anchor, expiry),
+        };
+        assert!(resumed.allowed(started, anchor + 1_000));
+        assert_eq!(resumed.view(started, anchor + 1_000).state, LicenseState::Active);
+        // …but a confirmed denial clears it immediately and durably.
+        let denied = {
+            let mut denied = resumed;
+            denied.denied();
+            denied
+        };
+        assert!(!denied.allowed(started, anchor + 1_000));
+        assert_eq!(denied.view(started, anchor + 1_000).state, LicenseState::Revoked);
+        // Free (OpenPreview) and activation-required states never earn grace.
+        let mut free = denied;
+        free.last = LicenseState::OpenPreview;
+        free.grace = Grace::new(anchor, expiry);
+        assert!(!free.grace_window(anchor + 1_000));
+        free.last = LicenseState::NeedsActivation;
+        assert!(!free.grace_window(anchor + 1_000));
+    }
+
+    #[tokio::test]
+    async fn telemetry_defaults_to_enabled_and_opt_out_gates_both_send_paths() {
+        let base = tempfile::tempdir().unwrap();
+        let service = License::with_origin(base.path(), "A1234567890_fake_id".into(), None);
+        assert!(service.telemetry_enabled());
+        service.set_telemetry_enabled(false);
+        assert!(!service.telemetry_enabled());
+        service.set_telemetry_enabled(true);
+        assert!(service.telemetry_enabled());
+        // Without an endpoint both send paths are no-ops; with opt-out they must
+        // return before touching any network state at all.
+        let free = License::new(base.path(), || String::new());
+        free.set_telemetry_enabled(false);
+        free.send_heartbeat().await;
+        free.send_run_metric(RunMetric {
+            tool: "cls",
+            outcome: "finished",
+            total: 1,
+            done: 1,
+            failed: 0,
+            skipped: 0,
+        })
+        .await;
     }
 
     #[test]

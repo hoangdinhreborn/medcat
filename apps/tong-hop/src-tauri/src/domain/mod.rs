@@ -9,6 +9,9 @@ mod tests;
 
 use crate::medinet::{ApiError, ApiResult, Medinet};
 use adapter::Search;
+#[cfg(any(feature = "desktop", test))]
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+pub(crate) use adapter::intake_existing;
 use chrono::NaiveDate;
 pub(crate) use import::suggestion_label;
 use import::{ExamRow, date, exams, identities, lab_wire, norm, today};

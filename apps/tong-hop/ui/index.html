@@ -26,6 +26,7 @@
         <div class="account" id="account" hidden>
           <div class="account-meta"><span class="account-name" id="account-name"></span><span class="session-clock" id="session-clock" aria-live="off"></span></div>
           <button type="button" class="btn btn--ghost btn--icon" id="history-toggle" aria-controls="history-view" aria-expanded="false" title="Lịch sử chạy" aria-label="Lịch sử chạy"><svg class="icon" aria-hidden="true"><use href="#icon-history"/></svg></button>
+          <button type="button" class="btn btn--ghost btn--icon" id="data-open" aria-haspopup="dialog" aria-controls="data-dialog" title="Trung tâm dữ liệu" aria-label="Trung tâm dữ liệu"><svg class="icon" aria-hidden="true"><use href="#icon-database"/></svg></button>
           <button type="button" class="btn btn--ghost btn--icon" id="signout" title="Đăng xuất" aria-label="Đăng xuất"><svg class="icon" aria-hidden="true"><use href="#icon-log-out"/></svg></button>
         </div>
       </div>
@@ -39,6 +40,7 @@
         <button type="button" class="tab" role="tab" id="tab-intake" aria-selected="false" aria-controls="intake-view" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-file-plus-2"/></svg><span>Tạo phiếu</span></button>
       </div>
     </nav>
+    <p class="notice offline-banner" id="offline-banner" role="status" hidden></p>
   </header>
   <main id="main" aria-busy="true">
     <div class="page" id="login-view">
@@ -179,7 +181,12 @@
       <div class="workbench" id="history-run-panels">
         <section class="panel history-runs" aria-labelledby="history-list-title" aria-busy="false" id="history-runs">
           <div class="section-title"><h2 id="history-list-title">Các lô đã lưu</h2><button type="button" class="btn btn--ghost btn--compact" id="history-refresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="btn-label">Làm mới</span></button></div>
-          <label class="field"><span>Tìm theo tệp hoặc công cụ</span><span class="search-control"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" class="input" id="history-search" placeholder="Tên tệp, công cụ" autocomplete="off"></span></label>
+          <label class="field"><span>Tìm theo tệp hoặc mã lô</span><span class="search-control"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" class="input" id="history-search" placeholder="Tên tệp hoặc mã lô" autocomplete="off"></span></label>
+          <div class="history-filters">
+            <label class="field"><span>Công cụ</span><select class="input" id="history-tool"><option value="">Tất cả công cụ</option><option value="lookup">Tra cứu hồ sơ</option><option value="conclusion">Cập nhật kết luận</option><option value="cls">Cập nhật cận lâm sàng</option><option value="workplace">Cập nhật hành chính</option></select></label>
+            <label class="field"><span>Trạng thái lô</span><select class="input" id="history-phase"><option value="">Tất cả trạng thái</option><option value="paused">Có thể tiếp tục / tạm dừng</option><option value="finished">Đã xử lý xong</option><option value="failed">Chưa hoàn tất</option><option value="preparing">Đang đối chiếu</option><option value="running">Đang ghi</option><option value="discarded">Đã bỏ bản lưu</option></select></label>
+          </div>
+          <div class="actions history-bulk-actions" id="history-bulk-actions" hidden><button type="button" class="btn btn--ghost btn--risk btn--compact" id="history-bulk-delete"><svg class="icon" aria-hidden="true"><use href="#icon-trash-2"/></svg><span class="btn-label">Xóa mục đã chọn</span></button></div>
           <p class="muted" role="status" id="history-list-state">Chưa có lịch sử.</p>
           <ul class="history-list" id="history-list"></ul>
           <div class="pagination history-run-pages" id="history-list-pagination" hidden><p class="muted" id="history-list-count" aria-live="polite"></p><div class="actions"><button type="button" class="btn btn--outline btn--icon" id="history-list-prev" aria-label="Trang trước" title="Trang trước"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-left"/></svg></button><button type="button" class="btn btn--outline btn--icon" id="history-list-next" aria-label="Trang sau" title="Trang sau"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button></div></div>
@@ -207,7 +214,7 @@
       </section>
     </div>
     <section class="page" id="intake-view" role="tabpanel" aria-labelledby="tab-intake" hidden>
-      <div class="page-heading"><div><h1>Tạo phiếu khám</h1><p class="lede">Nhập danh sách người khám từ Excel hoặc CSV. Chỉ kiểm tra và xuất bản nháp, chưa ghi lên Medinet.</p></div><p class="mode-tag">Bản nháp</p></div>
+      <div class="page-heading"><div><h1>Tạo phiếu khám</h1><p class="lede">Nhập danh sách từ Excel/CSV hoặc điền một phiếu trực tiếp. Kiểm tra cục bộ trước, rồi gửi thử lên Medinet.</p></div><p class="mode-tag">Gửi thử</p></div>
       <div class="workbench" id="intake-body" aria-busy="false">
         <section class="panel stack" aria-labelledby="intake-file-title">
           <h2 id="intake-file-title">Danh sách người khám</h2>
@@ -219,12 +226,15 @@
           <p class="muted" id="intake-file">Chưa chọn tệp.</p>
           <button type="button" class="btn btn--ghost" id="intake-clear" hidden><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg><span class="btn-label">Bỏ tệp</span></button>
           <p class="notice" role="alert" id="intake-error" hidden></p>
+          <div class="actions">
+            <button type="button" class="btn btn--outline" id="intake-manual-open" aria-haspopup="dialog" aria-controls="intake-manual-dialog"><svg class="icon" aria-hidden="true"><use href="#icon-file-plus-2"/></svg><span class="btn-label">Nhập một phiếu</span></button>
+          </div>
         </section>
         <section class="panel results-panel" aria-labelledby="intake-results-title">
           <h2 id="intake-results-title">Kết quả kiểm tra</h2>
           <p class="muted" id="intake-status" role="status">Chưa có dữ liệu để kiểm tra.</p>
           <div class="stack" id="intake-results" hidden>
-            <table class="results-table intake-table" id="intake-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Họ tên / CCCD</th><th scope="col">Ngày khám</th><th scope="col">Tỉnh / Xã</th></tr></thead><tbody id="intake-rows"></tbody></table>
+            <table class="results-table intake-table" id="intake-table" hidden><thead><tr><th scope="col">Dòng</th><th scope="col">Họ tên / CCCD</th><th scope="col">Ngày khám</th><th scope="col">Tỉnh / Xã</th><th scope="col">Gửi thử</th></tr></thead><tbody id="intake-rows"></tbody></table>
             <ul id="intake-issues" class="preflight-issues" hidden></ul>
             <p class="muted" id="intake-truncated" hidden>Chỉ hiển thị các dòng đầu. Xem báo cáo để kiểm tra thêm.</p>
             <div class="actions">
@@ -232,15 +242,16 @@
               <button type="button" class="btn btn--outline" id="intake-xlsx"><svg class="icon" aria-hidden="true"><use href="#icon-file-spreadsheet"/></svg><span class="btn-label">Excel</span></button>
               <button type="button" class="btn btn--outline" id="intake-csv"><svg class="icon" aria-hidden="true"><use href="#icon-table-2"/></svg><span class="btn-label">CSV</span></button>
             </div>
-            <p class="muted" id="license-intake-hint" hidden>Cần giấy phép còn hiệu lực để đối chiếu xã/phường. Bạn vẫn có thể kiểm tra và xuất bản nháp cục bộ.</p>
-            <p class="muted">Kiểm tra trùng trong tệp, chưa xác nhận trên Medinet. Đối chiếu xã/phường không gửi thông tin người khám. Tệp xuất không được mã hóa.</p>
+            <p class="notice" role="status" id="intake-trial-result" hidden></p>
+            <p class="muted" id="license-intake-hint" hidden>Cần giấy phép còn hiệu lực để đối chiếu xã/phường và gửi thử phiếu. Bạn vẫn có thể kiểm tra và xuất bản nháp cục bộ.</p>
+            <p class="muted">Kiểm tra trùng trong tệp, chưa xác nhận trên Medinet. Đối chiếu xã/phường không gửi thông tin người khám. Gửi thử chỉ tạo một phiếu cho dòng đã chọn; mỗi dòng chỉ gửi một lần và không tự động gửi lại. Tệp xuất không được mã hóa.</p>
           </div>
         </section>
       </div>
     </section>
   </main>
   <dialog id="license-dialog" class="modal-panel" aria-labelledby="license-title">
-    <h2 id="license-title">Giấy phép MedCat</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="license-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="license-title">Giấy phép MedCat</h2></div>
     <div class="modal-panel__body stack">
       <p id="license-state" role="status">Đang kiểm tra giấy phép…</p>
       <p class="muted" id="license-help">Bản dùng thử có hiệu lực 14 ngày kể từ lần kích hoạt đầu tiên.</p>
@@ -256,11 +267,10 @@
     <div class="modal-footer--safety">
       <button type="button" class="btn btn--ghost" id="license-contact"><svg class="icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span class="btn-label">Liên hệ tác giả</span></button>
       <button type="button" class="btn btn--outline" id="license-refresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="btn-label">Kiểm tra lại</span></button>
-      <button type="button" class="btn btn--ghost btn--icon" id="license-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button>
     </div>
   </dialog>
   <dialog id="update-dialog" class="modal-panel" aria-labelledby="update-title">
-    <h2 id="update-title">Có gì mới</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="update-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="update-title">Có gì mới</h2></div>
     <div class="modal-panel__body stack" id="update-body" aria-busy="false">
       <p class="muted" id="update-status" role="status">Chưa kiểm tra bản cập nhật.</p>
       <p class="muted" id="update-installed" hidden></p>
@@ -269,10 +279,10 @@
       <p class="muted" id="update-install-hint" hidden>App sẽ xác minh chữ ký, cài bản mới và mở lại. Hãy đợi các lô đang chạy hoàn tất hoặc dừng và lưu tiến độ trước khi cập nhật.</p>
       <progress id="update-progress" aria-label="Tiến độ tải bản cập nhật" hidden></progress>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="update-retry"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="btn-label">Kiểm tra cập nhật</span></button><button type="button" class="btn btn--outline" id="update-release" hidden><svg class="icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span class="btn-label">Mở trang tải</span></button><button type="button" class="btn btn--ghost" id="update-install" hidden><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg><span class="btn-label">Cập nhật ngay</span></button><button type="button" class="btn btn--filled btn--icon" id="update-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="update-retry"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="btn-label">Kiểm tra cập nhật</span></button><button type="button" class="btn btn--outline" id="update-release" hidden><svg class="icon" aria-hidden="true"><use href="#icon-external-link"/></svg><span class="btn-label">Mở trang tải</span></button><button type="button" class="btn btn--ghost" id="update-install" hidden><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg><span class="btn-label">Cập nhật ngay</span></button></div>
   </dialog>
   <dialog id="preflight-dialog" class="modal-panel" aria-labelledby="preflight-title">
-    <h2 id="preflight-title">Kiểm tra dữ liệu</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="preflight-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="preflight-title">Kiểm tra dữ liệu</h2></div>
     <div class="modal-panel__body stack">
       <p id="preflight-summary" role="status"></p>
       <div id="preflight-issue-region" class="preflight-issue-region" role="region" aria-label="Chi tiết kiểm tra dữ liệu" tabindex="0" hidden>
@@ -285,10 +295,10 @@
       <p id="preflight-more" class="muted" hidden></p>
       <p class="muted">Phần kiểm tra này chạy trên máy bạn, chưa truy vấn hay ghi vào Medinet.</p>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="preflight-continue" hidden><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg><span class="btn-label">Tiếp tục đối chiếu</span></button><button type="button" class="btn btn--filled btn--icon" id="preflight-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="preflight-continue" hidden><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg><span class="btn-label">Tiếp tục đối chiếu</span></button></div>
   </dialog>
   <dialog id="lookup-details-dialog" class="modal-panel lookup-details-panel" aria-labelledby="lookup-details-title" aria-describedby="lookup-details-record lookup-details-hint">
-    <h2 id="lookup-details-title">Chi tiết dữ liệu tra cứu</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="lookup-details-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="lookup-details-title">Chi tiết dữ liệu tra cứu</h2></div>
     <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Dữ liệu của dòng tra cứu" tabindex="0">
       <p id="lookup-details-record"></p>
       <p class="muted" id="lookup-details-hint">Tên cột giữ nguyên theo Medinet. Ô trống nghĩa là Medinet không trả giá trị.</p>
@@ -301,10 +311,9 @@
         </table>
       </div>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="lookup-details-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="admin-details-dialog" class="modal-panel lookup-details-panel" aria-labelledby="admin-details-title" aria-describedby="admin-details-record admin-details-hint">
-    <h2 id="admin-details-title">Thông tin hành chính</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="admin-details-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="admin-details-title">Thông tin hành chính</h2></div>
     <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Thông tin hành chính của phiếu" tabindex="0">
       <p id="admin-details-record"></p>
       <p class="muted" id="admin-details-hint">Chỉ đọc từ phiếu đã chọn, không thay đổi Medinet. Bản đối chiếu được lưu trên máy sau khi đọc thành công.</p>
@@ -315,10 +324,9 @@
         </table>
       </div>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="admin-details-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="snapshot-dialog" class="modal-panel lookup-details-panel" aria-labelledby="snapshot-title" aria-describedby="snapshot-record snapshot-hint">
-    <h2 id="snapshot-title">Bản đối chiếu hành chính đã lưu</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="snapshot-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="snapshot-title">Bản đối chiếu hành chính đã lưu</h2></div>
     <div class="modal-panel__body stack lookup-details-body" role="region" aria-label="Thông tin của bản lưu" tabindex="0">
       <p id="snapshot-record"></p>
       <p id="snapshot-meta" class="muted"></p>
@@ -328,28 +336,26 @@
         <table class="results-table lookup-details-table" id="snapshot-table" hidden><thead><tr><th scope="col">Trường</th><th scope="col">Giá trị tại lúc lưu</th></tr></thead></table>
       </div>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="snapshot-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="snapshot-delete-dialog" class="modal-panel" aria-labelledby="snapshot-delete-title" aria-describedby="snapshot-delete-copy">
-    <h2 id="snapshot-delete-title">Xóa bản đối chiếu đã lưu?</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="snapshot-delete-cancel" autofocus aria-label="Hủy" title="Hủy"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="snapshot-delete-title">Xóa bản đối chiếu đã lưu?</h2></div>
     <div class="modal-panel__body stack">
       <p id="snapshot-delete-record"></p>
       <p id="snapshot-delete-copy" class="muted">Chỉ xóa bản lưu trên máy này, không xóa phiếu Medinet hoặc thay đổi lô. Không thể hoàn tác.</p>
       <p id="snapshot-delete-error" class="notice" role="alert" hidden></p>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost" id="snapshot-delete-cancel" autofocus><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg><span class="btn-label">Hủy</span></button><button type="button" class="btn btn--ghost btn--risk" id="snapshot-delete-confirm"><svg class="icon" aria-hidden="true"><use href="#icon-trash-2"/></svg><span class="btn-label">Xóa bản lưu</span></button></div>
+    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost btn--risk" id="snapshot-delete-confirm"><svg class="icon" aria-hidden="true"><use href="#icon-trash-2"/></svg><span class="btn-label">Xóa bản lưu</span></button></div>
   </dialog>
   <dialog id="compare-dialog" class="modal-panel compare-panel" aria-labelledby="compare-title">
-    <h2 id="compare-title">Trước và sau khi ghi</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="compare-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="compare-title">Trước và sau khi ghi</h2></div>
     <div class="modal-panel__body stack">
       <p id="compare-target"></p>
       <p class="muted">Giá trị hiện tại lấy từ lần xem trước, không phải dữ liệu theo thời gian thực. Nếu chưa xác minh được, hãy kiểm tra trực tiếp phiếu trên Medinet.</p>
       <table class="results-table compare-table"><thead><tr><th scope="col">Trường</th><th scope="col">Hiện tại</th><th scope="col">Dự kiến ghi</th></tr></thead><tbody id="compare-rows"></tbody></table>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="compare-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="export-dialog" class="modal-panel" aria-labelledby="export-title" aria-describedby="export-copy">
-    <h2 id="export-title">Xuất tệp</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="export-close" autofocus aria-label="Hủy" title="Hủy"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="export-title">Xuất tệp</h2></div>
     <div class="modal-panel__body stack">
       <p id="export-copy" class="muted">Xuất toàn bộ lô, không áp dụng bộ lọc đang xem. Tệp xuất không được mã hóa; chỉ lưu ở nơi được đơn vị cho phép.</p>
       <div class="actions">
@@ -362,20 +368,80 @@
         <p class="muted">Chỉ gồm những dòng xác định chưa ghi và có thể tách an toàn. Khi mở CSV bằng Excel, nhập cột CCCD dưới dạng văn bản để giữ số 0 đầu.</p>
       </div>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--ghost btn--icon" id="export-close" autofocus aria-label="Hủy" title="Hủy"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="coffee-dialog" class="modal-panel" aria-labelledby="coffee-title">
-    <h2 id="coffee-title">Buy me a coffee</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="coffee-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="coffee-title">Buy me a coffee</h2></div>
     <div class="modal-panel__body coffee-body">
       <p class="muted">Nếu thấy ứng dụng hữu ích, bạn có thể mời tác giả <strong>hoangdinhreborn</strong> một ly cà phê. Hoàn toàn tự nguyện.</p>
       <img class="coffee-qr" src="./vietqr-mbbank.svg" width="240" height="240" alt="Mã VietQR chuyển khoản MBBank, số tài khoản 0329997881">
       <p class="coffee-account"><strong>MBBank · 0329997881</strong></p>
       <p class="muted">Quét bằng ứng dụng ngân hàng. Kiểm tra người nhận và tự chọn số tiền trước khi xác nhận.</p>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="coffee-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
+  </dialog>
+  <dialog id="data-dialog" class="modal-panel" aria-labelledby="data-title">
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="data-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><div><p class="eyebrow">Máy và tài khoản</p><h2 id="data-title">Trung tâm dữ liệu</h2></div></div>
+    <div class="modal-body stack">
+      <section class="panel"><p class="muted">Dung lượng dữ liệu cục bộ</p><dl id="data-stats" class="stack"></dl></section>
+      <label class="check"><input type="checkbox" id="telemetry-enabled"><span>Cho phép gửi telemetry ẩn danh</span></label>
+      <p class="muted">Telemetry chỉ gồm trạng thái ứng dụng, công cụ và số lượng dòng. Không gửi tên, CCCD, nội dung phiếu hoặc dữ liệu hồ sơ.</p>
+      <label class="field"><span>Ân hạn giấy phép khi ngoại tuyến</span><select class="input" id="offline-grace"><option value="0">Tắt ân hạn ngoại tuyến</option><option value="24">24 giờ</option><option value="36">36 giờ</option><option value="48">48 giờ</option><option value="72">72 giờ</option></select></label>
+      <p class="muted">Khi mất kết nối, app chỉ cho phép xem và ghi trong thời hạn ân hạn kể từ lần xác minh giấy phép gần nhất. Chọn 0 để tắt.</p>
+      <label class="check"><input type="checkbox" id="purge-on-logout"><span>Xóa lịch sử và bản lưu của tài khoản khi đăng xuất</span></label>
+      <p class="muted">Tùy chọn này áp dụng cho tài khoản Medinet hiện tại. Dữ liệu trên Medinet không bị ảnh hưởng.</p>
+      <label class="field"><span>Giữ lịch sử (ngày; 0 = không tự xóa)</span><input type="number" class="input" id="retention-days" min="0" max="3650" step="1" inputmode="numeric"></label>
+      <div class="row-actions"><button type="button" class="btn btn--ghost" id="data-save-retention">Áp dụng lưu trữ</button><button type="button" class="btn btn--ghost" id="data-backup">Sao lưu (.medcatbackup)</button><button type="button" class="btn btn--ghost" id="data-restore">Khôi phục</button></div>
+      <p class="muted">Tệp sao lưu chứa dữ liệu đã mã hóa theo tài khoản Windows, không đặt mật khẩu riêng. Bản khôi phục chỉ mở được bằng đúng tài khoản Windows đã tạo bản sao lưu.</p>
+      <section class="panel stack" aria-labelledby="export-log-title"><p class="muted" id="export-log-title">Lịch sử xuất tệp gần đây</p><ul id="export-log-list" class="history-list"></ul><p class="muted" id="export-log-empty" hidden>Chưa có tệp xuất nào.</p></section>
+      <div class="row-actions"><button type="button" class="btn btn--risk" id="data-purge-history">Xóa lịch sử</button><button type="button" class="btn btn--risk" id="data-purge-snapshots">Xóa bản lưu</button><button type="button" class="btn btn--risk" id="data-purge-all">Xóa toàn bộ dữ liệu tài khoản</button></div>
+      <p class="notice" id="data-alert" role="status" hidden></p>
+    </div>
+  </dialog>
+  <dialog id="intake-manual-dialog" class="modal-panel intake-manual-panel" aria-labelledby="intake-manual-title">
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="intake-manual-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="intake-manual-title">Nhập một phiếu</h2></div>
+    <p class="muted">Điền trực tiếp các trường bắt buộc của mẫu mauphieudk, không cần tệp Excel.</p>
+    <form class="stack" id="intake-manual-form" autocomplete="off" novalidate>
+      <div class="intake-grid">
+        <label class="field"><span>CCCD</span><input class="input" id="manual-cccd" inputmode="numeric" maxlength="12" placeholder="12 chữ số" aria-describedby="manual-cccd-error" required><span class="field-error" id="manual-cccd-error" hidden></span></label>
+        <label class="field"><span>Họ tên</span><input class="input" id="manual-full-name" maxlength="255" aria-describedby="manual-full-name-error" required><span class="field-error" id="manual-full-name-error" hidden></span></label>
+        <div class="field"><label for="manual-birth-date">Ngày sinh</label><div class="date-control">
+          <input type="text" class="input" id="manual-birth-date" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="manual-birth-date-error" required>
+          <input type="date" class="date-native" id="manual-birth-date-calendar" tabindex="-1" aria-hidden="true">
+          <button type="button" class="btn btn--ghost icon-btn-date" id="manual-birth-date-picker" aria-label="Mở lịch Ngày sinh" title="Mở lịch Ngày sinh"><svg class="icon" aria-hidden="true"><use href="#icon-calendar-days"/></svg></button>
+        </div><span class="field-error" id="manual-birth-date-error" hidden></span></div>
+        <label class="field"><span>Giới tính</span><select class="input" id="manual-gender" aria-describedby="manual-gender-error" required></select><span class="field-error" id="manual-gender-error" hidden></span></label>
+        <label class="field"><span>Số điện thoại</span><input class="input" id="manual-phone" inputmode="numeric" maxlength="10" placeholder="10 chữ số" aria-describedby="manual-phone-error" required><span class="field-error" id="manual-phone-error" hidden></span></label>
+        <div class="field"><label for="manual-exam-date">Ngày khám</label><div class="date-control">
+          <input type="text" class="input" id="manual-exam-date" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" aria-describedby="manual-exam-date-error" required>
+          <input type="date" class="date-native" id="manual-exam-date-calendar" tabindex="-1" aria-hidden="true">
+          <button type="button" class="btn btn--ghost icon-btn-date" id="manual-exam-date-picker" aria-label="Mở lịch Ngày khám" title="Mở lịch Ngày khám"><svg class="icon" aria-hidden="true"><use href="#icon-calendar-days"/></svg></button>
+        </div><span class="field-error" id="manual-exam-date-error" hidden></span></div>
+        <label class="field intake-field--wide"><span>Địa chỉ</span><input class="input" id="manual-address" maxlength="255" aria-describedby="manual-address-error" required><span class="field-error" id="manual-address-error" hidden></span></label>
+        <label class="field"><span>Tỉnh/Thành</span><select class="input" id="manual-province" aria-describedby="manual-province-error" required></select><span class="field-error" id="manual-province-error" hidden></span></label>
+        <label class="field"><span>Xã/Phường</span><select class="input" id="manual-ward" aria-describedby="manual-ward-status manual-ward-error" disabled required><option value="">Chọn tỉnh/thành trước</option></select><span class="field-error" id="manual-ward-error" hidden></span></label>
+        <p class="muted intake-field--wide" id="manual-ward-status" role="status" hidden></p>
+        <div class="actions intake-field--wide" id="manual-ward-retry-area" hidden><button type="button" class="btn btn--outline btn--compact" id="manual-ward-retry"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span class="btn-label">Tải lại xã/phường</span></button></div>
+        <label class="field"><span>Đối tượng</span><select class="input" id="manual-subject" aria-describedby="manual-subject-error" required></select><span class="field-error" id="manual-subject-error" hidden></span></label>
+        <label class="field"><span>Địa điểm khám</span><select class="input" id="manual-location" aria-describedby="manual-location-error" required></select><span class="field-error" id="manual-location-error" hidden></span></label>
+        <label class="field"><span>Chi trả</span><select class="input" id="manual-payment" aria-describedby="manual-payment-error" required></select><span class="field-error" id="manual-payment-error" hidden></span></label>
+        <label class="field"><span>Hình thức khám</span><select class="input" id="manual-method" aria-describedby="manual-method-error" required></select><span class="field-error" id="manual-method-error" hidden></span></label>
+        <label class="field"><span>Tình trạng xét nghiệm</span><select class="input" id="manual-lab" aria-describedby="manual-lab-error" required></select><span class="field-error" id="manual-lab-error" hidden></span></label>
+      </div>
+      <p class="notice" role="status" id="manual-result" hidden></p>
+      <div class="actions">
+        <button type="submit" class="btn btn--filled" id="manual-save"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg><span class="btn-label">Gửi tạo phiếu</span></button>
+        <button type="button" class="btn btn--ghost" id="manual-reset">Xóa form</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="intake-trial-dialog" class="modal-panel" aria-labelledby="intake-trial-title" aria-describedby="intake-trial-text">
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="intake-trial-cancel" autofocus aria-label="Hủy" title="Hủy"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="intake-trial-title">Gửi thử tạo phiếu?</h2></div>
+    <div class="modal-panel__body"><p class="muted" id="intake-trial-text"></p></div>
+    <div class="modal-footer--safety">
+      <button type="button" class="btn btn--ghost" id="intake-trial-confirm"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg><span class="btn-label">Gửi thử</span></button>
+    </div>
   </dialog>
   <dialog id="policy-dialog" class="modal-panel" aria-labelledby="policy-title">
-    <h2 id="policy-title">Chính sách sử dụng và bảo vệ dữ liệu</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="policy-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="policy-title">Chính sách sử dụng và bảo vệ dữ liệu</h2></div>
     <div class="modal-panel__body policy-copy">
       <p><strong>Phạm vi:</strong> Chỉ dùng tài khoản được cấp quyền, đúng nhiệm vụ và mục đích của đơn vị. Không tra cứu vì lý do cá nhân, không dùng chung tài khoản, không chia sẻ CCCD, hồ sơ sức khỏe hoặc tệp xuất cho người không có quyền.</p>
       <p><strong>Trước khi ghi:</strong> Đối chiếu đúng người, phiếu và kết quả. Không tự suy diễn ô trống thành kết quả xét nghiệm. Nếu phát hiện sai hồ sơ, mất thiết bị hoặc lộ dữ liệu, dừng thao tác và báo ngay đầu mối phụ trách của đơn vị.</p>
@@ -384,23 +450,21 @@
       <p><strong>Căn cứ tham chiếu:</strong> Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP; Luật Khám bệnh, chữa bệnh số 15/2023/QH15 về bảo mật thông tin người bệnh và hồ sơ bệnh án khi áp dụng.</p>
       <p>Việc tích ô không cấp thêm quyền, không thay cho căn cứ xử lý dữ liệu hoặc sự đồng ý của người bệnh khi pháp luật yêu cầu, và không miễn trách nhiệm vi phạm.</p>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="policy-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="mobile-coming-dialog" class="modal-panel" aria-labelledby="mobile-coming-title">
-    <h2 id="mobile-coming-title">Kết nối điện thoại · Sắp ra mắt</h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="mobile-coming-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="mobile-coming-title">Kết nối điện thoại · Sắp ra mắt</h2></div>
     <div class="modal-panel__body stack">
       <p>Tính năng theo dõi tiến độ lô từ điện thoại đang được hoàn thiện và sẽ ra mắt ở bản cập nhật sắp tới.</p>
       <p class="muted">Hiện tại mọi thao tác đối chiếu, xác nhận ghi và theo dõi tiến độ đều thực hiện trực tiếp trên máy Windows.</p>
     </div>
-    <div class="modal-footer--safety"><button type="button" class="btn btn--filled btn--icon" id="mobile-coming-close" autofocus aria-label="Đóng" title="Đóng"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button></div>
   </dialog>
   <dialog id="safety-dialog" class="modal-panel" aria-labelledby="safety-title" aria-describedby="safety-text">
-    <h2 id="safety-title"></h2>
+    <div class="modal-head"><button type="button" class="btn btn--ghost btn--icon" id="safety-cancel" autofocus aria-label="Hủy" title="Hủy"><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg></button><h2 id="safety-title"></h2></div>
     <div class="modal-panel__body"><p class="muted" id="safety-text"></p></div>
     <div class="modal-footer--safety">
       <button type="button" class="btn btn--ghost" id="safety-confirm"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg><span class="btn-label"></span></button>
-      <button type="button" class="btn btn--filled" id="safety-cancel" autofocus><svg class="icon" aria-hidden="true"><use href="#icon-x"/></svg><span class="btn-label">Hủy</span></button>
     </div>
   </dialog>
+  <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true"><div class="drop-overlay-card"><svg class="icon icon--xl" aria-hidden="true"><use href="#icon-file-plus-2"/></svg><strong>Thả 2–3 tệp Excel hoặc CSV</strong><span>App sẽ tạo hàng đợi nhiều tệp và xem trước trước khi ghi.</span></div></div>
 </body>
 </html>

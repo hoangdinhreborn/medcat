@@ -1,6 +1,6 @@
 [package]
 name = "medinet-tong-hop"
-version = "3.0.23"
+version = "3.0.24"
 description = "Medinet Tổng hợp cho Windows"
 edition = "2024"
 license = "Apache-2.0"
@@ -10,6 +10,8 @@ default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:pdf-writer", "dep:ttf-parser"]
 
 [dependencies]
+aes-gcm = "0.10"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
 base64 = "0.22"
 calamine = { version = "0.35", features = ["dates"] }

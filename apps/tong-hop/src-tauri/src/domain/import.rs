@@ -13,8 +13,8 @@ use std::{
 };
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-const MAX_FILE: usize = 15 * 1024 * 1024;
-pub(super) const MAX_ROWS: usize = 5000;
+const MAX_FILE: usize = 24 * 1024 * 1024;
+pub(super) const MAX_ROWS: usize = 20_000;
 const MAX_COLUMNS: usize = 256;
 const MAX_HEADER: usize = 20;
 const NAMES: &[&str] = &[
@@ -456,7 +456,7 @@ fn read_table_for(
         || upload.bytes.len() > MAX_FILE
     {
         return Err(bad_input(
-            "Chọn file XLSX, XLSM, XLS hoặc CSV (tối đa 15 MB).",
+            "Chọn file XLSX, XLSM, XLS hoặc CSV (tối đa 24 MB).",
         ));
     }
     let malformed = || bad_input("Không đọc được bảng tính hoặc CSV UTF-8.");
@@ -732,7 +732,7 @@ pub(super) fn exam_table(
         });
     }
     if imported.is_empty() || imported.len() > MAX_ROWS {
-        return Err(bad_input("File phải có từ 1 đến 5.000 dòng dữ liệu."));
+        return Err(bad_input("File phải có từ 1 đến 20.000 dòng dữ liệu."));
     }
     Ok(ExamTable {
         header_line: lines[start],
@@ -1088,7 +1088,7 @@ pub(super) fn admin_report(
             },
             None,
             true,
-            "Mỗi lô chỉ được có tối đa 5.000 định danh khác nhau.".into(),
+            "Mỗi lô chỉ được có tối đa 20.000 định danh khác nhau.".into(),
         );
     }
     result.errors = errors;
@@ -1298,7 +1298,7 @@ pub(super) fn identities(list: Option<&str>, file: Option<&Upload>) -> ApiResult
         }
     }
     if found.is_empty() || found.len() > MAX_ROWS {
-        return Err(bad_input("Cần 1–5.000 CCCD/CMND hợp lệ (9–12 chữ số)."));
+        return Err(bad_input("Cần 1–20.000 CCCD/CMND hợp lệ (9–12 chữ số)."));
     }
     Ok(found)
 }
