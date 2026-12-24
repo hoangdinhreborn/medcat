@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {accessConfig, accessCredential, authorized, ORIGIN} from './admin-worker.mjs';
-import worker, {LEGACY_ORIGIN} from './unified-worker.mjs';
+import {accessConfig, accessCredential, authorized, ORIGIN, LEGACY_ORIGIN} from './admin-worker.mjs';
+import worker from './unified-worker.mjs';
 import {confirmEdge} from './configure-admin-access.mjs';
 
 const aud = 'a'.repeat(64);
@@ -56,8 +56,13 @@ test('unconfigured and anonymous routes cannot access D1 or static assets', asyn
   assert.equal(redirect.status,308);
   assert.equal(redirect.headers.get('Location'),'/admin/');
   assert.equal(redirect.headers.get('Cache-Control'),'no-store');
-  for (const path of ['/', '/index.html', '/app.js', '/style.css', '/api/licenses', '/admin/index.html', '/cdn-cgi/access/logout']) {
+  for (const path of ['/index.html', '/app.js', '/style.css', '/api/licenses', '/admin/index.html', '/cdn-cgi/access/logout']) {
     assert.equal((await worker.fetch(new Request(ORIGIN+path),{...env, ASSETS:poison, DB:poison})).status,404);
+  }
+  // The root now serves the anonymous homepage; it must never reach D1 or admin state.
+  for (const path of ['/', '/_home/index.html', '/_home/icon.png']) {
+    const response = await worker.fetch(new Request(ORIGIN+path),{...env, ASSETS:poison, DB:poison});
+    assert.equal(response.status,503);
   }
   for (const origin of [LEGACY_ORIGIN,'https://other.example.test']) {
     for (const path of ['/admin','/admin/','/admin/_next/static/chunks/app.js','/admin/_next/static/chunks/style.css','/admin/api/licenses','/admin/api/analytics']) {

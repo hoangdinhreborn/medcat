@@ -5,8 +5,8 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {admin, parseArgs} from './admin.mjs';
 import {createHandler} from './worker.mjs';
-import {ORIGIN} from './admin-worker.mjs';
-import unifiedWorker, {LEGACY_ORIGIN} from './unified-worker.mjs';
+import {ORIGIN, LEGACY_ORIGIN} from './admin-worker.mjs';
+import unifiedWorker from './unified-worker.mjs';
 
 const deviceA = 'fixture-device-a-123456789';
 const deviceB = 'fixture-device-b-123456789';

@@ -1,6 +1,8 @@
 import {handleAdminApi} from './admin-api.mjs';
 
 export const ORIGIN = 'https://medcat.maintaindev.id.vn';
+// Legacy licensing hostname kept for backward-compatible /v1/* requests only.
+export const LEGACY_ORIGIN = 'https://license.maintaindev.id.vn';
 export const ADMIN_ROOT = '/admin/';
 const encoder = new TextEncoder();
 const CONTENT_TYPES = new Map([

@@ -5,8 +5,9 @@
   "type": "module",
   "engines": { "node": ">=22.13.0" },
   "scripts": {
-    "build:admin": "npm --prefix ../../apps/admin run build && node stage-admin.mjs",
-    "test": "node --test test-license.mjs test-admin-api.mjs test-admin-worker.mjs"
+    "build:home": "npm --prefix ../../apps/home run build && node stage-admin.mjs --home-only",
+    "build:admin": "npm --prefix ../../apps/admin run build && npm --prefix ../../apps/home run build && node stage-admin.mjs",
+    "test": "node --test test-license.mjs test-admin-api.mjs test-admin-worker.mjs test-home-worker.mjs"
   },
   "devDependencies": { "wrangler": "4.173.1" }
 }

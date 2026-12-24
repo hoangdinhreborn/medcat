@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MedCat · Xử lý hồ sơ khám sức khỏe trên Medinet</title>
+  <meta name="description" content="MedCat là ứng dụng Windows x64 hỗ trợ tra cứu CCCD, cập nhật kết luận KSK, cận lâm sàng, hành chính và tạo phiếu trên Medinet. Tải bộ cài đã ký trực tiếp, không cần tài khoản GitHub.">
+  <meta name="theme-color" content="#181225">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MedCat · Xử lý hồ sơ khám sức khỏe trên Medinet">
+  <meta property="og:description" content="Hàng đợi 2–3 tệp, theo dõi lô từ điện thoại qua mã QR và cập nhật trong app có xác minh chữ ký.">
+  <meta property="og:url" content="https://medcat.maintaindev.id.vn/">
+  <link rel="icon" type="image/png" href="/icon.png">
+  <script>document.documentElement.classList.add('js')</script>
+  <script id="release-data" type="application/json">{{releaseJson}}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Bỏ qua đến nội dung</a>
+
+  <header class="site-header" data-header>
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="MedCat — đầu trang">
+        <img src="/icon.png" alt="" width="38" height="38">
+        <span class="brand-word">MedCat</span>
+        <span class="brand-tag">Medinet</span>
+      </a>
+      <nav class="site-nav" aria-label="Điều hướng chính">
+        <a href="#quy-trinh">Quy trình</a>
+        <a href="#cong-cu">Công cụ</a>
+        <a href="#cap-nhat">Cập nhật</a>
+        <a href="#cai-dat">Cài đặt</a>
+        <a href="#bao-mat">Bảo mật</a>
+      </nav>
+      <div class="header-actions">
+        <span class="version-chip" data-header-version aria-label="Phiên bản mới nhất">v{{releaseVersion}}</span>
+        <a class="btn-cta btn-cta--sm" href="{{releaseHref}}" download="MedCat-Windows-x64.exe" data-release-download>
+          <span class="btn-cta__face">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+            Tải xuống
+          </span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow"><span class="dot" aria-hidden="true"></span> Windows x64 · Dành cho nhóm được cấp tài khoản</span>
+          <h1>Bớt <span class="hl">rối</span> khi xử lý hồ sơ Medinet.</h1>
+          <p class="lede">MedCat giúp bạn đối chiếu, cập nhật và tạo hồ sơ khám sức khỏe trên Medinet <strong>hàng loạt</strong>: nhập Excel/CSV, xem trước từng dòng, xác nhận rồi để app ghi. Mọi thao tác ghi vẫn do bạn quyết định.</p>
+          <div class="hero-actions">
+            <a class="btn-cta btn-cta--lg" href="{{releaseHref}}" download="MedCat-Windows-x64.exe" data-release-download>
+              <span class="btn-cta__face">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+                Tải MedCat miễn phí
+              </span>
+            </a>
+            <a class="btn-cta btn-cta--white btn-cta--lg" href="#cap-nhat">
+              <span class="btn-cta__face">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                Có gì mới
+              </span>
+            </a>
+          </div>
+          <ul class="hero-meta">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Chữ ký Tauri xác minh</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Không cần tài khoản GitHub</li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2" ry="2"/><path d="M12 18h.01"/></svg> Cập nhật ngay trong app</li>
+          </ul>
+        </div>
+
+        <div class="hero-stage" aria-label="Minh họa 3D quy trình MedCat: ba tệp Excel đi vào màn hình xử lý và điện thoại theo dõi qua mã QR">
+          <div class="stage-bar" aria-hidden="true">
+            <span class="dot"></span>
+            <span>MEDCAT ENGINE</span>
+            <span class="sep">·</span>
+            <span>WINDOWS X64</span>
+            <span class="sep">·</span>
+            <span data-header-version>v{{releaseVersion}}</span>
+          </div>
+          <canvas id="hero-canvas" role="img" aria-label="Mô hình 3D: màn hình MedCat xử lý 5 công cụ, hàng đợi tệp bên trái, điện thoại mã QR bên phải và khiên xác minh phía trên"></canvas>
+          <div class="stage-fallback">
+            <div>
+              <img src="/icon.png" alt="" width="96" height="96">
+              <span>MedCat · Windows x64</span>
+            </div>
+          </div>
+          <div class="stage-caption">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+            Xem trước trước khi ghi · Hàng đợi 2–3 tệp · Theo dõi từ điện thoại
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="strip" aria-label="Tính năng chính">
+      <div class="marquee">
+        <div class="marquee__track">
+          <span class="marquee__item"><span class="num">01</span> Hàng đợi 2–3 tệp <span class="sep"></span></span>
+          <span class="marquee__item marquee__item--outline">Khôi phục sau crash</span>
+          <span class="marquee__item"><span class="sep"></span> 20.000 dòng / lô</span>
+          <span class="marquee__item"><span class="num">02</span> Xem trước rồi mới ghi <span class="sep"></span></span>
+          <span class="marquee__item marquee__item--outline">Đọc lại sau khi ghi</span>
+          <span class="marquee__item"><span class="sep"></span> Mã hóa DPAPI</span>
+          <span class="marquee__item"><span class="num">03</span> Theo dõi từ điện thoại <span class="sep"></span></span>
+          <span class="marquee__item marquee__item--outline">QR dùng một lần</span>
+          <span class="marquee__item"><span class="sep"></span> Tự cập nhật trong app</span>
+        </div>
+        <div class="marquee__track" aria-hidden="true">
+          <span class="marquee__item"><span class="num">01</span> Hàng đợi 2–3 tệp <span class="sep"></span></span>
+          <span class="marquee__item marquee__item--outline">Khôi phục sau crash</span>
+          <span class="marquee__item"><span class="sep"></span> 20.000 dòng / lô</span>
+          <span class="marquee__item"><span class="num">02</span> Xem trước rồi mới ghi <span class="sep"></span></span>
+          <span class="marquee__item marquee__item--outline">Đọc lại sau khi ghi</span>
+          <span class="marquee__item"><span class="sep"></span> Mã hóa DPAPI</span>
+          <span class="marquee__item"><span class="num">03</span> Theo dõi từ điện thoại <span class="sep"></span></span>
+          <span class="marquee__item marquee__item--outline">QR dùng một lần</span>
+          <span class="marquee__item"><span class="sep"></span> Tự cập nhật trong app</span>
+        </div>
+      </div>
+      <div class="marquee marquee--reverse">
+        <div class="marquee__track">
+          <span class="marquee__item marquee__item--outline">Tra cứu CCCD</span>
+          <span class="marquee__item"><span class="sep"></span> Kết luận KSK <span class="num">02</span></span>
+          <span class="marquee__item marquee__item--outline">Cận lâm sàng</span>
+          <span class="marquee__item"><span class="sep"></span> Chỉnh hành chính <span class="num">04</span></span>
+          <span class="marquee__item marquee__item--outline">Tạo phiếu khám</span>
+          <span class="marquee__item"><span class="sep"></span> Xuất Excel · PDF · CSV <span class="num">05</span></span>
+          <span class="marquee__item marquee__item--outline">Lịch sử chạy</span>
+          <span class="marquee__item"><span class="sep"></span> Trung tâm dữ liệu</span>
+        </div>
+        <div class="marquee__track" aria-hidden="true">
+          <span class="marquee__item marquee__item--outline">Tra cứu CCCD</span>
+          <span class="marquee__item"><span class="sep"></span> Kết luận KSK <span class="num">02</span></span>
+          <span class="marquee__item marquee__item--outline">Cận lâm sàng</span>
+          <span class="marquee__item"><span class="sep"></span> Chỉnh hành chính <span class="num">04</span></span>
+          <span class="marquee__item marquee__item--outline">Tạo phiếu khám</span>
+          <span class="marquee__item"><span class="sep"></span> Xuất Excel · PDF · CSV <span class="num">05</span></span>
+          <span class="marquee__item marquee__item--outline">Lịch sử chạy</span>
+          <span class="marquee__item"><span class="sep"></span> Trung tâm dữ liệu</span>
+        </div>
+      </div>
+    </div>
+
+    <section class="section" id="quy-trinh">
+      <div class="wrap">
+        <div class="section-head section-head--center" data-reveal>
+          <span class="kicker kicker--pink">Cách hoạt động</span>
+          <h2>Chạy. Xem trước. Ghi.</h2>
+          <p>Ba bước, không có phép màu. Mỗi lô đi qua kiểm tra dữ liệu cục bộ trước khi Medinet được gọi, và không tự động ghi khi bạn chưa xác nhận.</p>
+        </div>
+
+        <div class="step-grid">
+          <article class="step-card step-card--pink" data-reveal>
+            <div class="step-card__top">
+              <span class="step-card__num">01</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.35 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v5.35"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M14 19h6"/><path d="M17 16v6"/></svg>
+            </div>
+            <div class="step-card__body">
+              <h3>Chuẩn bị dữ liệu</h3>
+              <p>Chọn 2–3 tệp Excel/CSV hoặc dán danh sách CCCD. App kiểm tra dòng lỗi, dòng trùng và cột thiếu ngay trên máy; còn lỗi thì chưa truy vấn Medinet.</p>
+            </div>
+          </article>
+
+          <article class="step-card step-card--green" data-reveal>
+            <div class="step-card__top">
+              <span class="step-card__num">02</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+            </div>
+            <div class="step-card__body">
+              <h3>Xem trước &amp; đối chiếu</h3>
+              <p>Mở từng phiếu để so giá trị hiện tại với giá trị dự kiến ghi. Với Chỉnh hành chính, bạn xem được Thông tin hành chính và bản lưu đối chiếu.</p>
+            </div>
+          </article>
+
+          <article class="step-card step-card--violet" data-reveal>
+            <div class="step-card__top">
+              <span class="step-card__num">03</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+            </div>
+            <div class="step-card__body">
+              <h3>Xác nhận &amp; ghi</h3>
+              <p>Bấm Ghi cả hàng đợi. App ghi từng dòng, đọc lại phiếu sau khi ghi và đánh dấu Cần đối chiếu nếu kết quả không khớp — tuyệt đối không tự gửi lại.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--surface" id="vi-sao">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker kicker--violet">Kiểm soát trước khi ghi</span>
+          <h2>Không đọc kỹ tệp? Không sao. MedCat đọc rồi.</h2>
+          <p>Trước khi bất kỳ dòng nào được gửi đi, MedCat đối chiếu dữ liệu trên máy, so với hồ sơ hiện tại và hỏi lại bạn. Kết quả không rõ ràng được gắn cờ để bạn tự kiểm tra.</p>
+        </div>
+
+        <div class="split">
+          <div class="split__media" data-reveal>
+            <div class="screen" aria-hidden="true">
+              <span class="screen-sticker">Lô 01 · kiểm tra xong</span>
+              <div class="screen__bar"><i></i><i></i><i></i><span>danh_sach_kham.xlsx</span></div>
+              <div class="screen__title">Chỉnh hành chính <span class="tag">3 tệp · 412 dòng</span></div>
+              <div class="screen__sub">Nơi công tác → Trạm Y tế xã · Ngày khám mới → 20/12/2026</div>
+              <div class="screen__chart">
+                <i class="bar bar--1"></i><i class="bar bar--2"></i><i class="bar bar--3"></i><i class="bar bar--4"></i><i class="bar bar--5"></i><i class="bar bar--6"></i><i class="bar bar--7"></i><i class="bar bar--8 hot"></i><i class="bar bar--9 hot"></i><i class="bar bar--10"></i><i class="bar bar--11"></i><i class="bar bar--12"></i>
+              </div>
+              <div class="screen__table">
+                <div class="screen__row"><span class="idx">dòng 01</span><span>CCCD 0012••• → phiếu M4 khớp</span><span class="status status--ok">Sẵn sàng</span></div>
+                <div class="screen__row"><span class="idx">dòng 02</span><span>CCCD 0013••• → giá trị không đổi</span><span class="status status--ok">Sẵn sàng</span></div>
+                <div class="screen__row screen__row--warn"><span class="idx">dòng 03</span><span>CCCD 0014••• → phiếu chưa có diễn giải</span><span class="status status--warn">Bỏ qua</span></div>
+                <div class="screen__row screen__row--err"><span class="idx">dòng 04</span><span>CCCD 0015••• → đọc lại không khớp</span><span class="status status--err">Cần đối chiếu</span></div>
+              </div>
+              <div class="screen__foot"><b>✓ 2 sẵn sàng</b> · 1 bỏ qua · 1 cần đối chiếu · không tự gửi lại</div>
+            </div>
+          </div>
+          <div class="split__copy" data-reveal>
+            <h3>Bạn không đọc kỹ tệp. MedCat đọc.</h3>
+            <p>MedCat bắt dòng lỗi, dòng trùng CCCD + ngày, cột thiếu và phiếu có trạng thái không thể tách an toàn. Có lỗi thì app dừng lại trước khi gọi Medinet.</p>
+            <p>Sau khi ghi, app đọc lại đúng phiếu đó. Không khớp nghĩa là <strong>Cần đối chiếu</strong> — và nó không tự chạy lại.</p>
+            <a class="btn-cta btn-cta--dark" href="#cong-cu"><span class="btn-cta__face">Xem 5 công cụ</span></a>
+          </div>
+        </div>
+
+        <div class="split split--flip">
+          <div class="split__media" data-reveal>
+            <div class="screen" aria-hidden="true">
+              <span class="screen-sticker screen-sticker--pink">Hàng đợi bền vững</span>
+              <div class="screen__bar"><i></i><i></i><i></i><span>hang_doi · 2/3 tệp</span></div>
+              <div class="screen__title">Tiếp tục hàng đợi <span class="tag">Đã lưu</span></div>
+              <div class="screen__sub">Đóng app giữa chừng? Mở lại, đúng tài khoản, tiến độ vẫn còn.</div>
+              <div class="screen__table">
+                <div class="screen__row"><span class="idx">tệp 01</span><span>ket_luan_kham.xlsx → dòng 128/200 đã ghi</span><span class="status status--ok">Đang chạy</span></div>
+                <div class="screen__row"><span class="idx">tệp 02</span><span>cap_nhat_cls.xlsx → chờ xem trước</span><span class="status status--warn">Chờ</span></div>
+                <div class="screen__row"><span class="idx">tệp 03</span><span>dieu_chinh_hc.xlsx → chờ xem trước</span><span class="status status--warn">Chờ</span></div>
+              </div>
+              <div class="screen__foot">Không gửi lại dòng đã ghi hoàn tất · mỗi lần chỉ chạy một hàng đợi · <b>tối đa 20.000 dòng/lô</b></div>
+            </div>
+          </div>
+          <div class="split__copy" data-reveal>
+            <h3>Đóng cửa sổ? Tiến độ vẫn ở đó.</h3>
+            <p>Kéo thả 2–3 tệp vào một công cụ. MedCat lưu tiến độ từng dòng, khôi phục an toàn sau restart hoặc crash, và không gửi lại những dòng đã ghi xong.</p>
+            <p>Trên điện thoại, quét mã QR dùng một lần để xem tiến độ và gửi yêu cầu dừng hoặc bắt đầu — mọi thao tác ghi vẫn xác nhận trên Windows.</p>
+            <a class="btn-cta btn-cta--green" href="#cai-dat"><span class="btn-cta__face">Bắt đầu trong vài phút</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cong-cu">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker kicker--yellow">Bộ công cụ</span>
+          <h2>Năm công cụ. Cùng một quy trình.</h2>
+          <p>Từ tra cứu CCCD đến tạo phiếu khám mới — mỗi công cụ có kiểm tra dữ liệu riêng, xem trước đầy đủ và xuất báo cáo Excel, PDF hoặc CSV.</p>
+        </div>
+
+        <div class="tool-grid">
+          <article class="card tool-card" data-reveal>
+            <div class="tool-top">
+              <span class="tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></span>
+              <span class="tool-index">01</span>
+            </div>
+            <h3>Tra cứu hồ sơ</h3>
+            <p>Nhập danh sách CCCD/CMND, xem chi tiết các trường nghiệp vụ Medinet trả về và xuất Excel, PDF hoặc CSV giữ đúng mã cột nguồn.</p>
+          </article>
+
+          <article class="card tool-card" data-reveal>
+            <div class="tool-top">
+              <span class="tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg></span>
+              <span class="tool-index">02</span>
+            </div>
+            <h3>Cập nhật kết luận KSK</h3>
+            <p>Áp dụng kết luận khám sức khỏe cho từng hồ sơ theo tệp Excel/CSV, so sánh giá trị hiện tại và giá trị dự kiến ghi trước khi xác nhận.</p>
+          </article>
+
+          <article class="card tool-card" data-reveal>
+            <div class="tool-top">
+              <span class="tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg></span>
+              <span class="tool-index">03</span>
+            </div>
+            <h3>Cập nhật cận lâm sàng</h3>
+            <p>Nhập kết quả xét nghiệm, xem trước từng hồ sơ và lưu lại đúng phiếu. Dòng từ chối xét nghiệm cần xác nhận rõ vì có thể xóa kết quả cũ.</p>
+          </article>
+
+          <article class="card tool-card" data-reveal>
+            <div class="tool-top">
+              <span class="tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 12h4"/><path d="M10 8h4"/><path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/></svg></span>
+              <span class="tool-index">04</span>
+            </div>
+            <h3>Chỉnh hành chính</h3>
+            <p>Đổi nơi công tác, hình thức khám, hình thức chi trả, phường/xã, ngày khám hoặc đối tượng khám. Lưu bản đối chiếu tại thời điểm xem để tra cứu lại.</p>
+          </article>
+
+          <article class="card tool-card" data-reveal>
+            <div class="tool-top">
+              <span class="tool-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.35 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v5.35"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M14 19h6"/><path d="M17 16v6"/></svg></span>
+              <span class="tool-index">05</span>
+            </div>
+            <h3>Tạo phiếu khám</h3>
+            <p>Nhập Excel/CSV hoặc điền một phiếu trực tiếp. App kiểm tra danh mục, đối chiếu phiếu trùng rồi gửi thử từng dòng một; kết quả đọc lại để xác nhận.</p>
+          </article>
+        </div>
+
+        <div class="cap-grid">
+          <article class="card cap-card" data-reveal>
+            <span class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg></span>
+            <h3>Hàng đợi bền vững</h3>
+            <p>Kéo thả 2–3 tệp, lưu và khôi phục tiến độ sau restart/crash. Không gửi lại dòng đã ghi hoàn tất.</p>
+          </article>
+          <article class="card cap-card" data-reveal>
+            <span class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2" ry="2"/><path d="M12 18h.01"/></svg></span>
+            <h3>MedCat Remote</h3>
+            <p>Mở lô trên Windows, bấm Kết nối điện thoại và quét QR dùng một lần để xem tiến độ, gửi yêu cầu dừng hoặc bắt đầu.</p>
+          </article>
+          <article class="card cap-card" data-reveal>
+            <span class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg></span>
+            <h3>Trung tâm dữ liệu</h3>
+            <p>Xem dung lượng, đặt tự xóa theo ngày, sao lưu/khôi phục và xóa dữ liệu tài khoản. Tắt telemetry ẩn danh ngay trong app.</p>
+          </article>
+          <article class="card cap-card" data-reveal>
+            <span class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
+            <h3>Lịch sử &amp; xuất tệp</h3>
+            <p>Mở lại lô đã lưu để xem hoặc tiếp tục phần còn lại. Xuất Excel giữ số 0 đầu CCCD, PDF A4 tìm kiếm được tiếng Việt.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--surface" id="cap-nhat">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker kicker--green">Cập nhật</span>
+          <h2>Luôn ở bản mới nhất. Không cần vào GitHub.</h2>
+          <p>MedCat kiểm tra kênh cập nhật riêng trên Cloudflare, tải bộ cài và xác minh chữ ký số trước khi cài. Bạn chọn thời điểm cài; app không tự cập nhật giữa chừng khi đang xử lý lô.</p>
+        </div>
+
+        <div class="updates-grid">
+          <article class="release-card" data-reveal>
+            <div class="release-head">
+              <span class="release-badge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Bản phát hành</span>
+              <span class="release-version">MedCat v<span data-release-version>{{releaseVersion}}</span></span>
+              <span class="release-date" data-release-date></span>
+            </div>
+            <div class="release-body">
+              <div class="release-notes" data-release-notes>
+                {{releaseNotes}}
+              </div>
+              <div class="release-actions">
+                <a class="btn-cta btn-cta--lg" href="{{releaseHref}}" download="MedCat-Windows-x64.exe" data-release-download>
+                  <span class="btn-cta__face">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+                    Tải bộ cài v<span data-release-version>{{releaseVersion}}</span>
+                  </span>
+                </a>
+                <span class="release-status" data-release-status>Đang kiểm tra kênh cập nhật…</span>
+              </div>
+            </div>
+          </article>
+
+          <aside class="release-side">
+            <article class="card side-card" data-reveal>
+              <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg> Các bản đã phát hành</h3>
+              <p>Tải lại bất kỳ phiên bản nào đã công bố. Khi cài đè, dữ liệu và lịch sử được giữ nguyên.</p>
+              <ul class="history-list" data-release-history>
+                <li><a href="{{releaseHref}}" download="MedCat-Windows-x64.exe"><code>v{{releaseVersion}}</code><span class="latest-pill">Mới nhất</span></a></li>
+                <li><a href="/updates/releases/3.0.22/MedCat-Windows-x64.exe" download="MedCat-Windows-x64.exe"><code>v3.0.22</code><span class="latest-pill">Tải</span></a></li>
+                <li><a href="/updates/releases/3.0.21/MedCat-Windows-x64.exe" download="MedCat-Windows-x64.exe"><code>v3.0.21</code><span class="latest-pill">Tải</span></a></li>
+                <li><a href="/updates/releases/3.0.20/MedCat-Windows-x64.exe" download="MedCat-Windows-x64.exe"><code>v3.0.20</code><span class="latest-pill">Tải</span></a></li>
+                <li><a href="/updates/releases/3.0.19/MedCat-Windows-x64.exe" download="MedCat-Windows-x64.exe"><code>v3.0.19</code><span class="latest-pill">Tải</span></a></li>
+                <li><a href="/updates/releases/3.0.18/MedCat-Windows-x64.exe" download="MedCat-Windows-x64.exe"><code>v3.0.18</code><span class="latest-pill">Tải</span></a></li>
+              </ul>
+            </article>
+
+            <article class="card side-card" data-reveal>
+              <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg> Tự cập nhật trong app</h3>
+              <ul class="fact-list">
+                <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Mở <strong>Cập nhật → Cập nhật ngay</strong>, xác nhận phiên bản mới và cài bằng một cú bấm.</li>
+                <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Chữ ký Tauri được xác minh trên đúng byte của bộ cài trước khi chạy.</li>
+                <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Bản v3.0.11 trở về trước cần cài thủ công một lần để bật kênh cập nhật.</li>
+              </ul>
+            </article>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cai-dat">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker kicker--orange">Cài đặt</span>
+          <h2>Bắt đầu trong vài phút.</h2>
+          <p>Một bộ cài duy nhất cho Windows 64-bit. Không cần cài Node.js, Electron hay Tampermonkey để chạy MedCat.</p>
+        </div>
+
+        <div class="install-grid">
+          <div>
+            <ol class="steps">
+              <li class="step-item" data-reveal>
+                <span class="step-item__num">1</span>
+                <div>
+                  <h3>Tải và chạy bộ cài</h3>
+                  <p>Bấm <strong>Tải MedCat miễn phí</strong> ở trên rồi mở tệp <code>MedCat-Windows-x64.exe</code>. Bộ cài do NSIS tạo, cài theo người dùng Windows và tự cập nhật qua kênh Cloudflare.</p>
+                </div>
+              </li>
+              <li class="step-item" data-reveal>
+                <span class="step-item__num">2</span>
+                <div>
+                  <h3>Đăng nhập bằng tài khoản Medinet</h3>
+                  <p>Đọc chính sách sử dụng, tích xác nhận rồi đăng nhập bằng tài khoản do đơn vị cấp. Tùy chọn <strong>Giữ đăng nhập trên máy này</strong> chỉ nên bật trên máy cá nhân.</p>
+                </div>
+              </li>
+              <li class="step-item" data-reveal>
+                <span class="step-item__num">3</span>
+                <div>
+                  <h3>Chọn công cụ và chạy lô</h3>
+                  <p>Nhập tệp Excel/CSV hoặc dán danh sách CCCD, xem trước kết quả rồi xác nhận ghi. Cần hỗ trợ? Xem <a href="{{releaseHref}}" download="MedCat-Windows-x64.exe">bản phát hành mới nhất</a> hoặc liên hệ quản trị viên đơn vị.</p>
+                </div>
+              </li>
+            </ol>
+
+            <div class="code-card" data-reveal aria-label="Lệnh kiểm tra bộ cài trên Windows">
+              <div class="code-card__bar"><i></i><i></i><i></i> PowerShell · kiểm tra chữ ký Tauri</div>
+              <pre><span class="c-prompt">PS&gt;</span> <span class="c-cmd">Get-FileHash</span> <span class="c-flag">-Algorithm</span> SHA256 <span class="c-str">.\MedCat-Windows-x64.exe</span>
+<span class="c-comment"># So sánh SHA-256 với bản phát hành mới nhất trên trang này</span>
+<span class="c-prompt">PS&gt;</span> <span class="c-cmd">Start-Process</span> <span class="c-str">.\MedCat-Windows-x64.exe</span></pre>
+            </div>
+          </div>
+
+          <aside class="card require-card" data-reveal>
+            <h3>Yêu cầu hệ thống</h3>
+            <ul class="require-list">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg> Windows 10/11 x64</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg> Microsoft Edge WebView2 Runtime (có sẵn trên Windows 11)</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg> Kết nối mạng tới Medinet và kênh cập nhật</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg> Tài khoản Medinet hợp lệ do đơn vị cấp</li>
+            </ul>
+            <p class="note"><strong>Windows SmartScreen:</strong> bộ cài hiện chưa có chữ ký Authenticode nên Windows có thể hiện cảnh báo nhà phát hành không xác định. Chữ ký <code>.sig</code> của kênh cập nhật là chữ ký Tauri xác minh bộ cài, không phải chứng thư nhà phát hành. Khi cần, hãy nhờ quản trị viên đơn vị xác nhận trước khi cài.</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--surface" id="bao-mat">
+      <div class="wrap">
+        <div class="section-head section-head--center" data-reveal>
+          <span class="kicker kicker--pink">Bảo mật &amp; dữ liệu</span>
+          <h2>Thiết kế cho dữ liệu y tế nhạy cảm.</h2>
+          <p>MedCat xử lý dữ liệu đúng phạm vi công việc của bạn. App không lưu hay gửi hồ sơ bệnh nhân ra ngoài máy và Medinet.</p>
+        </div>
+
+        <div class="badge-row">
+          <div class="trust-badge" data-reveal>
+            <span class="badge-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+            <strong>DPAPI</strong>
+            <span>Mã hóa cục bộ</span>
+          </div>
+          <div class="trust-badge" data-reveal>
+            <span class="badge-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <strong>Ed25519</strong>
+            <span>Ký Tauri</span>
+          </div>
+          <div class="trust-badge" data-reveal>
+            <span class="badge-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>
+            <strong>Không tự chạy lại</strong>
+            <span>Chống ghi đè</span>
+          </div>
+          <div class="trust-badge" data-reveal>
+            <span class="badge-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h20"/><path d="M12 2v20"/></svg></span>
+            <strong>Tắt telemetry</strong>
+            <span>Tùy chọn trong app</span>
+          </div>
+        </div>
+
+        <div class="security-grid">
+          <article class="security-item" data-reveal>
+            <span class="security-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+            <div>
+              <h3>Mã hóa bằng DPAPI Windows</h3>
+              <p>Mật khẩu tùy chọn, lịch sử lô, hàng đợi và bản sao tệp được mã hóa cục bộ, tách theo từng tài khoản Medinet. Tệp xuất Excel, PDF, CSV không được mã hóa — lưu giữ theo quy định của đơn vị.</p>
+            </div>
+          </article>
+
+          <article class="security-item" data-reveal>
+            <span class="security-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <div>
+              <h3>Không gửi hồ sơ cho dịch vụ cập nhật</h3>
+              <p>Kênh cập nhật chỉ nhận yêu cầu đọc bản mới; không nhận tên, CCCD, bệnh án, tài khoản hay token Medinet. Giấy phép (nếu bật) chỉ gửi mã thiết bị ngẫu nhiên.</p>
+            </div>
+          </article>
+
+          <article class="security-item" data-reveal>
+            <span class="security-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
+            <div>
+              <h3>Không tự chạy lại lỗi</h3>
+              <p>Mỗi dòng được kiểm tra trước và đọc lại sau khi ghi. Kết quả không khớp bị đánh dấu <strong>Cần đối chiếu</strong>; app dừng và không tự gửi lại, tránh ghi đè dữ liệu.</p>
+            </div>
+          </article>
+
+          <article class="security-item" data-reveal>
+            <span class="security-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg></span>
+            <div>
+              <h3>Telemetry ẩn danh, có thể tắt</h3>
+              <p>Chỉ gửi tổng số lượt chạy và số dòng theo công cụ để theo dõi vận hành. Không gửi tên bệnh nhân, CCCD, tên tệp hay nội dung hồ sơ. Có thể tắt ngay trong Trung tâm dữ liệu.</p>
+            </div>
+          </article>
+        </div>
+        <p class="security-foot">Chỉ sử dụng MedCat trong phạm vi được đơn vị giao, với tài khoản được cấp. Xác nhận trong app không thay thế căn cứ xử lý dữ liệu hay sự đồng ý của người bệnh.</p>
+      </div>
+    </section>
+
+    <section class="final-cta" id="tai">
+      <div class="wrap final-cta__inner" data-reveal>
+        <span class="sticker sticker--green">Bạn đã xuống tới footer! Phần thưởng là thêm một nút tải nữa.</span>
+        <h2>Sẵn sàng bớt rối?</h2>
+        <p>Tải MedCat cho Windows x64, đăng nhập bằng tài khoản Medinet và chạy thử với dữ liệu giả trước khi dùng với hồ sơ thật.</p>
+        <div class="final-cta__actions">
+          <a class="btn-cta btn-cta--lg" href="{{releaseHref}}" download="MedCat-Windows-x64.exe" data-release-download>
+            <span class="btn-cta__face">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+              Tải MedCat
+            </span>
+          </a>
+          <a class="btn-cta btn-cta--yellow btn-cta--lg" href="#cap-nhat">
+            <span class="btn-cta__face">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+              Xem lịch sử phiên bản
+            </span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <div class="footer-brand">
+          <img src="/icon.png" alt="" width="38" height="38">
+          <div><strong>MedCat</strong><span>Windows x64 · Medinet</span></div>
+        </div>
+        <p class="footer-about">Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet. Mã nguồn được bảo hộ; giấy phép phần mềm không cấp quyền truy cập Medinet hay hồ sơ người bệnh.</p>
+      </div>
+      <nav class="footer-links" aria-label="Liên kết chân trang">
+        <a href="#quy-trinh">Quy trình</a>
+        <a href="#cong-cu">Công cụ</a>
+        <a href="#cap-nhat">Cập nhật</a>
+        <a href="#cai-dat">Cài đặt</a>
+        <a href="#bao-mat">Bảo mật</a>
+        <a href="/admin/" rel="nofollow">Quản trị</a>
+      </nav>
+      <div class="footer-legal">
+        <span>© <span data-year>2026</span> hoangdinhreborn · MedCat</span>
+        <span>Bộ cài ký Tauri · Chưa có chữ ký Authenticode</span>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

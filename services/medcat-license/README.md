@@ -60,6 +60,14 @@ npx --no-install wrangler deploy --config wrangler.jsonc
 
 Kiểm thử: `npm --prefix services/medcat-license test`.
 
+## Trang chủ công khai & tải bộ cài
+
+`https://medcat.maintaindev.id.vn/` là trang chủ công khai (Three.js, không cần đăng nhập) dùng làm nơi tải bộ cài khi repo mã nguồn là riêng tư. Trang tĩnh được build từ `apps/home` (Vite + Three.js, font Anton/Rubik/IBM Plex Mono tự lưu) vào `services/medcat-license/admin-dist/_home`; Worker **`medcat-license`** phục vụ `/` và `/_home/*` qua `home-worker.mjs` theo allowlist, không đụng D1, Access hay `/v1/*`. Liên kết tải lấy từ `release-fallback.json` (đã xác minh khi build) rồi cập nhật trực tiếp từ `/updates/latest.json` và `/updates/history.json`.
+
+1. Khi phát hành phiên bản mới, cập nhật fallback sau khi promote lên kênh Cloudflare: `npm --prefix apps/home run sync-fallback`.
+2. Build cùng trang quản trị: `npm --prefix services/medcat-license run build:admin` (gồm `apps/admin` và `apps/home`).
+3. Deploy lại Worker `medcat-license` bằng lệnh ở mục trên. Không cần cấu hình thêm route hay DNS.
+
 ## Cấp mã và gia hạn (CLI cục bộ)
 
 Dịch vụ production dùng `https://medcat.maintaindev.id.vn` với [cấu hình production](<wrangler.production.jsonc>) và D1. Chạy từ thư mục `services/medcat-license`, sau khi đăng nhập Wrangler đúng tài khoản. Thêm `--config wrangler.production.jsonc` sau `--remote` nếu không tạo `wrangler.jsonc` riêng.

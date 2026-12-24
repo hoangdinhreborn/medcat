@@ -6,16 +6,15 @@
 
 Công cụ hỗ trợ đối chiếu và xử lý hồ sơ khám sức khỏe trên Medinet.<br>**MedCat** là ứng dụng Windows x64 cho tác vụ hàng loạt; **Điền nhanh** là userscript Tampermonkey dùng ngay trên phiếu Medinet.
 
-[![Windows x64 CI](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/hoangdinhreborn/medcat/actions/workflows/windows.yml)
-[![Latest Release](https://img.shields.io/github/v/release/hoangdinhreborn/medcat?filter=medcat-v*&label=Release&color=4338CA)](https://github.com/hoangdinhreborn/medcat/releases/latest)
+[![Trang tải MedCat](https://img.shields.io/badge/MedCat-v3.0.23-4338CA)](https://medcat.maintaindev.id.vn/)
 
-[**Tải MedCat mới nhất**](https://github.com/hoangdinhreborn/medcat/releases/latest) · [**Tất cả bản phát hành**](https://github.com/hoangdinhreborn/medcat/releases) · [Có gì mới](<release-notes/medcat-v3.1.0.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
+[**Tải MedCat mới nhất**](https://medcat.maintaindev.id.vn/) · [**Trang tải & lịch sử phiên bản**](https://medcat.maintaindev.id.vn/#cap-nhat) · [Có gì mới](<release-notes/medcat-v3.1.0.md>) · [Chính sách bảo vệ dữ liệu](<docs/chinh-sach-su-dung.md>) · [Code signing policy](<docs/code-signing-policy.md>) · [Apache-2.0](<LICENSE>)
 
 </div>
 
 | Ứng dụng | Phạm vi | Bản tải |
 | --- | --- | --- |
-| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat mới nhất](https://github.com/hoangdinhreborn/medcat/releases/latest) |
+| **MedCat** | Tra cứu CCCD, kết luận KSK, nhập CLS và cập nhật nơi công tác. | [MedCat mới nhất](https://medcat.maintaindev.id.vn/) |
 | **Medinet Điền nhanh · Tampermonkey** | Điền nhanh ngay trên phiếu Medinet, không tự lưu. | [Cài từ Gist](https://gist.github.com/hoangdinhreborn/32dc3479d83b93af88bafe23f5c91363/raw/medinet-dien-nhanh.user.js) · [Mã nguồn](<medinet-dien-nhanh.user.js>) |
 
 ### Đồng bộ Tampermonkey lên Gist
@@ -84,7 +83,7 @@ Tích **Giữ đăng nhập trên máy này** trước khi đăng nhập nếu b
 ## Cập nhật và tính năng mới
 
 - **MedCat v3.0.12 trở lên:** dùng mục **Cập nhật** trong app. MedCat kiểm tra kênh Cloudflare và xác minh chữ ký bộ cài; bạn chọn lúc cài, app không bắt đầu cài khi đang xử lý lô. Người dùng v3.0.11 trở về trước cần cài đè bản chuyển tiếp một lần. Không cần tài khoản GitHub hay quyền vào kho mã nguồn.
-- **Trên GitHub:** chọn **Watch → Custom → Releases** ở đầu repo để nhận tin khi có bản phát hành. Kênh nhận tin do [cài đặt thông báo GitHub](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications#configuring-your-watch-settings-for-an-individual-repository) của bạn quyết định.
+- **Trang tải công khai:** mở [medcat.maintaindev.id.vn](https://medcat.maintaindev.id.vn/) để tải bộ cài mới nhất hoặc chọn phiên bản cũ. Trang chỉ phân phối bộ cài đã ký, không cần quyền vào kho mã nguồn. Mã nguồn là repo riêng tư.
 - **Chuyển từ bản `.exe` chạy trực tiếp:** đóng MedCat cũ, nhận bộ cài beta từ người quản lý và cài một lần bằng cùng tài khoản Windows. Không xóa thư mục dữ liệu. Bộ cài giữ nguyên mã ứng dụng và vị trí dữ liệu; đăng nhập cùng tài khoản Medinet để tiếp tục lô đã lưu. Điền nhanh không thay đổi.
 
 ## Bảo mật và sử dụng đúng quyền
@@ -118,7 +117,7 @@ npm run package:windows    # Đóng gói MedCat trên máy nếu cần
 
 ## Hỗ trợ và đóng góp
 
-- Gửi lỗi hoặc đề xuất không nhạy cảm qua [GitHub Issues](https://github.com/hoangdinhreborn/medcat/issues). Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
+- Gửi lỗi hoặc đề xuất không nhạy cảm cho quản trị viên đơn vị qua kênh liên hệ nội bộ. Ghi phiên bản app, phiên bản Windows và các bước tái hiện bằng dữ liệu giả. Không đăng CCCD, hồ sơ, ảnh chụp chứa dữ liệu bệnh nhân, tệp xuất, thông tin đăng nhập hoặc token.
 - Với lỗ hổng bảo mật hoặc nghi ngờ lộ dữ liệu, **không mở issue công khai**. Báo riêng cho người quản trị repo qua kênh liên hệ của đơn vị; đồng thời làm theo quy trình báo sự cố của đơn vị nếu có dữ liệu bị ảnh hưởng.
 - Mã nguồn do dự án sở hữu theo [Apache-2.0](<LICENSE>); xem [NOTICE](<NOTICE>) về ngoại lệ và thành phần bên thứ ba. Giấy phép mã nguồn không cấp quyền truy cập hệ thống Medinet hay hồ sơ người bệnh. Bản `v3.0.16` trở đi cho phép quản trị bật/tắt chế độ kích hoạt từ trang quản trị và yêu cầu kết nối mạng để xác minh chế độ khi mở app (vẫn cần tài khoản Medinet được cấp). Khi bật kích hoạt, dùng mã thử một máy hoặc mã dùng chung theo hạn quản trị; không chia sẻ mã công khai. Xem [hướng dẫn quản trị Cloudflare](<services/medcat-license/README.md>).
 

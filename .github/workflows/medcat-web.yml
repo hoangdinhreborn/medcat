@@ -1,0 +1,138 @@
+name: MedCat web · Cloudflare
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/medcat-web.yml
+      - apps/home/**
+      - apps/admin/**
+      - services/medcat-license/**
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/medcat-web.yml
+      - apps/home/**
+      - apps/admin/**
+      - services/medcat-license/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: medcat-cloudflare-web-production
+  cancel-in-progress: false
+
+
+jobs:
+  build:
+    name: Kiểm thử và build trang chủ + quản trị
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/medcat-license/package-lock.json
+            apps/admin/package-lock.json
+            apps/home/package-lock.json
+      - name: Cài dependency đã khóa
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix services/medcat-license --no-audit --no-fund
+          npm ci --prefix apps/admin --no-audit --no-fund
+          npm ci --prefix apps/home --no-audit --no-fund
+      - name: Kiểm thử Worker, tải phát hành và trang chủ
+        run: |
+          node --test services/medcat-license/test-license.mjs services/medcat-license/test-admin-api.mjs services/medcat-license/test-admin-worker.mjs services/medcat-license/test-home-worker.mjs
+          npm --prefix apps/home test
+      - name: Đồng bộ fallback từ kênh cập nhật (nếu đọc được) và build admin + trang chủ
+        run: |
+          npm --prefix apps/home run sync-fallback || echo "::warning::Không đọc được kênh cập nhật lúc build; dùng release-fallback.json đã commit."
+          npm --prefix services/medcat-license run build:admin
+      - name: Kiểm tra gói Worker không triển khai
+        working-directory: services/medcat-license
+        run: node node_modules/wrangler/bin/wrangler.js deploy --config wrangler.production.jsonc --dry-run --outdir "$RUNNER_TEMP/medcat-license"
+      - name: Kiểm tra trang chủ trong gói staging
+        run: |
+          test -s services/medcat-license/admin-dist/index.html
+          test -s services/medcat-license/admin-dist/_home/index.html
+          test -s services/medcat-license/admin-dist/_home/icon.png
+          grep -q '/_home/assets/' services/medcat-license/admin-dist/_home/index.html
+          ! grep -q '{{release' services/medcat-license/admin-dist/_home/index.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: medcat-license-dist
+          path: services/medcat-license/admin-dist
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  deploy:
+    name: Triển khai Worker medcat-license
+    if: needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hoangdinhreborn/medcat'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: medcat-updater-production
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: services/medcat-license/package-lock.json
+      - name: Cài Wrangler đã khóa
+        run: npm ci --prefix services/medcat-license --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: medcat-license-dist
+          path: services/medcat-license/admin-dist
+      - name: Triển khai Worker và assets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo '::error::Không nhận được secret CLOUDFLARE_API_TOKEN trong medcat-updater-production.'
+            exit 1
+          fi
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo '::error::Thiếu hoặc sai định dạng biến CLOUDFLARE_ACCOUNT_ID trong medcat-updater-production.'
+            exit 1
+          fi
+          cd services/medcat-license
+          WRANGLER_HIDE_BANNER=true node node_modules/wrangler/bin/wrangler.js deploy --config wrangler.production.jsonc
+      - name: Xác minh trang chủ, kênh cập nhật và API công khai
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if [[ "$attempt" != 1 ]]; then sleep 10; fi
+            html=$(curl --fail --silent --show-error --max-time 20 https://medcat.maintaindev.id.vn/ || true)
+            if [[ -n "$html" ]] && grep -q 'id="hero-canvas"' <<<"$html"; then
+              asset=$(grep -o '/_home/assets/[A-Za-z0-9_.-]*\.js' <<<"$html" | head -1 || true)
+              if [[ -n "$asset" ]] && curl --fail --silent --show-error --max-time 20 -o /dev/null "https://medcat.maintaindev.id.vn$asset"; then
+                curl --fail --silent --show-error --max-time 20 -o /dev/null https://medcat.maintaindev.id.vn/_home/icon.png
+                curl --fail --silent --show-error --max-time 20 -o /dev/null https://medcat.maintaindev.id.vn/updates/latest.json
+                code=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' https://medcat.maintaindev.id.vn/admin/)
+                if [[ "$code" == 302 || "$code" == 403 || "$code" == 200 ]]; then
+                  echo "Trang chủ và Worker đã hoạt động (asset $asset, /admin/ trả $code)."
+                  exit 0
+                fi
+              fi
+            fi
+          done
+          echo '::error::Không xác minh được trang chủ sau khi triển khai.'
+          exit 1
