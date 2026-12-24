@@ -64,9 +64,8 @@ Kiểm thử: `npm --prefix services/medcat-license test`.
 
 `https://medcat.maintaindev.id.vn/` là trang chủ công khai (Three.js, không cần đăng nhập) dùng làm nơi tải bộ cài khi repo mã nguồn là riêng tư. Trang tĩnh được build từ `apps/home` (Vite + Three.js, font Anton/Rubik/IBM Plex Mono tự lưu) vào `services/medcat-license/admin-dist/_home`; Worker **`medcat-license`** phục vụ `/` và `/_home/*` qua `home-worker.mjs` theo allowlist, không đụng D1, Access hay `/v1/*`. Liên kết tải lấy từ `release-fallback.json` (đã xác minh khi build) rồi cập nhật trực tiếp từ `/updates/latest.json` và `/updates/history.json`.
 
-1. Khi phát hành phiên bản mới, cập nhật fallback sau khi promote lên kênh Cloudflare: `npm --prefix apps/home run sync-fallback`.
-2. Build cùng trang quản trị: `npm --prefix services/medcat-license run build:admin` (gồm `apps/admin` và `apps/home`).
-3. Deploy lại Worker `medcat-license` bằng lệnh ở mục trên. Không cần cấu hình thêm route hay DNS.
+1. Tự động: workflow **MedCat web · Cloudflare** (`.github/workflows/medcat-web.yml`) chạy khi push vào `main` (thay đổi ở `apps/home`, `apps/admin`, `services/medcat-license` hoặc chính workflow), khi **MedCat updater** hoàn tất thành công trên `main`, hoặc khi bấm **Run workflow** trên `main`. Workflow cài dependency đã khóa, chạy test Worker + trang chủ, `sync-fallback` (nếu kênh cập nhật đọc được), build `apps/admin` + `apps/home`, kiểm tra `wrangler deploy --dry-run`, rồi deploy Worker bằng `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` trong environment `medcat-updater-production` và xác minh `/`, asset, `/updates/latest.json`, `/admin/`. Pull request chỉ build/test, không deploy.
+2. Thủ công khi cần: cập nhật fallback `npm --prefix apps/home run sync-fallback`, build `npm --prefix services/medcat-license run build:admin`, rồi `npx --no-install wrangler deploy --config wrangler.production.jsonc`. Không cần cấu hình thêm route hay DNS.
 
 ## Cấp mã và gia hạn (CLI cục bộ)
 
