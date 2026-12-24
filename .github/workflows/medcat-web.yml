@@ -1,6 +1,9 @@
 name: MedCat web · Cloudflare
 
 on:
+  workflow_run:
+    workflows: ['MedCat updater · Cloudflare']
+    types: [completed]
   push:
     branches: [main]
     paths:
@@ -28,7 +31,11 @@ concurrency:
 jobs:
   build:
     name: Kiểm thử và build trang chủ + quản trị
-    if: github.repository == 'hoangdinhreborn/medcat'
+    if: >-
+      github.repository == 'hoangdinhreborn/medcat' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -80,7 +87,7 @@ jobs:
     name: Triển khai Worker medcat-license
     if: >-
       needs.build.result == 'success' && github.ref == 'refs/heads/main' && github.repository == 'hoangdinhreborn/medcat' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
